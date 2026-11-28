@@ -14,6 +14,7 @@ namespace WinCuaDriver
     {
         Hidden,
         Running,
+        Standby,
         Paused,
         FadingOut
     }
@@ -268,7 +269,23 @@ namespace WinCuaDriver
         }
 
         /// <summary>
-        /// Unconditionally dismisses both the glow border and floating island smoothly when a batch ends.
+        /// Smoothly transitions into a gentle standby glow for multi-turn / popup follow-up (no abrupt flicker).
+        /// Automatically fades out smoothly if no follow-up action arrives within standbyMs.
+        /// </summary>
+        public void EnterStandby(IntPtr preferredHwnd, int standbyMs, string? hintText = null)
+        {
+            if (!_enabled) return;
+            int clamped = Math.Clamp(standbyMs, 800, 30000);
+            var msg = string.IsNullOrWhiteSpace(hintText) ? "等待后续识别与控制…" : hintText;
+            RunOnUi(() =>
+            {
+                _glowForm?.EnterStandby(preferredHwnd, clamped);
+                _islandForm?.EnterStandby(preferredHwnd, msg, clamped);
+            });
+        }
+
+        /// <summary>
+        /// Unconditionally dismisses both the glow border and floating island smoothly when a task finishes.
         /// Never depends on targetHwnd so zero residue is guaranteed.
         /// </summary>
         public void DismissOnComplete(bool stoppedByUser = false)
@@ -282,8 +299,8 @@ namespace WinCuaDriver
                 }
                 else
                 {
-                    _glowForm?.StartFadeOut(320);
-                    _islandForm?.StartFadeOut(320);
+                    _glowForm?.StartFadeOut(360);
+                    _islandForm?.StartFadeOut(360);
                 }
             });
         }
@@ -354,6 +371,7 @@ namespace WinCuaDriver
             private IntPtr _targetHwnd = IntPtr.Zero;
             private HudState _state = HudState.Hidden;
             private long _fadeStartTick;
+            private long _standbyUntilTick;
             private int _fadeDurationMs = 320;
             private float _gradAngle;
 
@@ -415,6 +433,28 @@ namespace WinCuaDriver
                 _targetHwnd = hwnd;
                 _state = state;
                 _fadeStartTick = 0;
+                _standbyUntilTick = 0;
+                if (!Visible)
+                {
+                    ShowWindow(Handle, SW_SHOWNOACTIVATE);
+                    SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                if (!_animTimer.Enabled) _animTimer.Start();
+                RenderFrame();
+            }
+
+            public void EnterStandby(IntPtr preferredHwnd, int standbyMs)
+            {
+                if (preferredHwnd != IntPtr.Zero && Win32Input.IsWindow(preferredHwnd))
+                    _targetHwnd = preferredHwnd;
+                if (_targetHwnd == IntPtr.Zero || !Win32Input.IsWindow(_targetHwnd))
+                {
+                    StartFadeOut(300);
+                    return;
+                }
+                _state = HudState.Standby;
+                _fadeStartTick = 0;
+                _standbyUntilTick = Environment.TickCount64 + standbyMs;
                 if (!Visible)
                 {
                     ShowWindow(Handle, SW_SHOWNOACTIVATE);
@@ -459,7 +499,13 @@ namespace WinCuaDriver
                 }
 
                 long now = Environment.TickCount64;
-                float masterAlpha = 1.0f;
+                if (_state == HudState.Standby && _standbyUntilTick > 0 && now >= _standbyUntilTick)
+                {
+                    StartFadeOut(420);
+                    return;
+                }
+
+                float masterAlpha = _state == HudState.Standby ? 0.62f : 1.0f;
                 if (_state == HudState.FadingOut && _fadeStartTick > 0)
                 {
                     float t = (now - _fadeStartTick) / (float)_fadeDurationMs;
@@ -501,7 +547,7 @@ namespace WinCuaDriver
                     cornerR = 11;
                 }
 
-                _gradAngle = (_gradAngle + 3.4f) % 360f;
+                _gradAngle = (_gradAngle + (_state == HudState.Standby ? 1.4f : 3.4f)) % 360f;
                 bool isPaused = _state == HudState.Paused;
 
                 using var bmp = new Bitmap(bmpW, bmpH, PixelFormat.Format32bppPArgb);
@@ -646,6 +692,7 @@ namespace WinCuaDriver
             private bool _briefStopBanner;
             private float _gradAngle;
             private long _lastHeartbeatTick;
+            private long _standbyUntilTick;
             private long _fadeStartTick;
             private int _fadeDurationMs = 320;
 
@@ -763,6 +810,27 @@ namespace WinCuaDriver
                 _state = HudState.Running;
                 _briefStopBanner = false;
                 _fadeStartTick = 0;
+                _standbyUntilTick = 0;
+                _lastHeartbeatTick = Environment.TickCount64;
+                if (!Visible)
+                {
+                    ShowWindow(Handle, SW_SHOWNOACTIVATE);
+                    SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                if (!_animTimer.Enabled) _animTimer.Start();
+                RenderPill();
+            }
+
+            public void EnterStandby(IntPtr preferredHwnd, string text, int standbyMs)
+            {
+                if (preferredHwnd != IntPtr.Zero && Win32Input.IsWindow(preferredHwnd))
+                    _targetHwnd = preferredHwnd;
+                _text = text;
+                _progress = null;
+                _state = HudState.Standby;
+                _briefStopBanner = false;
+                _fadeStartTick = 0;
+                _standbyUntilTick = Environment.TickCount64 + standbyMs;
                 _lastHeartbeatTick = Environment.TickCount64;
                 if (!Visible)
                 {
@@ -826,12 +894,20 @@ namespace WinCuaDriver
                     return;
                 }
 
-                // Zero-residue idle watchdog: if running without any new heartbeat for >2.6s, auto-fade out!
+                // Smooth standby timeout: auto-fade out cleanly if no next-turn instruction arrives
                 long now = Environment.TickCount64;
-                if (_state == HudState.Running && _lastHeartbeatTick > 0 && now - _lastHeartbeatTick > 2600)
+                if (_state == HudState.Standby && _standbyUntilTick > 0 && now >= _standbyUntilTick)
                 {
                     WatchdogExpired?.Invoke();
-                    StartFadeOut(280);
+                    StartFadeOut(420);
+                    return;
+                }
+
+                // Zero-residue idle watchdog: if running without any new heartbeat for >8s, auto-fade out!
+                if (_state == HudState.Running && _lastHeartbeatTick > 0 && now - _lastHeartbeatTick > 8000)
+                {
+                    WatchdogExpired?.Invoke();
+                    StartFadeOut(320);
                     return;
                 }
 
@@ -843,7 +919,7 @@ namespace WinCuaDriver
                 if (_state == HudState.Hidden) return;
 
                 long now = Environment.TickCount64;
-                float alpha = 1.0f;
+                float alpha = _state == HudState.Standby ? 0.86f : 1.0f;
                 if (_state == HudState.FadingOut && _fadeStartTick > 0)
                 {
                     float t = (now - _fadeStartTick) / (float)_fadeDurationMs;
@@ -855,7 +931,7 @@ namespace WinCuaDriver
                     alpha = (1f - t) * (1f - t);
                 }
 
-                _gradAngle = (_gradAngle + 4.0f) % 360f;
+                _gradAngle = (_gradAngle + (_state == HudState.Standby ? 1.8f : 4.0f)) % 360f;
 
                 // Measure dynamic text width accurately using a scratch Graphics
                 string displayText = _text.Length > 34 ? _text.Substring(0, 34) + "…" : _text;
@@ -867,7 +943,7 @@ namespace WinCuaDriver
                     textW = (int)Math.Ceiling(tg.MeasureString(displayText, font).Width);
                 }
 
-                bool showButtons = _state == HudState.Running || _state == HudState.Paused;
+                bool showButtons = _state == HudState.Running || _state == HudState.Paused || _state == HudState.Standby;
                 int primaryW = _state == HudState.Paused ? 56 : 26;
                 int stopW = 26;
                 int btnAreaW = showButtons ? (primaryW + stopW + 14) : 0;

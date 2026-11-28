@@ -878,15 +878,99 @@ namespace WinCuaDriver
             return Win32Input.CaptureWindowOnly(hwnd, captureDir, rx, ry, rw, rh, maxWidth, includeBase64, nodesToMark);
         }
 
-        public List<object> FindDialogs(IntPtr ownerHwnd)
+        public HashSet<long> CaptureVisibleWindowSet()
+        {
+            var set = new HashSet<long>();
+            int selfPid = Environment.ProcessId;
+            EnumWindows((h, _) =>
+            {
+                if (!Win32Input.IsWindowVisible(h) || Win32Input.IsIconic(h)) return true;
+                GetWindowThreadProcessId(h, out var pid);
+                if (pid == selfPid) return true;
+                if (!Win32Input.GetWindowBounds(h, out var r)) return true;
+                if (r.Right - r.Left < 40 || r.Bottom - r.Top < 25) return true;
+                set.Add(h.ToInt64());
+                return true;
+            }, IntPtr.Zero);
+            return set;
+        }
+
+        public List<object> DiffNewWindows(HashSet<long>? baseline, IntPtr preferredOwnerHwnd, string? processFilter)
+        {
+            var appeared = new List<(int score, long hwnd, object info)>();
+            int selfPid = Environment.ProcessId;
+            uint ownerPid = 0;
+            if (preferredOwnerHwnd != IntPtr.Zero && Win32Input.IsWindow(preferredOwnerHwnd))
+            {
+                GetWindowThreadProcessId(preferredOwnerHwnd, out ownerPid);
+            }
+            var fg = GetForegroundWindow();
+
+            EnumWindows((h, _) =>
+            {
+                long id = h.ToInt64();
+                if (baseline != null && baseline.Contains(id)) return true;
+                if (!Win32Input.IsWindowVisible(h) || Win32Input.IsIconic(h)) return true;
+
+                GetWindowThreadProcessId(h, out var pid);
+                if (pid == selfPid) return true;
+
+                var cls = GetWindowClass(h);
+                if (string.Equals(cls, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase)) return true;
+
+                if (!Win32Input.GetWindowBounds(h, out var rect)) return true;
+                int w = rect.Right - rect.Left;
+                int hgt = rect.Bottom - rect.Top;
+                if (w < 60 || hgt < 35) return true;
+
+                var procName = ResolveRealProcessName(h, out var realPid);
+                if (realPid != 0) pid = realPid;
+                if (_guard.IsProcessBlocked(procName)) return true;
+
+                if (!string.IsNullOrWhiteSpace(processFilter) &&
+                    !procName.Contains(processFilter.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                var owner = GetWindow(h, GW_OWNER);
+                bool ownedByTarget = preferredOwnerHwnd != IntPtr.Zero && owner == preferredOwnerHwnd;
+                bool sameProc = ownerPid != 0 && pid == ownerPid;
+                bool isFg = h == fg;
+
+                int score = (ownedByTarget ? 100 : 0) + (sameProc ? 50 : 0) + (isFg ? 25 : 0) +
+                            (string.Equals(cls, "#32770", StringComparison.OrdinalIgnoreCase) ? 20 : 0);
+
+                appeared.Add((score, id, new
+                {
+                    hwnd = id,
+                    pid = (int)pid,
+                    processName = procName,
+                    title = GetWindowTitle(h),
+                    className = cls,
+                    ownedByTarget,
+                    sameProcess = sameProc,
+                    isForeground = isFg,
+                    rect = new { x = rect.Left, y = rect.Top, width = w, height = hgt }
+                }));
+                return true;
+            }, IntPtr.Zero);
+
+            return appeared.OrderByDescending(x => x.score).Select(x => x.info).ToList();
+        }
+
+        public List<object> FindDialogs(IntPtr ownerHwnd, HashSet<long>? baseline = null)
         {
             _guard.EnsureScreenUnlockedIfConfigured();
             if (!Win32Input.IsWindow(ownerHwnd))
             {
                 return new List<object>();
             }
+            int selfPid = Environment.ProcessId;
             GetWindowThreadProcessId(ownerHwnd, out var ownerPid);
-            var dialogs = new List<object>();
+            bool ownerDisabled = !IsWindowEnabled(ownerHwnd);
+            var fg = GetForegroundWindow();
+            var scored = new List<(int score, object info)>();
 
             EnumWindows((h, _) =>
             {
@@ -894,18 +978,32 @@ namespace WinCuaDriver
                 if (!Win32Input.IsWindowVisible(h) || Win32Input.IsIconic(h)) return true;
 
                 GetWindowThreadProcessId(h, out var pid);
-                var owner = GetWindow(h, GW_OWNER);
-                var cls = GetWindowClass(h);
-                bool ownedByTarget = owner == ownerHwnd;
-                bool sameProcDialog = pid == ownerPid && (string.Equals(cls, "#32770", StringComparison.OrdinalIgnoreCase) || owner != IntPtr.Zero);
+                if (pid == selfPid) return true;
 
-                if (!ownedByTarget && !sameProcDialog) return true;
+                var cls = GetWindowClass(h);
+                if (string.Equals(cls, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase)) return true;
+
+                var owner = GetWindow(h, GW_OWNER);
+                bool ownedByTarget = owner == ownerHwnd;
+                bool isNewWindow = baseline != null && !baseline.Contains(h.ToInt64());
+                bool sameProc = pid == ownerPid;
+                bool isDialogClass = string.Equals(cls, "#32770", StringComparison.OrdinalIgnoreCase);
+                bool isFgPopup = h == fg && (ownerDisabled || isNewWindow);
+
+                // Match: (1) direct GW_OWNER child, (2) same-process dialog or newly spawned window (e.g. WPF/WinForms standalone popup),
+                // or (3) foreground popup when owner window is modal-disabled or newly appeared
+                if (!ownedByTarget && !(sameProc && (isDialogClass || owner != IntPtr.Zero || isNewWindow)) && !isFgPopup)
+                    return true;
+
                 if (!Win32Input.GetWindowBounds(h, out var rect)) return true;
                 int w = rect.Right - rect.Left;
                 int hgt = rect.Bottom - rect.Top;
-                if (w < 60 || hgt < 40) return true;
+                if (w < 60 || hgt < 35) return true;
 
-                dialogs.Add(new
+                int score = (ownedByTarget ? 100 : 0) + (sameProc && isNewWindow ? 80 : 0) +
+                            (sameProc && isDialogClass ? 60 : 0) + (isFgPopup ? 40 : 0) + (sameProc ? 20 : 0);
+
+                scored.Add((score, new
                 {
                     hwnd = h.ToInt64(),
                     pid = (int)pid,
@@ -913,12 +1011,45 @@ namespace WinCuaDriver
                     title = GetWindowTitle(h),
                     className = cls,
                     ownedByTarget,
+                    isNewWindow,
+                    ownerDisabled,
+                    isForeground = h == fg,
                     rect = new { x = rect.Left, y = rect.Top, width = w, height = hgt }
-                });
+                }));
                 return true;
             }, IntPtr.Zero);
 
-            return dialogs;
+            return scored.OrderByDescending(x => x.score).Select(x => x.info).ToList();
+        }
+
+        public object ResolveActiveWindow(IntPtr hwnd, HashSet<long>? baseline)
+        {
+            _guard.EnsureScreenUnlockedIfConfigured();
+            if (!Win32Input.IsWindow(hwnd))
+            {
+                var newly = DiffNewWindows(baseline, IntPtr.Zero, null);
+                if (newly.Count > 0)
+                {
+                    dynamic first = newly[0];
+                    long newH = first.hwnd;
+                    _guard.UpdateActiveTarget(new IntPtr(newH));
+                    _hud.ShowRunning(new IntPtr(newH), (string)first.title, "已接管新窗口");
+                    return new { switched = true, reason = "original_closed", activeHwnd = newH, window = newly[0] };
+                }
+                throw new CuaException("WINDOW_NOT_FOUND", $"Window {hwnd.ToInt64()} no longer exists and no replacement window was found.");
+            }
+
+            var dlgs = FindDialogs(hwnd, baseline);
+            if (dlgs.Count > 0)
+            {
+                dynamic first = dlgs[0];
+                long dlgH = first.hwnd;
+                _guard.UpdateActiveTarget(new IntPtr(dlgH));
+                _hud.ShowRunning(new IntPtr(dlgH), (string)first.title, "已自动接管弹窗");
+                return new { switched = true, reason = "popup_detected", activeHwnd = dlgH, window = dlgs[0] };
+            }
+
+            return new { switched = false, reason = "original_active", activeHwnd = hwnd.ToInt64(), window = GetWindowInfo(hwnd) };
         }
 
         public void ReportProgress(IntPtr hwnd, string message, double? ratio)
@@ -1151,6 +1282,9 @@ namespace WinCuaDriver
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowEnabled(IntPtr hWnd);
 
         [DllImport("user32.dll")]
         private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);

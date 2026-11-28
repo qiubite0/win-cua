@@ -1,7 +1,7 @@
 {
   "name": "win-cua",
   "displayName": "WinCUA (Native Computer Use)",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Windows-native persistent Computer Use plugin: UIA control-tree targeting, cursor-free background window actions, local batch script REPL (cua_run_code), 60fps aurora rainbow glow HUD & bottom-docked floating island, Set-of-Mark annotated screenshots, modal dialog auto-handoff, system tray & panic hotkey.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

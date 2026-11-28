@@ -20,7 +20,9 @@ export const CUA_API_REFERENCE = `# win-cua API Reference (Windows Native UIA + 
 - \`cua.getWindow(hwnd)\` -> \`WinHandle\`
 - \`await cua.findWindow(filter)\` -> \`WinHandle\` (first matching window, throws if none)
 - \`await cua.authorize(processName, scope = "session", allow = true)\` -> \`scope\`: \`"session"\` | \`"persistent"\`
-- \`await cua.setPolicy({ requireAuthForWrite?, allowPhysicalFallback?, stopOnLockScreen?, humanYieldMode?, humanResumeIdleMs?, overlayEnabled?, persist? })\` -> live-update permission, HUD overlay, lock-screen, and soft-pause policy (\`humanYieldMode\`: \`"soft_pause"\` | \`"off"\` | \`"hard_stop"\`)
+- \`await cua.setPolicy({ requireAuthForWrite?, allowPhysicalFallback?, stopOnLockScreen?, humanYieldMode?, humanResumeIdleMs?, standbyAfterBatchMs?, overlayEnabled?, persist? })\` -> live-update permission, HUD overlay, standby glow, lock-screen, and soft-pause policy
+- \`await cua.snapshotWindows()\` / \`await cua.waitNewWindow({ process?, ownerHwnd?, timeoutMs? })\` -> capture visible window baseline and wait for any newly spawned app/popup window
+- \`cua.done()\` -> mark this batch as the final step of the workflow so the aurora HUD fades out cleanly immediately instead of entering 4.5s standby
 - \`await cua.status()\` -> driver PID, apartment state, lock state, human-yield state, allowed/blocked lists
 - \`await cua.sleep(ms)\` -> pause inside local batch script
 - \`cua.attachImage(pathOrBase64)\` -> attach a PNG image to the MCP tool result
@@ -43,7 +45,9 @@ export const CUA_API_REFERENCE = `# win-cua API Reference (Windows Native UIA + 
 - \`await win.windowAction(action)\` -> \`"minimize" | "maximize" | "restore" | "focus" | "close"\`
 - \`await win.screenshot(opts?)\` -> \`{ path, width, height, windowWidth, windowHeight, method, annotated, annotatedNodes, bytes }\`
   - \`opts\`: \`{ x?, y?, width?, height?, maxWidth = 1280, attach = false, annotate = false }\` (\`annotate: true\` draws numbered Set-of-Mark \`#id\` boxes onto the single-window image)
-- \`await win.dialogs()\` / \`await win.waitDialog(timeoutMs = 5000)\` -> detect & auto-attach to modal/owned popup dialogs (e.g. Save As / confirmation boxes) and return a \`WinHandle\`
+- \`await win.dialogs()\` / \`await win.waitDialog(timeoutMs = 5000)\` -> detect & auto-attach to modal/owned/newly-spawned popup dialogs and return a \`WinHandle\`
+- \`await win.clickAndFollow(target, { waitMs = 1800, scanTree = true })\` -> click a button and automatically detect/follow any popup or new window (moving the aurora glow and returning \`{ clicked, switched, activeWindow, popupInfo, tree }\`)
+- \`await win.resolveActive()\` -> check if the window is modal-locked or replaced by a popup and return the currently active \`WinHandle\`
 - \`await win.progress(text, ratio?)\` / \`await cua.progress(text, ratio?)\` -> update the bottom-docked Aurora Island text and optional \`0.0..1.0\` rainbow progress line
 
 ## Example: One-Shot Local Batch Script

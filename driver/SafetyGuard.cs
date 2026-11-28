@@ -18,6 +18,7 @@ namespace WinCuaDriver
         public string HumanYieldMode { get; set; } = "soft_pause"; // "soft_pause" | "off" | "hard_stop"
         public int HumanResumeIdleMs { get; set; } = 2500;
         public int HumanPauseMaxWaitMs { get; set; } = 60000;
+        public int StandbyAfterBatchMs { get; set; } = 4500;
         public bool OverlayEnabled { get; set; } = true;
         public List<string> AllowedProcesses { get; set; } = new List<string>();
         public List<string> BlockedProcesses { get; set; } = new List<string>();
@@ -84,9 +85,9 @@ namespace WinCuaDriver
                     };
                 }
             };
-            _hud.OverlayToggledFromTray += (enabled) => UpdatePolicy(null, null, null, null, null, enabled, persist: true);
-            _hud.YieldModeChangedFromTray += (mode) => UpdatePolicy(null, null, null, mode, null, null, persist: true);
-            _hud.LockScreenPolicyChangedFromTray += (stopOnLock) => UpdatePolicy(null, null, stopOnLock, null, null, null, persist: true);
+            _hud.OverlayToggledFromTray += (enabled) => UpdatePolicy(null, null, null, null, null, null, enabled, persist: true);
+            _hud.YieldModeChangedFromTray += (mode) => UpdatePolicy(null, null, null, mode, null, null, null, persist: true);
+            _hud.LockScreenPolicyChangedFromTray += (stopOnLock) => UpdatePolicy(null, null, stopOnLock, null, null, null, null, persist: true);
 
             _hud.UserPauseRequested += () =>
             {
@@ -138,6 +139,7 @@ namespace WinCuaDriver
                             _policy.HumanYieldMode = NormalizeYieldMode(_policy.HumanYieldMode);
                             _policy.HumanResumeIdleMs = Math.Clamp(_policy.HumanResumeIdleMs <= 0 ? 2500 : _policy.HumanResumeIdleMs, 500, 30000);
                             _policy.HumanPauseMaxWaitMs = Math.Clamp(_policy.HumanPauseMaxWaitMs <= 0 ? 60000 : _policy.HumanPauseMaxWaitMs, 3000, 300000);
+                            _policy.StandbyAfterBatchMs = Math.Clamp(_policy.StandbyAfterBatchMs < 0 ? 4500 : _policy.StandbyAfterBatchMs, 0, 30000);
                             _policy.AllowedProcesses = (_policy.AllowedProcesses ?? new List<string>())
                                 .Select(NormalizeProcessName).Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                             _policy.BlockedProcesses = (_policy.BlockedProcesses ?? new List<string>())
@@ -170,6 +172,7 @@ namespace WinCuaDriver
             bool? stopOnLockScreen,
             string? humanYieldMode,
             int? humanResumeIdleMs,
+            int? standbyAfterBatchMs,
             bool? overlayEnabled,
             bool persist)
         {
@@ -180,6 +183,7 @@ namespace WinCuaDriver
                 if (stopOnLockScreen.HasValue) _policy.StopOnLockScreen = stopOnLockScreen.Value;
                 if (!string.IsNullOrWhiteSpace(humanYieldMode)) _policy.HumanYieldMode = NormalizeYieldMode(humanYieldMode);
                 if (humanResumeIdleMs.HasValue) _policy.HumanResumeIdleMs = Math.Clamp(humanResumeIdleMs.Value, 500, 30000);
+                if (standbyAfterBatchMs.HasValue) _policy.StandbyAfterBatchMs = Math.Clamp(standbyAfterBatchMs.Value, 0, 30000);
                 if (overlayEnabled.HasValue)
                 {
                     _policy.OverlayEnabled = overlayEnabled.Value;
@@ -213,6 +217,7 @@ namespace WinCuaDriver
                 stopOnLockScreen = _policy.StopOnLockScreen,
                 humanYieldMode = _policy.HumanYieldMode,
                 humanResumeIdleMs = _policy.HumanResumeIdleMs,
+                standbyAfterBatchMs = _policy.StandbyAfterBatchMs,
                 overlayEnabled = _policy.OverlayEnabled,
                 screenLocked = locked,
                 screenLockReason = lockReason,
@@ -353,9 +358,14 @@ namespace WinCuaDriver
             _batchStartInputTick = GetLastInputTick();
         }
 
-        public void EndBatch(bool success, long elapsedMs)
+        public IntPtr ActiveTargetRootHwnd => _activeTargetRootHwnd;
+
+        public void EndBatch(bool success, long elapsedMs, bool isFinal, int? standbyOverrideMs, IntPtr preferredNextHwnd, string? standbyHint)
         {
             bool stopped = _userStopRequested;
+            IntPtr lastTarget = _activeTargetRootHwnd;
+            int standbyMs = standbyOverrideMs ?? _policy.StandbyAfterBatchMs;
+
             lock (_lock)
             {
                 _batchActive = false;
@@ -363,8 +373,22 @@ namespace WinCuaDriver
                 StopMonitorUnlocked();
             }
 
-            // ALWAYS dismiss HUD unconditionally on batch end — zero residue guaranteed!
-            _hud?.DismissOnComplete(stoppedByUser: stopped);
+            if (stopped || isFinal || !success || standbyMs <= 0)
+            {
+                _hud?.DismissOnComplete(stoppedByUser: stopped);
+                return;
+            }
+
+            // Smooth standby glow for multi-turn / popup follow-up (auto-fades out if idle)
+            var followTarget = preferredNextHwnd != IntPtr.Zero ? preferredNextHwnd : lastTarget;
+            if (followTarget != IntPtr.Zero)
+            {
+                _hud?.EnterStandby(followTarget, standbyMs, standbyHint);
+            }
+            else
+            {
+                _hud?.DismissOnComplete(stoppedByUser: false);
+            }
         }
 
         public void ResetHumanInterrupt()

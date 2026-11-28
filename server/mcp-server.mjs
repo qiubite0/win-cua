@@ -366,6 +366,44 @@ function createWindowHandle(hwnd, attachedImages) {
       }
     },
 
+    async resolveActive() {
+      const res = await driver.call("resolve_active", { hwnd: numHwnd });
+      return {
+        switched: Boolean(res.switched),
+        reason: res.reason,
+        window: res.window,
+        activeWindow: createWindowHandle(res.activeHwnd, attachedImages)
+      };
+    },
+
+    async clickAndFollow(target, opts = {}) {
+      await driver.call("snapshot_windows", {});
+      const clicked = await handle.click(target, opts);
+      const waitMs = Math.max(200, Number(opts.waitMs) || 1800);
+      const intervalMs = Math.max(40, Number(opts.intervalMs) || 80);
+      const deadline = Date.now() + waitMs;
+
+      while (Date.now() < deadline) {
+        const dlgs = await driver.call("find_dialogs", { hwnd: numHwnd });
+        if (Array.isArray(dlgs) && dlgs.length > 0) {
+          await new Promise((r) => setTimeout(r, 45));
+          const nextWin = createWindowHandle(dlgs[0].hwnd, attachedImages);
+          const tree = opts.scanTree === false ? null : await nextWin.tree({ interactiveOnly: Boolean(opts.interactiveOnly) });
+          return { clicked, switched: true, activeWindow: nextWin, popupInfo: dlgs[0], tree };
+        }
+        const newly = await driver.call("diff_new_windows", { ownerHwnd: numHwnd });
+        if (Array.isArray(newly) && newly.length > 0) {
+          await new Promise((r) => setTimeout(r, 45));
+          const nextWin = createWindowHandle(newly[0].hwnd, attachedImages);
+          const tree = opts.scanTree === false ? null : await nextWin.tree({ interactiveOnly: Boolean(opts.interactiveOnly) });
+          return { clicked, switched: true, activeWindow: nextWin, popupInfo: newly[0], tree };
+        }
+        await new Promise((r) => setTimeout(r, intervalMs));
+      }
+
+      return { clicked, switched: false, activeWindow: handle, popupInfo: null, tree: null };
+    },
+
     async progress(text, ratio = null) {
       return driver.call("progress", {
         hwnd: numHwnd,
@@ -378,7 +416,7 @@ function createWindowHandle(hwnd, attachedImages) {
   return handle;
 }
 
-function buildCuaApi(attachedImages) {
+function buildCuaApi(attachedImages, controlFlags) {
   return {
     async listApps() {
       return driver.call("list_apps", {});
@@ -425,9 +463,38 @@ function buildCuaApi(attachedImages) {
         stopOnLockScreen: opts.stopOnLockScreen ?? null,
         humanYieldMode: opts.humanYieldMode ?? null,
         humanResumeIdleMs: opts.humanResumeIdleMs ?? null,
+        standbyAfterBatchMs: opts.standbyAfterBatchMs ?? null,
         overlayEnabled: opts.overlayEnabled ?? null,
         persist: opts.persist !== false
       });
+    },
+
+    async snapshotWindows() {
+      return driver.call("snapshot_windows", {});
+    },
+
+    async waitNewWindow(opts = {}) {
+      const timeoutMs = Math.max(200, Number(opts.timeoutMs) || 5000);
+      const intervalMs = Math.max(40, Number(opts.intervalMs) || 80);
+      const deadline = Date.now() + timeoutMs;
+      while (true) {
+        const newly = await driver.call("diff_new_windows", {
+          ownerHwnd: Number(opts.ownerHwnd) || 0,
+          process: opts.process ?? null
+        });
+        if (Array.isArray(newly) && newly.length > 0) {
+          return createWindowHandle(newly[0].hwnd, attachedImages);
+        }
+        if (Date.now() >= deadline) {
+          throw new CuaError("WINDOW_TIMEOUT", `No new window appeared within ${timeoutMs}ms.`);
+        }
+        await new Promise((r) => setTimeout(r, intervalMs));
+      }
+    },
+
+    done() {
+      controlFlags.explicitFinal = true;
+      return true;
     },
 
     async status() {
@@ -475,6 +542,8 @@ async function runCodeTool(args) {
   }
   const timeoutMs = Math.max(1000, Math.min(Number(args?.timeoutMs) || 30000, 120000));
   const targetHwnd = args?.targetHwnd ? Number(args.targetHwnd) : 0;
+  const controlFlags = { explicitFinal: Boolean(args?.final) };
+  const standbyMs = typeof args?.standbyMs === "number" ? Math.max(0, Math.min(args.standbyMs, 30000)) : null;
 
   if (batchRunning) {
     return {
@@ -505,7 +574,7 @@ async function runCodeTool(args) {
     await driver.call("begin_batch", { hwnd: targetHwnd }, 10000);
     batchBegun = true;
 
-    const cua = buildCuaApi(attachedImages);
+    const cua = buildCuaApi(attachedImages, controlFlags);
     const sandbox = {
       cua,
       state: replState,
@@ -533,11 +602,30 @@ async function runCodeTool(args) {
     ]);
 
     batchOk = true;
+    let endInfo = null;
+    if (batchBegun) {
+      batchBegun = false;
+      try {
+        endInfo = await driver.call(
+          "end_batch",
+          {
+            success: true,
+            elapsedMs: Math.round(performance.now() - started),
+            final: controlFlags.explicitFinal,
+            standbyMs
+          },
+          5000
+        );
+      } catch {}
+    }
+
     const elapsedMs = Math.round(performance.now() - started);
     const payload = {
       ok: true,
       elapsedMs,
       logs: logs.length ? logs : undefined,
+      appearedWindows: endInfo?.appearedWindows?.length ? endInfo.appearedWindows : undefined,
+      activeDialogs: endInfo?.activeDialogs?.length ? endInfo.activeDialogs : undefined,
       result: result === undefined ? null : result
     };
 
@@ -565,7 +653,7 @@ async function runCodeTool(args) {
   } finally {
     if (batchBegun) {
       try {
-        await driver.call("end_batch", { success: batchOk, elapsedMs: Math.round(performance.now() - started) }, 5000);
+        await driver.call("end_batch", { success: batchOk, elapsedMs: Math.round(performance.now() - started), final: true }, 5000);
       } catch {}
     }
     batchRunning = false;
@@ -601,6 +689,14 @@ const TOOLS = [
         timeoutMs: {
           type: "integer",
           description: "Execution timeout in milliseconds (default 30000, max 120000)."
+        },
+        final: {
+          type: "boolean",
+          description: "Set true on the final step of a workflow to fade out the rainbow glow HUD immediately (360ms). Default false keeps a gentle 4.5s standby glow for seamless multi-turn / popup follow-up."
+        },
+        standbyMs: {
+          type: "integer",
+          description: "Optional override for post-batch standby glow duration in ms (0..30000)."
         }
       },
       required: ["code"],
@@ -746,7 +842,7 @@ async function handleRpc(req) {
           result: {
             protocolVersion: clientVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: "win-cua", version: "1.2.0" }
+            serverInfo: { name: "win-cua", version: "1.2.1" }
           }
         });
       }

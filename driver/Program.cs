@@ -16,6 +16,7 @@ namespace WinCuaDriver
 
         private static Mutex? _execMutex;
         private static bool _holdsExecMutex;
+        private static System.Collections.Generic.HashSet<long>? _batchWindowBaseline;
 
         // CRITICAL: UIA clients MUST run on an MTA thread; STA without a message pump causes 2000ms COM timeouts on every Pattern call!
         [MTAThread]
@@ -103,6 +104,7 @@ namespace WinCuaDriver
                         GetNullableBool(p, "stopOnLockScreen"),
                         GetString(p, "humanYieldMode"),
                         GetNullableInt(p, "humanResumeIdleMs"),
+                        GetNullableInt(p, "standbyAfterBatchMs"),
                         GetNullableBool(p, "overlayEnabled"),
                         GetBool(p, "persist", true));
 
@@ -124,6 +126,7 @@ namespace WinCuaDriver
                     try
                     {
                         var hwnd = GetHwnd(p, "hwnd", required: false);
+                        _batchWindowBaseline = uia.CaptureVisibleWindowSet();
                         guard.BeginBatch(hwnd);
                         return new { ok = true };
                     }
@@ -135,8 +138,55 @@ namespace WinCuaDriver
                 }
 
                 case "end_batch":
-                    guard.EndBatch(GetBool(p, "success", true), GetInt(p, "elapsedMs", 0));
+                {
+                    var activeTarget = guard.ActiveTargetRootHwnd;
+                    var appeared = uia.DiffNewWindows(_batchWindowBaseline, activeTarget, null);
+                    var activeDialogs = activeTarget != IntPtr.Zero ? uia.FindDialogs(activeTarget, _batchWindowBaseline) : new System.Collections.Generic.List<object>();
+
+                    // If a new popup/window appeared during this batch, seamlessly move the standby rainbow glow to it!
+                    IntPtr preferredNext = IntPtr.Zero;
+                    string? standbyHint = null;
+                    if (activeDialogs.Count > 0)
+                    {
+                        dynamic d = activeDialogs[0];
+                        preferredNext = new IntPtr((long)d.hwnd);
+                        string t = (string)d.title;
+                        standbyHint = string.IsNullOrWhiteSpace(t) ? "检测到新弹窗 · 等待接管…" : $"发现弹窗 [{t}] · 等待继续…";
+                    }
+                    else if (appeared.Count > 0)
+                    {
+                        dynamic a = appeared[0];
+                        preferredNext = new IntPtr((long)a.hwnd);
+                        string t = (string)a.title;
+                        standbyHint = string.IsNullOrWhiteSpace(t) ? "发现新窗口 · 等待控制…" : $"发现新窗 [{t}] · 等待继续…";
+                    }
+
+                    guard.EndBatch(
+                        GetBool(p, "success", true),
+                        GetInt(p, "elapsedMs", 0),
+                        GetBool(p, "final", false),
+                        GetNullableInt(p, "standbyMs"),
+                        preferredNext,
+                        standbyHint);
                     ReleaseExecLock();
+                    return new { ok = true, appearedWindows = appeared, activeDialogs };
+                }
+
+                case "snapshot_windows":
+                    _batchWindowBaseline = uia.CaptureVisibleWindowSet();
+                    return new { ok = true, count = _batchWindowBaseline.Count };
+
+                case "diff_new_windows":
+                    return uia.DiffNewWindows(
+                        _batchWindowBaseline,
+                        GetHwnd(p, "ownerHwnd", required: false),
+                        GetString(p, "process"));
+
+                case "resolve_active":
+                    return uia.ResolveActiveWindow(GetHwnd(p, "hwnd", required: true), _batchWindowBaseline);
+
+                case "finish_hud":
+                    guard.EndBatch(true, 0, isFinal: true, standbyOverrideMs: 0, preferredNextHwnd: IntPtr.Zero, standbyHint: null);
                     return new { ok = true };
 
                 case "list_apps":
@@ -229,7 +279,7 @@ namespace WinCuaDriver
                         GetBool(p, "annotate", false));
 
                 case "find_dialogs":
-                    return uia.FindDialogs(GetHwnd(p, "hwnd", required: true));
+                    return uia.FindDialogs(GetHwnd(p, "hwnd", required: true), _batchWindowBaseline);
 
                 case "progress":
                     uia.ReportProgress(

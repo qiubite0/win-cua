@@ -5,6 +5,7 @@
   "humanYieldMode": "soft_pause",
   "humanResumeIdleMs": 2500,
   "humanPauseMaxWaitMs": 60000,
+  "standbyAfterBatchMs": 4500,
   "overlayEnabled": true,
   "allowedProcesses": [],
   "blockedProcesses": []
