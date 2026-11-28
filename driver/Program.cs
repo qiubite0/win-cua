@@ -225,7 +225,18 @@ namespace WinCuaDriver
                         GetNullableInt(p, "width"),
                         GetNullableInt(p, "height"),
                         GetInt(p, "maxWidth", 1280),
-                        GetBool(p, "includeBase64", false));
+                        GetBool(p, "includeBase64", false),
+                        GetBool(p, "annotate", false));
+
+                case "find_dialogs":
+                    return uia.FindDialogs(GetHwnd(p, "hwnd", required: true));
+
+                case "progress":
+                    uia.ReportProgress(
+                        GetHwnd(p, "hwnd", required: false),
+                        GetString(p, "text") ?? "",
+                        GetNullableDouble(p, "ratio"));
+                    return new { ok = true };
 
                 default:
                     throw new CuaException("UNKNOWN_METHOD", $"Unknown driver method '{method}'.");
@@ -285,6 +296,12 @@ namespace WinCuaDriver
         {
             if (p.ValueKind != JsonValueKind.Object) return null;
             return p.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
+        }
+
+        private static double? GetNullableDouble(JsonElement p, string prop)
+        {
+            if (p.ValueKind != JsonValueKind.Object) return null;
+            return p.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var n) ? n : null;
         }
 
         private static bool GetBool(JsonElement p, string prop, bool defaultVal)

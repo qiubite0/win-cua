@@ -72,11 +72,27 @@ namespace WinCuaDriver
         {
             _hud = hud;
             _hud.Enabled = _policy.OverlayEnabled;
+            _hud.GetPolicySnapshot = () =>
+            {
+                lock (_lock)
+                {
+                    return new HudPolicySnapshot
+                    {
+                        OverlayEnabled = _policy.OverlayEnabled,
+                        StopOnLockScreen = _policy.StopOnLockScreen,
+                        HumanYieldMode = _policy.HumanYieldMode
+                    };
+                }
+            };
+            _hud.OverlayToggledFromTray += (enabled) => UpdatePolicy(null, null, null, null, null, enabled, persist: true);
+            _hud.YieldModeChangedFromTray += (mode) => UpdatePolicy(null, null, null, mode, null, null, persist: true);
+            _hud.LockScreenPolicyChangedFromTray += (stopOnLock) => UpdatePolicy(null, null, stopOnLock, null, null, null, persist: true);
+
             _hud.UserPauseRequested += () =>
             {
                 _manualPaused = true;
                 _humanInterrupted = true;
-                _humanInterruptReason = "你点击了暂停按钮";
+                _humanInterruptReason = "已手动暂停";
                 _hud.ShowPaused(_activeTargetRootHwnd, "已手动暂停，点击「继续」恢复", null);
             };
             _hud.UserResumeRequested += () =>
@@ -91,7 +107,7 @@ namespace WinCuaDriver
             {
                 _userStopRequested = true;
                 _manualPaused = false;
-                _hud.ShowFinished(_activeTargetRootHwnd, false, "⏹ 已由用户停止", 1800);
+                _hud.DismissOnComplete(stoppedByUser: true);
             };
         }
 
@@ -339,7 +355,7 @@ namespace WinCuaDriver
 
         public void EndBatch(bool success, long elapsedMs)
         {
-            var lastTarget = _activeTargetRootHwnd;
+            bool stopped = _userStopRequested;
             lock (_lock)
             {
                 _batchActive = false;
@@ -347,15 +363,8 @@ namespace WinCuaDriver
                 StopMonitorUnlocked();
             }
 
-            if (lastTarget != IntPtr.Zero && _hud != null && _policy.OverlayEnabled)
-            {
-                if (_userStopRequested)
-                    _hud.ShowFinished(lastTarget, false, "⏹ 已由用户停止", 1800);
-                else if (success)
-                    _hud.ShowFinished(lastTarget, true, $"✓ WinCUA 操作完成 ({elapsedMs}ms)", 1300);
-                else
-                    _hud.ShowFinished(lastTarget, false, "⚠ WinCUA 任务已结束", 1800);
-            }
+            // ALWAYS dismiss HUD unconditionally on batch end — zero residue guaranteed!
+            _hud?.DismissOnComplete(stoppedByUser: stopped);
         }
 
         public void ResetHumanInterrupt()
@@ -367,7 +376,7 @@ namespace WinCuaDriver
                 _userStopRequested = false;
                 _humanInterruptReason = null;
             }
-            _hud?.HideAll();
+            _hud?.HideAllImmediate();
         }
 
         /// <summary>
@@ -413,7 +422,7 @@ namespace WinCuaDriver
 
             if (string.Equals(mode, "hard_stop", StringComparison.OrdinalIgnoreCase) && !_manualPaused)
             {
-                _hud?.ShowFinished(targetHwnd, false, $"✋ 已让路中断: {_humanInterruptReason}", 2200);
+                _hud?.DismissOnComplete(stoppedByUser: true);
                 throw new CuaException("HUMAN_INTERVENTION", $"Paused to yield control to user: {_humanInterruptReason}. Call cua_reset() when ready.");
             }
 
@@ -439,7 +448,7 @@ namespace WinCuaDriver
                 long now = Environment.TickCount64;
                 if (now - pauseStarted > maxWait)
                 {
-                    _hud?.ShowFinished(targetHwnd, false, "⏱ 暂停超时，已自动结束任务", 2200);
+                    _hud?.DismissOnComplete(stoppedByUser: true);
                     throw new CuaException("HUMAN_PAUSE_TIMEOUT", $"Soft-pause waited over {maxWait / 1000}s without resuming.");
                 }
 

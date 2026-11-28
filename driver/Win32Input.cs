@@ -391,7 +391,8 @@ namespace WinCuaDriver
             int? regionW,
             int? regionH,
             int maxWidth,
-            bool includeBase64)
+            bool includeBase64,
+            List<NodeSnapshot>? annotateNodes = null)
         {
             if (!IsWindow(hwnd))
             {
@@ -469,15 +470,68 @@ namespace WinCuaDriver
             bool ownsFinal = false;
             try
             {
+                double scale = 1.0;
                 if (maxWidth > 0 && workingBmp.Width > maxWidth)
                 {
                     int targetW = maxWidth;
                     int targetH = Math.Max(1, (int)Math.Round(workingBmp.Height * (targetW / (double)workingBmp.Width)));
+                    scale = targetW / (double)workingBmp.Width;
                     finalBmp = new Bitmap(targetW, targetH, PixelFormat.Format32bppArgb);
                     ownsFinal = true;
                     using var g = Graphics.FromImage(finalBmp);
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.DrawImage(workingBmp, 0, 0, targetW, targetH);
+                }
+
+                // Set-of-Mark (SoM) auto-annotation overlay when requested
+                var annotatedList = new List<object>();
+                if (annotateNodes != null && annotateNodes.Count > 0)
+                {
+                    if (!ownsFinal)
+                    {
+                        finalBmp = new Bitmap(workingBmp);
+                        ownsFinal = true;
+                    }
+                    using var g = Graphics.FromImage(finalBmp);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    using var font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+                    var palette = new[]
+                    {
+                        Color.FromArgb(235, 14, 165, 233),
+                        Color.FromArgb(235, 16, 185, 129),
+                        Color.FromArgb(235, 168, 85, 247),
+                        Color.FromArgb(235, 249, 115, 22),
+                        Color.FromArgb(235, 236, 72, 153)
+                    };
+                    int idx = 0;
+                    foreach (var n in annotateNodes)
+                    {
+                        if (n.IsOffscreen || n.Rect.Width < 8 || n.Rect.Height < 8) continue;
+                        int nx = (int)Math.Round((n.Rect.X - cropX) * scale);
+                        int ny = (int)Math.Round((n.Rect.Y - cropY) * scale);
+                        int nw = (int)Math.Round(n.Rect.Width * scale);
+                        int nh = (int)Math.Round(n.Rect.Height * scale);
+                        if (nx + nw < 0 || ny + nh < 0 || nx > finalBmp.Width || ny > finalBmp.Height) continue;
+
+                        var col = palette[idx++ % palette.Length];
+                        using var pen = new Pen(col, 1.8f);
+                        g.DrawRectangle(pen, nx, ny, nw, nh);
+
+                        string tag = $"#{n.Id}";
+                        var sz = g.MeasureString(tag, font);
+                        int tw = (int)Math.Ceiling(sz.Width) + 6;
+                        int th = (int)Math.Ceiling(sz.Height) + 2;
+                        int tx = Math.Clamp(nx, 0, Math.Max(0, finalBmp.Width - tw));
+                        int ty = Math.Clamp(ny - th, 0, Math.Max(0, finalBmp.Height - th));
+                        using var bg = new SolidBrush(col);
+                        using var fg = new SolidBrush(Color.White);
+                        g.FillRectangle(bg, tx, ty, tw, th);
+                        g.DrawString(tag, font, fg, tx + 3, ty + 1);
+
+                        annotatedList.Add(new { id = n.Id, role = n.Role, name = n.Name, automationId = n.AutomationId });
+                        if (annotatedList.Count >= 60) break;
+                    }
                 }
 
                 Directory.CreateDirectory(captureDir);
@@ -500,6 +554,8 @@ namespace WinCuaDriver
                     windowHeight = fullH,
                     crop = new { x = cropX, y = cropY, width = cropW, height = cropH },
                     method,
+                    annotated = annotateNodes != null,
+                    annotatedNodes = annotateNodes != null ? annotatedList : null,
                     bytes = bytes.Length,
                     base64 = includeBase64 ? Convert.ToBase64String(bytes) : null
                 };

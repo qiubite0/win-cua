@@ -41,8 +41,10 @@ export const CUA_API_REFERENCE = `# win-cua API Reference (Windows Native UIA + 
 - \`await win.keys(keySpec, node?)\` -> e.g. \`"Enter"\`, \`"Ctrl+S"\`, \`"Alt+F4"\`, \`"Tab"\` (auto \`SendInput\` with focus restore for modifier hotkeys)
 - \`await win.scroll(direction, amount = 3, node?)\` -> \`direction\`: \`"up" | "down" | "left" | "right"\`
 - \`await win.windowAction(action)\` -> \`"minimize" | "maximize" | "restore" | "focus" | "close"\`
-- \`await win.screenshot(opts?)\` -> \`{ path, width, height, windowWidth, windowHeight, method, bytes }\`
-  - \`opts\`: \`{ x?, y?, width?, height?, maxWidth = 1280, attach = false }\`
+- \`await win.screenshot(opts?)\` -> \`{ path, width, height, windowWidth, windowHeight, method, annotated, annotatedNodes, bytes }\`
+  - \`opts\`: \`{ x?, y?, width?, height?, maxWidth = 1280, attach = false, annotate = false }\` (\`annotate: true\` draws numbered Set-of-Mark \`#id\` boxes onto the single-window image)
+- \`await win.dialogs()\` / \`await win.waitDialog(timeoutMs = 5000)\` -> detect & auto-attach to modal/owned popup dialogs (e.g. Save As / confirmation boxes) and return a \`WinHandle\`
+- \`await win.progress(text, ratio?)\` / \`await cua.progress(text, ratio?)\` -> update the bottom-docked Aurora Island text and optional \`0.0..1.0\` rainbow progress line
 
 ## Example: One-Shot Local Batch Script
 \`\`\`js

@@ -13,9 +13,13 @@
 [![MCP](https://img.shields.io/badge/Protocol-MCP%20Stdio-0EA5E9?style=flat-square)](https://github.com/qiubite0/win-cua)
 [![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
 
-[**项目介绍页**](https://qiubite0.github.io/win-cua/) · [**下载 v1.1.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**快速上手**](#-30-秒一键安装) · [**API 文档**](server/api-reference.mjs)
+[**项目介绍页**](https://qiubite0.github.io/win-cua/) · [**下载 v1.2.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**快速上手**](#-30-秒一键安装) · [**API 文档**](server/api-reference.mjs)
 
 </div>
+
+<p align="center">
+  <img src="assets/infographic-v1.2.png" alt="WinCUA v1.2.0 一图看懂科普介绍图" width="100%" />
+</p>
 
 ---
 
@@ -23,19 +27,20 @@
 
 传统截图点坐标派 Computer Use 在 Windows 上普遍存在四大痛点：**慢（走一步截一次全屏问云端）、费 Token、点不准（DPI/挪窗失效）、抢鼠标（AI 干活时人只能干看着）**。
 
-受 DeepSeek Harness `cua-mcp` 工程思路启发，**WinCUA v1.1** 专为 Windows 10/11 从零构建了一套**零第三方依赖（零 npm 包、零 NuGet 包）**的原生常驻引擎：
+受 DeepSeek Harness `cua-mcp` 工程思路启发，**WinCUA v1.2** 专为 Windows 10/11 从零构建了一套**零第三方依赖（零 npm 包、零 NuGet 包）**的原生常驻引擎：
 
 1. **原生控件树零误差定位**：通过 .NET 原生 Windows UI Automation + `CacheRequest` 单次 IPC 批量预取控件树，按短编号 `#1`, `#2` 或查询选择器 `{ role, nameContains, automationId }` 精准命中，不猜屏幕坐标。
 2. **全程不抢鼠标，左右屏互不干扰**：L0 原生 Win32 后台消息（`WM_SETTEXT` / `BM_CLICK` / `LB_SETCURSEL`）+ L1 UIA Control Patterns 静默直发目标窗口 `HWND`；**物理光标一像素不动**，你左屏照常回微信画图，右窗 AI 静默跑完。
-3. **视觉发光留痕 + 人性化悬浮状态条（v1.1 新增）**：
-   - 独立 UI 线程 32-bit Per-Pixel Alpha 穿透绘制，绝不挡点击、绝不抢焦点；
-   - **窗口青蓝呼吸发光边框**：一眼看清 AI 正在悄悄操作哪个窗口；
-   - **控件操作荧光脉冲留痕**：每次写入/点击/勾选/滚动都在目标控件位置亮起荧光框 + 动作气泡（`✎ 写入`、`● 点击`、`☑ 勾选`），平滑淡出肉眼可见；
-   - **不抢焦点悬浮控制胶囊**：实时显示当前动作，内置 **`⏸ 暂停` / `▶ 继续` / `⏹ 停止`** 按钮，随时随手接管。
-4. **柔和软暂停 + 远程锁屏不停手（v1.1 新增）**：
-   - 人手触碰目标窗口不再硬直报错杀任务，而是自动进入**琥珀色柔和软暂停提示**，操作完离开 **2.5 秒自动无缝续跑**（也可随时点「继续」或「停止」）；
-   - **默认锁屏不停手（`stopOnLockScreen: false`）**，完美兼容远程桌面 RDP 断开与无人值守挂机；默认最大权限、零硬黑名单，全部策略可通过 `policy.json` 或 `cua.setPolicy(...)` 自由定制。
-5. **本地批量脚本提速（`cua_run_code`）+ 单窗裁剪截图**：单次本地跑完 14 步仅 **667ms**（6 步核心写/点仅 **23ms**）；自绘界面仅通过 `PrintWindow` 裁剪目标单窗，绝不抓全屏。
+3. **彩色流光渐变 HUD + 底部极光灵动岛（v1.2 全面重塑）**：
+   - 独立 UI 线程 32-bit Per-Pixel Alpha 穿透绘制，0 挡点击、0 抢焦点、0 拖累主线程；
+   - **60fps 彩色流动霓虹边框**（电光青 → 极光蓝 → 霓虹紫 → 玫红粉 → 落日橙），最大化窗口自动内缩贴边；
+   - **控件操作涟漪留痕**：每次写入/点击/勾选在控件处绽放彩虹框 + 扩散涟漪圆环 + 动作气泡；
+   - **底部避让极光灵动岛 + 任务完成 320ms 自动消散**：停靠目标窗口底部绝不挡 Revit/CAD/Office 顶部 Ribbon，内置 **`⏸` / `▶` / `⏹`** 与彩色进度条；任务完成瞬间丝滑消散 + 2.6s 防残留看门狗，**100% 零黑框残留**；
+   - **托盘右键控制 + 全局急停热键**：托盘一键切策略，`Ctrl+Alt+Pause` 硬件级秒停。
+4. **Set-of-Mark 编号打标截图 + 模态弹窗自动接管（v1.2 新增）**：
+   - `win.screenshot({ annotate: true, attach: true })` 在单窗图上自动标注 `#1` `#2` `#14` 彩框，视觉盲区零点偏；
+   - `await win.waitDialog(3000)` 一行自动接管「另存为 / 确认」等模态子弹窗。
+5. **柔和软暂停 + 远程锁屏不停手 + 最大权限**：碰目标窗切换琥珀呼吸光并倒计时（离开 2.5s 自动续跑）；默认 `stopOnLockScreen: false` 适配 RDP 远程挂机，零硬黑名单局限。
 
 ---
 
@@ -95,7 +100,7 @@ flowchart LR
 - **.NET 9 Desktop Runtime**（若已安装 .NET 6 / 8 / 10 SDK，安装脚本会自动编译适配；否则执行 `winget install Microsoft.DotNet.DesktopRuntime.9`）
 
 ### 方式一：下载 Release 一键安装（推荐）
-1. 前往 [Releases](https://github.com/qiubite0/win-cua/releases/latest) 下载 `win-cua-v1.1.0.zip` 并解压；
+1. 前往 [Releases](https://github.com/qiubite0/win-cua/releases/latest) 下载 `win-cua-v1.2.0.zip` 并解压；
 2. 双击 **`一键安装.bat`**，回车即可自动安装到 **Antigravity（全局常驻）** 与 **Codex / GPT** 并完成握手自检。
 
 ### 方式二：源码克隆安装

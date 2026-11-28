@@ -15,8 +15,7 @@ namespace WinCuaDriver
         Hidden,
         Running,
         Paused,
-        Done,
-        Stopped
+        FadingOut
     }
 
     public sealed class ActionTraceItem
@@ -24,27 +23,41 @@ namespace WinCuaDriver
         public Rectangle ScreenRect { get; set; }
         public string Label { get; set; } = string.Empty;
         public long CreatedTick { get; set; }
-        public int DurationMs { get; set; } = 800;
+        public int DurationMs { get; set; } = 820;
         public Color AccentColor { get; set; } = Color.FromArgb(56, 189, 248);
     }
 
+    public sealed class HudPolicySnapshot
+    {
+        public bool OverlayEnabled { get; set; }
+        public bool StopOnLockScreen { get; set; }
+        public string HumanYieldMode { get; set; } = "soft_pause";
+    }
+
     /// <summary>
-    /// Native click-through glowing border, control action trace highlight, and non-activating floating status pill.
-    /// Runs on its own dedicated STA UI thread so it never interferes with the MTA UIA worker thread.
+    /// Commercial-grade 32-bit Per-Pixel Alpha Aurora Rainbow Glow Border,
+    /// Action Trace with Click Ripples, Non-Activating Bottom-Docked Aurora Island,
+    /// System Tray quick controls, Global Panic Hotkey, and 2.5s Zero-Residue Watchdog.
     /// </summary>
     public sealed class OverlayHud : IDisposable
     {
-        private readonly object _sync = new object();
         private readonly ManualResetEventSlim _ready = new ManualResetEventSlim(false);
         private Thread? _uiThread;
-        private GlowOverlayForm? _glowForm;
-        private StatusPillForm? _pillForm;
+        private AuroraGlowForm? _glowForm;
+        private AuroraIslandForm? _islandForm;
+        private NotifyIcon? _trayIcon;
+        private Mutex? _trayMutex;
+        private bool _ownsTrayMutex;
         private volatile bool _disposed;
         private volatile bool _enabled = true;
 
         public event Action? UserPauseRequested;
         public event Action? UserResumeRequested;
         public event Action? UserStopRequested;
+        public event Action<bool>? OverlayToggledFromTray;
+        public event Action<string>? YieldModeChangedFromTray;
+        public event Action<bool>? LockScreenPolicyChangedFromTray;
+        public Func<HudPolicySnapshot>? GetPolicySnapshot;
 
         public OverlayHud(bool enabled)
         {
@@ -58,7 +71,7 @@ namespace WinCuaDriver
             set
             {
                 _enabled = value;
-                if (!value) HideAll();
+                if (!value) HideAllImmediate();
             }
         }
 
@@ -66,23 +79,24 @@ namespace WinCuaDriver
         {
             _uiThread = new Thread(() =>
             {
-                try
-                {
-                    Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-                }
-                catch { }
+                try { Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); } catch { }
 
                 try
                 {
-                    _glowForm = new GlowOverlayForm();
-                    _pillForm = new StatusPillForm();
-                    _pillForm.PauseClicked += () => UserPauseRequested?.Invoke();
-                    _pillForm.ResumeClicked += () => UserResumeRequested?.Invoke();
-                    _pillForm.StopClicked += () => UserStopRequested?.Invoke();
+                    _glowForm = new AuroraGlowForm();
+                    _islandForm = new AuroraIslandForm();
+                    _islandForm.PauseClicked += () => UserPauseRequested?.Invoke();
+                    _islandForm.ResumeClicked += () => UserResumeRequested?.Invoke();
+                    _islandForm.StopClicked += () => UserStopRequested?.Invoke();
+                    _islandForm.PanicHotkeyPressed += () => UserStopRequested?.Invoke();
+                    _islandForm.WatchdogExpired += () => _glowForm?.StartFadeOut(280);
 
-                    // Force handle creation hidden off-screen
                     var _ = _glowForm.Handle;
-                    var __ = _pillForm.Handle;
+                    var __ = _islandForm.Handle;
+                    _islandForm.RegisterPanicHotkey();
+
+                    InitSingleInstanceTrayIcon();
+
                     _ready.Set();
                     Application.Run();
                 }
@@ -93,32 +107,123 @@ namespace WinCuaDriver
             })
             {
                 IsBackground = true,
-                Name = "WinCuaOverlayHud"
+                Name = "WinCuaAuroraHud"
             };
             _uiThread.SetApartmentState(ApartmentState.STA);
             _uiThread.Start();
             _ready.Wait(1500);
         }
 
-        private void RunOnUi(Action action)
+        private void InitSingleInstanceTrayIcon()
         {
-            if (_disposed) return;
-            var form = _pillForm;
-            if (form == null || form.IsDisposed || !form.IsHandleCreated) return;
             try
             {
-                form.BeginInvoke(action);
+                _trayMutex = new Mutex(false, @"Local\WinCuaTrayIcon_Single");
+                try { _ownsTrayMutex = _trayMutex.WaitOne(0); }
+                catch (AbandonedMutexException) { _ownsTrayMutex = true; }
+                if (!_ownsTrayMutex) return;
+
+                var menu = new ContextMenuStrip();
+                var header = new ToolStripMenuItem("WinCUA v1.2.0 · 原生无感桌面助手") { Enabled = false };
+                var miGlow = new ToolStripMenuItem("彩色流光 HUD 与操作留痕") { CheckOnClick = false };
+                var miSoft = new ToolStripMenuItem("人手让路：柔和软暂停 (2.5s 自动继续)");
+                var miOff = new ToolStripMenuItem("人手让路：挂机全速模式 (不暂停)");
+                var miLock = new ToolStripMenuItem("远程锁屏不停手 (RDP 挂机友好)");
+                var miStop = new ToolStripMenuItem("紧急急停当前任务 (Ctrl+Alt+Pause)");
+                var miHide = new ToolStripMenuItem("立即隐藏发光层");
+
+                menu.Opening += (_, _) =>
+                {
+                    var snap = GetPolicySnapshot?.Invoke() ?? new HudPolicySnapshot { OverlayEnabled = _enabled };
+                    miGlow.Checked = snap.OverlayEnabled;
+                    miSoft.Checked = string.Equals(snap.HumanYieldMode, "soft_pause", StringComparison.OrdinalIgnoreCase);
+                    miOff.Checked = string.Equals(snap.HumanYieldMode, "off", StringComparison.OrdinalIgnoreCase);
+                    miLock.Checked = !snap.StopOnLockScreen;
+                };
+
+                miGlow.Click += (_, _) =>
+                {
+                    var next = !_enabled;
+                    _enabled = next;
+                    OverlayToggledFromTray?.Invoke(next);
+                    if (!next) HideAllImmediate();
+                };
+                miSoft.Click += (_, _) => YieldModeChangedFromTray?.Invoke("soft_pause");
+                miOff.Click += (_, _) => YieldModeChangedFromTray?.Invoke("off");
+                miLock.Click += (_, _) =>
+                {
+                    var snap = GetPolicySnapshot?.Invoke();
+                    bool currentlyContinuesOnLock = snap == null || !snap.StopOnLockScreen;
+                    // Toggle StopOnLockScreen
+                    LockScreenPolicyChangedFromTray?.Invoke(currentlyContinuesOnLock);
+                };
+                miStop.Click += (_, _) => UserStopRequested?.Invoke();
+                miHide.Click += (_, _) => HideAllImmediate();
+
+                menu.Items.AddRange(new ToolStripItem[]
+                {
+                    header,
+                    new ToolStripSeparator(),
+                    miGlow,
+                    miSoft,
+                    miOff,
+                    miLock,
+                    new ToolStripSeparator(),
+                    miStop,
+                    miHide
+                });
+
+                _trayIcon = new NotifyIcon
+                {
+                    Icon = CreateAuroraTrayIcon(),
+                    Text = "WinCUA v1.2.0 — 彩色流光无感桌面助手",
+                    ContextMenuStrip = menu,
+                    Visible = true
+                };
             }
             catch { }
         }
 
-        public void ShowRunning(IntPtr targetHwnd, string windowTitle, string actionText)
+        private static Icon CreateAuroraTrayIcon()
+        {
+            using var bmp = new Bitmap(24, 24, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using var bgBrush = new LinearGradientBrush(new Rectangle(1, 1, 22, 22), Color.FromArgb(0, 240, 255), Color.FromArgb(168, 85, 247), 45f);
+                g.FillEllipse(bgBrush, 1, 1, 22, 22);
+                using var innerBrush = new SolidBrush(Color.FromArgb(12, 18, 34));
+                g.FillEllipse(innerBrush, 4, 4, 16, 16);
+                using var pen = new Pen(Color.FromArgb(56, 232, 255), 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawLines(pen, new[] { new Point(7, 12), new Point(11, 16), new Point(17, 9) });
+            }
+            IntPtr hIcon = bmp.GetHicon();
+            try
+            {
+                return (Icon)Icon.FromHandle(hIcon).Clone();
+            }
+            finally
+            {
+                DestroyIcon(hIcon);
+            }
+        }
+
+        private void RunOnUi(Action action)
+        {
+            if (_disposed) return;
+            var form = _islandForm;
+            if (form == null || form.IsDisposed || !form.IsHandleCreated) return;
+            try { form.BeginInvoke(action); } catch { }
+        }
+
+        public void ShowRunning(IntPtr targetHwnd, string windowTitle, string actionText, double? progress = null)
         {
             if (!_enabled) return;
             RunOnUi(() =>
             {
-                _glowForm?.SetTarget(targetHwnd, HudState.Running);
-                _pillForm?.SetState(HudState.Running, targetHwnd, FormatTitle(windowTitle, actionText));
+                if (targetHwnd != IntPtr.Zero)
+                    _glowForm?.SetTarget(targetHwnd, HudState.Running);
+                _islandForm?.UpdateRunning(targetHwnd, FormatStatus(windowTitle, actionText), progress);
             });
         }
 
@@ -141,10 +246,10 @@ namespace WinCuaDriver
                     ScreenRect = screenRect,
                     Label = label,
                     CreatedTick = Environment.TickCount64,
-                    DurationMs = 850,
+                    DurationMs = 820,
                     AccentColor = accent ?? Color.FromArgb(56, 189, 248)
                 });
-                _pillForm?.SetState(HudState.Running, targetHwnd, $"WinCUA · {label}");
+                _islandForm?.UpdateRunning(targetHwnd, label, null);
             });
         }
 
@@ -152,41 +257,52 @@ namespace WinCuaDriver
         {
             if (!_enabled) return;
             var text = autoResumeRemainingSec.HasValue
-                ? $"✋ {message} ({autoResumeRemainingSec.Value:0.0}s 后自动继续)"
-                : $"⏸ {message}";
+                ? $"{message} · {autoResumeRemainingSec.Value:0.0}s 后自动继续"
+                : message;
             RunOnUi(() =>
             {
-                _glowForm?.SetTarget(targetHwnd, HudState.Paused);
-                _pillForm?.SetState(HudState.Paused, targetHwnd, text);
+                if (targetHwnd != IntPtr.Zero)
+                    _glowForm?.SetTarget(targetHwnd, HudState.Paused);
+                _islandForm?.UpdatePaused(targetHwnd, text);
             });
         }
 
-        public void ShowFinished(IntPtr targetHwnd, bool success, string message, int lingerMs = 1400)
+        /// <summary>
+        /// Unconditionally dismisses both the glow border and floating island smoothly when a batch ends.
+        /// Never depends on targetHwnd so zero residue is guaranteed.
+        /// </summary>
+        public void DismissOnComplete(bool stoppedByUser = false)
         {
-            if (!_enabled) return;
-            var state = success ? HudState.Done : HudState.Stopped;
             RunOnUi(() =>
             {
-                _glowForm?.FadeOutAfter(lingerMs);
-                _pillForm?.SetState(state, targetHwnd, message, autoHideMs: lingerMs);
+                if (stoppedByUser)
+                {
+                    _glowForm?.StartFadeOut(320);
+                    _islandForm?.ShowBriefDismiss("已停止", isStop: true, fadeMs: 420);
+                }
+                else
+                {
+                    _glowForm?.StartFadeOut(320);
+                    _islandForm?.StartFadeOut(320);
+                }
             });
         }
 
-        public void HideAll()
+        public void HideAllImmediate()
         {
             RunOnUi(() =>
             {
                 _glowForm?.HideOverlay();
-                _pillForm?.HidePill();
+                _islandForm?.HideIsland();
             });
         }
 
-        private static string FormatTitle(string windowTitle, string actionText)
+        private static string FormatStatus(string windowTitle, string actionText)
         {
             var shortTitle = string.IsNullOrWhiteSpace(windowTitle) ? "" :
-                (windowTitle.Length > 18 ? windowTitle.Substring(0, 18) + "…" : windowTitle);
-            if (string.IsNullOrEmpty(shortTitle)) return $"WinCUA · {actionText}";
-            return $"WinCUA [{shortTitle}] · {actionText}";
+                (windowTitle.Length > 14 ? windowTitle.Substring(0, 14) + "…" : windowTitle);
+            if (string.IsNullOrEmpty(shortTitle)) return actionText;
+            return $"{shortTitle} · {actionText}";
         }
 
         public void Dispose()
@@ -195,22 +311,42 @@ namespace WinCuaDriver
             _disposed = true;
             try
             {
-                var form = _pillForm;
+                var form = _islandForm;
                 if (form != null && form.IsHandleCreated && !form.IsDisposed)
                 {
                     form.BeginInvoke(new Action(() =>
                     {
+                        try
+                        {
+                            if (_trayIcon != null)
+                            {
+                                _trayIcon.Visible = false;
+                                _trayIcon.Dispose();
+                                _trayIcon = null;
+                            }
+                        }
+                        catch { }
+                        _islandForm?.UnregisterPanicHotkey();
                         _glowForm?.Close();
-                        _pillForm?.Close();
+                        _islandForm?.Close();
                         Application.ExitThread();
                     }));
                 }
             }
             catch { }
+
+            if (_ownsTrayMutex)
+            {
+                try { _trayMutex?.ReleaseMutex(); } catch { }
+                _ownsTrayMutex = false;
+            }
+            try { _trayMutex?.Dispose(); } catch { }
         }
 
-        // --- Layered 32-bit Per-Pixel Alpha Click-Through Glow & Action Trace Overlay ---
-        private sealed class GlowOverlayForm : Form
+        // =========================================================================
+        // 1. Aurora Rainbow Gradient Glow Border + Click Ripple Action Trace Form
+        // =========================================================================
+        private sealed class AuroraGlowForm : Form
         {
             private const int PAD = 14;
             private readonly System.Windows.Forms.Timer _animTimer;
@@ -218,10 +354,31 @@ namespace WinCuaDriver
             private IntPtr _targetHwnd = IntPtr.Zero;
             private HudState _state = HudState.Hidden;
             private long _fadeStartTick;
-            private int _fadeDurationMs;
-            private float _pulsePhase;
+            private int _fadeDurationMs = 320;
+            private float _gradAngle;
 
-            public GlowOverlayForm()
+            private static readonly Color[] AuroraColors =
+            {
+                Color.FromArgb(0, 245, 255),    // Electric Cyan
+                Color.FromArgb(59, 130, 246),   // Aurora Blue
+                Color.FromArgb(168, 85, 247),   // Neon Violet
+                Color.FromArgb(236, 72, 153),   // Magenta Pink
+                Color.FromArgb(249, 115, 22),   // Sunset Coral
+                Color.FromArgb(16, 185, 129),   // Emerald
+                Color.FromArgb(0, 245, 255)     // Loop back seamlessly
+            };
+            private static readonly float[] AuroraPositions = { 0f, 0.18f, 0.36f, 0.54f, 0.72f, 0.88f, 1f };
+
+            private static readonly Color[] PauseColors =
+            {
+                Color.FromArgb(245, 158, 11),
+                Color.FromArgb(251, 191, 36),
+                Color.FromArgb(249, 115, 22),
+                Color.FromArgb(245, 158, 11)
+            };
+            private static readonly float[] PausePositions = { 0f, 0.35f, 0.7f, 1f };
+
+            public AuroraGlowForm()
             {
                 FormBorderStyle = FormBorderStyle.None;
                 ShowInTaskbar = false;
@@ -229,7 +386,7 @@ namespace WinCuaDriver
                 StartPosition = FormStartPosition.Manual;
                 Bounds = new Rectangle(-32000, -32000, 1, 1);
 
-                _animTimer = new System.Windows.Forms.Timer { Interval = 33 };
+                _animTimer = new System.Windows.Forms.Timer { Interval = 22 }; // ~45fps smooth flow
                 _animTimer.Tick += (_, _) => RenderFrame();
             }
 
@@ -261,6 +418,7 @@ namespace WinCuaDriver
                 if (!Visible)
                 {
                     ShowWindow(Handle, SW_SHOWNOACTIVATE);
+                    SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
                 if (!_animTimer.Enabled) _animTimer.Start();
                 RenderFrame();
@@ -274,17 +432,20 @@ namespace WinCuaDriver
                 RenderFrame();
             }
 
-            public void FadeOutAfter(int ms)
+            public void StartFadeOut(int durationMs)
             {
                 if (_state == HudState.Hidden) return;
-                _fadeStartTick = Environment.TickCount64 + Math.Max(200, ms - 350);
-                _fadeDurationMs = 350;
+                _state = HudState.FadingOut;
+                _fadeStartTick = Environment.TickCount64;
+                _fadeDurationMs = Math.Max(120, durationMs);
+                if (!_animTimer.Enabled) _animTimer.Start();
             }
 
             public void HideOverlay()
             {
                 _state = HudState.Hidden;
                 _traces.Clear();
+                _fadeStartTick = 0;
                 _animTimer.Stop();
                 if (Visible) ShowWindow(Handle, SW_HIDE);
             }
@@ -299,31 +460,49 @@ namespace WinCuaDriver
 
                 long now = Environment.TickCount64;
                 float masterAlpha = 1.0f;
-                if (_fadeStartTick > 0 && now >= _fadeStartTick)
+                if (_state == HudState.FadingOut && _fadeStartTick > 0)
                 {
-                    float t = (now - _fadeStartTick) / (float)Math.Max(1, _fadeDurationMs);
+                    float t = (now - _fadeStartTick) / (float)_fadeDurationMs;
                     if (t >= 1.0f)
                     {
                         HideOverlay();
                         return;
                     }
-                    masterAlpha = 1.0f - t;
+                    masterAlpha = (1.0f - t) * (1.0f - t);
                 }
 
                 if (!Win32Input.GetWindowBounds(_targetHwnd, out var wRect)) return;
-                int w = Math.Max(40, wRect.Right - wRect.Left);
-                int h = Math.Max(40, wRect.Bottom - wRect.Top);
-                int left = wRect.Left - PAD;
-                int top = wRect.Top - PAD;
-                int bmpW = w + PAD * 2;
-                int bmpH = h + PAD * 2;
+                int rawW = Math.Max(40, wRect.Right - wRect.Left);
+                int rawH = Math.Max(40, wRect.Bottom - wRect.Top);
 
-                _pulsePhase = (_pulsePhase + 0.14f) % (float)(Math.PI * 2);
-                float breath = 0.72f + 0.28f * (float)Math.Sin(_pulsePhase);
+                // Clamp maximized windows smoothly inside screen bounds so rainbow edges are always visible!
+                var scr = Screen.FromRectangle(new Rectangle(wRect.Left, wRect.Top, rawW, rawH)).WorkingArea;
+                bool isMaximizedLike = wRect.Left <= scr.Left + 2 && wRect.Right >= scr.Right - 2 && wRect.Top <= scr.Top + 2;
 
-                Color baseGlow = _state == HudState.Paused
-                    ? Color.FromArgb(245, 158, 11)   // Amber when soft-paused
-                    : Color.FromArgb(56, 189, 248);  // Cyber cyan when active
+                int left, top, bmpW, bmpH;
+                Rectangle borderRect;
+                int cornerR;
+                if (isMaximizedLike)
+                {
+                    left = scr.Left;
+                    top = scr.Top;
+                    bmpW = scr.Width;
+                    bmpH = scr.Height;
+                    borderRect = new Rectangle(4, 4, bmpW - 8, bmpH - 8);
+                    cornerR = 10;
+                }
+                else
+                {
+                    left = wRect.Left - PAD;
+                    top = wRect.Top - PAD;
+                    bmpW = rawW + PAD * 2;
+                    bmpH = rawH + PAD * 2;
+                    borderRect = new Rectangle(PAD - 1, PAD - 1, rawW + 2, rawH + 2);
+                    cornerR = 11;
+                }
+
+                _gradAngle = (_gradAngle + 3.4f) % 360f;
+                bool isPaused = _state == HudState.Paused;
 
                 using var bmp = new Bitmap(bmpW, bmpH, PixelFormat.Format32bppPArgb);
                 using (var g = Graphics.FromImage(bmp))
@@ -332,11 +511,9 @@ namespace WinCuaDriver
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                     g.Clear(Color.Transparent);
 
-                    // 3-layer soft glowing border around target window
-                    var borderRect = new Rectangle(PAD - 1, PAD - 1, w + 2, h + 2);
-                    DrawGlowRoundedRect(g, borderRect, 10, baseGlow, breath * masterAlpha);
+                    DrawRainbowGlowRect(g, borderRect, cornerR, _gradAngle, isPaused, masterAlpha, outerSpread: isMaximizedLike ? 0 : 4);
 
-                    // Render active control highlight traces with smooth fade-out
+                    // Draw active control highlights with rainbow aura + expanding click ripple + floating tag
                     _traces.RemoveAll(tr => now - tr.CreatedTick > tr.DurationMs);
                     foreach (var tr in _traces)
                     {
@@ -353,33 +530,43 @@ namespace WinCuaDriver
                         if (localRect.Right < 0 || localRect.Bottom < 0 || localRect.Left > bmpW || localRect.Top > bmpH)
                             continue;
 
-                        // Pulsing fill + glowing outline on touched control
-                        using (var fillBrush = new SolidBrush(Color.FromArgb((int)(55 * alpha), tr.AccentColor)))
-                        using (var path = CreateRoundedPath(localRect, 6))
+                        // Soft tinted fill + rainbow stroke on target control
+                        using (var fillPath = CreateRoundedPath(localRect, 6))
+                        using (var fillBrush = new SolidBrush(Color.FromArgb((int)(42 * alpha), tr.AccentColor)))
                         {
-                            g.FillPath(fillBrush, path);
+                            g.FillPath(fillBrush, fillPath);
                         }
-                        DrawGlowRoundedRect(g, localRect, 6, tr.AccentColor, alpha);
+                        DrawRainbowGlowRect(g, localRect, 6, (_gradAngle + 90f) % 360f, false, alpha, outerSpread: 2);
 
-                        // Compact floating action badge near the highlighted control
+                        // Expanding ripple ring from control center
+                        int cx = localRect.Left + localRect.Width / 2;
+                        int cy = localRect.Top + localRect.Height / 2;
+                        float rRad = 6f + age * 28f;
+                        int rAlpha = (int)(190 * (1f - age) * masterAlpha);
+                        if (rAlpha > 5)
+                        {
+                            using var ripPen = new Pen(Color.FromArgb(rAlpha, 0, 245, 255), 2.0f);
+                            g.DrawEllipse(ripPen, cx - rRad, cy - rRad, rRad * 2, rRad * 2);
+                        }
+
+                        // Compact frosted action tag near the control
                         if (!string.IsNullOrWhiteSpace(tr.Label))
                         {
                             using var font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold);
-                            var textSize = g.MeasureString(tr.Label, font);
-                            int bw = (int)Math.Ceiling(textSize.Width) + 14;
-                            int bh = (int)Math.Ceiling(textSize.Height) + 6;
-                            int bx = Math.Clamp(localRect.Left, 4, Math.Max(4, bmpW - bw - 4));
-                            int by = localRect.Top - bh - 4;
-                            if (by < 4) by = Math.Min(bmpH - bh - 4, localRect.Bottom + 4);
+                            var ts = g.MeasureString(tr.Label, font);
+                            int bw = (int)Math.Ceiling(ts.Width) + 16;
+                            int bh = (int)Math.Ceiling(ts.Height) + 6;
+                            int bx = Math.Clamp(localRect.Left, 8, Math.Max(8, bmpW - bw - 8));
+                            int by = localRect.Top - bh - 5;
+                            if (by < 8) by = Math.Min(bmpH - bh - 8, localRect.Bottom + 5);
 
                             var badgeRect = new Rectangle(bx, by, bw, bh);
-                            using var bgPath = CreateRoundedPath(badgeRect, 6);
-                            using var bgBrush = new SolidBrush(Color.FromArgb((int)(225 * alpha), 15, 23, 42));
-                            using var bdPen = new Pen(Color.FromArgb((int)(220 * alpha), tr.AccentColor), 1.2f);
+                            using var bgPath = CreateRoundedPath(badgeRect, bh / 2);
+                            using var bgBrush = new SolidBrush(Color.FromArgb((int)(225 * alpha), 12, 18, 34));
                             using var txtBrush = new SolidBrush(Color.FromArgb((int)(250 * alpha), 241, 245, 249));
                             g.FillPath(bgBrush, bgPath);
-                            g.DrawPath(bdPen, bgPath);
-                            g.DrawString(tr.Label, font, txtBrush, bx + 7, by + 3);
+                            DrawRainbowBorderThin(g, badgeRect, bh / 2, _gradAngle, alpha, 1.3f);
+                            g.DrawString(tr.Label, font, txtBrush, bx + 8, by + 3);
                         }
                     }
                 }
@@ -387,119 +574,147 @@ namespace WinCuaDriver
                 ApplyLayeredBitmap(Handle, bmp, left, top);
             }
 
-            private static void DrawGlowRoundedRect(Graphics g, Rectangle r, int radius, Color color, float intensity)
+            private static void DrawRainbowGlowRect(Graphics g, Rectangle rect, int radius, float angle, bool paused, float alpha, int outerSpread)
             {
-                int aOuter = (int)Math.Clamp(50 * intensity, 0, 255);
-                int aMid = (int)Math.Clamp(115 * intensity, 0, 255);
-                int aCore = (int)Math.Clamp(235 * intensity, 0, 255);
+                if (rect.Width < 4 || rect.Height < 4 || alpha <= 0.01f) return;
 
-                using var pathOuter = CreateRoundedPath(Rectangle.Inflate(r, 4, 4), radius + 3);
-                using var penOuter = new Pen(Color.FromArgb(aOuter, color), 7f);
-                g.DrawPath(penOuter, pathOuter);
+                var colors = paused ? PauseColors : AuroraColors;
+                var positions = paused ? PausePositions : AuroraPositions;
 
-                using var pathMid = CreateRoundedPath(Rectangle.Inflate(r, 1, 1), radius + 1);
-                using var penMid = new Pen(Color.FromArgb(aMid, color), 3.5f);
-                g.DrawPath(penMid, pathMid);
+                void DrawLayer(Rectangle r, int rad, float width, float layerAlpha)
+                {
+                    if (r.Width < 4 || r.Height < 4) return;
+                    using var brush = new LinearGradientBrush(r, colors[0], colors[^1], angle, true);
+                    var blend = new ColorBlend
+                    {
+                        Positions = positions,
+                        Colors = Array.ConvertAll(colors, c => Color.FromArgb((int)Math.Clamp(layerAlpha * alpha, 0, 255), c))
+                    };
+                    brush.InterpolationColors = blend;
+                    using var pen = new Pen(brush, width) { LineJoin = LineJoin.Round };
+                    using var path = CreateRoundedPath(r, rad);
+                    g.DrawPath(pen, path);
+                }
 
-                using var pathCore = CreateRoundedPath(r, radius);
-                using var penCore = new Pen(Color.FromArgb(aCore, color), 1.8f);
-                g.DrawPath(penCore, pathCore);
+                if (outerSpread > 0)
+                {
+                    DrawLayer(Rectangle.Inflate(rect, outerSpread, outerSpread), radius + outerSpread, 9.5f, 52f);
+                    DrawLayer(Rectangle.Inflate(rect, 1, 1), radius + 1, 4.8f, 125f);
+                }
+                else
+                {
+                    DrawLayer(rect, radius, 8.0f, 65f);
+                    DrawLayer(rect, radius, 4.2f, 140f);
+                }
+                DrawLayer(rect, radius, 2.2f, 245f);
             }
 
-            private static GraphicsPath CreateRoundedPath(Rectangle r, int radius)
+            private static void DrawRainbowBorderThin(Graphics g, Rectangle rect, int radius, float angle, float alpha, float width)
             {
-                var path = new GraphicsPath();
-                int d = Math.Max(2, Math.Min(radius * 2, Math.Min(r.Width, r.Height)));
-                path.AddArc(r.X, r.Y, d, d, 180, 90);
-                path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-                path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-                path.CloseFigure();
-                return path;
+                if (rect.Width < 4 || rect.Height < 4) return;
+                using var brush = new LinearGradientBrush(rect, AuroraColors[0], AuroraColors[^1], angle, true);
+                var blend = new ColorBlend
+                {
+                    Positions = AuroraPositions,
+                    Colors = Array.ConvertAll(AuroraColors, c => Color.FromArgb((int)Math.Clamp(220 * alpha, 0, 255), c))
+                };
+                brush.InterpolationColors = blend;
+                using var pen = new Pen(brush, width);
+                using var path = CreateRoundedPath(rect, radius);
+                g.DrawPath(pen, path);
             }
         }
 
-        // --- Non-Activating Interactive Floating Status Pill (Pause / Resume / Stop) ---
-        private sealed class StatusPillForm : Form
+        // =========================================================================
+        // 2. Full 32-bit Per-Pixel Alpha Custom-Painted "Aurora Island" Pill
+        //    - True anti-aliased rounded pill with animated rainbow border
+        //    - Bottom-docked to never block Revit/Office/Browser top Ribbon
+        //    - Non-activating interactive Pause / Resume / Stop micro-buttons
+        //    - Built-in 2.5s idle watchdog + smooth 320ms fade-out on completion
+        // =========================================================================
+        private sealed class AuroraIslandForm : Form
         {
-            private readonly Label _dotLabel;
-            private readonly Label _textLabel;
-            private readonly Button _btnPause;
-            private readonly Button _btnResume;
-            private readonly Button _btnStop;
-            private readonly System.Windows.Forms.Timer _autoHideTimer;
-            private Color _borderColor = Color.FromArgb(56, 189, 248);
+            private const int HOTKEY_ID_1 = 0x5743; // 'WC'
+            private const int PILL_H = 36;
+            private const int PAD = 8; // outer glow margin around pill
+
+            private readonly System.Windows.Forms.Timer _animTimer;
+            private HudState _state = HudState.Hidden;
+            private IntPtr _targetHwnd = IntPtr.Zero;
+            private string _text = "";
+            private double? _progress;
+            private bool _briefStopBanner;
+            private float _gradAngle;
+            private long _lastHeartbeatTick;
+            private long _fadeStartTick;
+            private int _fadeDurationMs = 320;
+
+            // Interactive hit-test button rectangles (in bitmap/form local coords)
+            private Rectangle _btnPrimaryRect = Rectangle.Empty; // Pause (running) or Resume (paused)
+            private Rectangle _btnStopRect = Rectangle.Empty;
+            private int _hoveredBtn; // 0=none, 1=primary, 2=stop
+
+            private static readonly Color[] AuroraColors =
+            {
+                Color.FromArgb(0, 245, 255),
+                Color.FromArgb(59, 130, 246),
+                Color.FromArgb(168, 85, 247),
+                Color.FromArgb(236, 72, 153),
+                Color.FromArgb(249, 115, 22),
+                Color.FromArgb(0, 245, 255)
+            };
+            private static readonly float[] AuroraPos = { 0f, 0.22f, 0.44f, 0.66f, 0.84f, 1f };
 
             public event Action? PauseClicked;
             public event Action? ResumeClicked;
             public event Action? StopClicked;
+            public event Action? PanicHotkeyPressed;
+            public event Action? WatchdogExpired;
 
-            public StatusPillForm()
+            public AuroraIslandForm()
             {
                 FormBorderStyle = FormBorderStyle.None;
                 ShowInTaskbar = false;
                 TopMost = true;
                 StartPosition = FormStartPosition.Manual;
-                BackColor = Color.FromArgb(15, 23, 42);
-                ForeColor = Color.FromArgb(241, 245, 249);
-                Opacity = 0.94;
-                Height = 36;
-                Width = 360;
-                DoubleBuffered = true;
+                Bounds = new Rectangle(-32000, -32000, 1, 1);
 
-                _dotLabel = new Label
+                _animTimer = new System.Windows.Forms.Timer { Interval = 25 };
+                _animTimer.Tick += (_, _) => OnTick();
+
+                MouseMove += (_, e) =>
                 {
-                    Text = "●",
-                    Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-                    ForeColor = Color.FromArgb(56, 189, 248),
-                    AutoSize = true,
-                    Location = new Point(12, 8)
+                    int prev = _hoveredBtn;
+                    if (!_btnPrimaryRect.IsEmpty && _btnPrimaryRect.Contains(e.Location)) _hoveredBtn = 1;
+                    else if (!_btnStopRect.IsEmpty && _btnStopRect.Contains(e.Location)) _hoveredBtn = 2;
+                    else _hoveredBtn = 0;
+                    Cursor = _hoveredBtn > 0 ? Cursors.Hand : Cursors.Default;
+                    if (prev != _hoveredBtn) RenderPill();
                 };
 
-                _textLabel = new Label
+                MouseLeave += (_, _) =>
                 {
-                    Text = "WinCUA 就绪",
-                    Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
-                    ForeColor = Color.FromArgb(241, 245, 249),
-                    AutoSize = true,
-                    MaximumSize = new Size(420, 22),
-                    Location = new Point(30, 9)
+                    if (_hoveredBtn != 0)
+                    {
+                        _hoveredBtn = 0;
+                        Cursor = Cursors.Default;
+                        RenderPill();
+                    }
                 };
 
-                _btnPause = MakeMiniButton("⏸ 暂停", Color.FromArgb(51, 65, 85), Color.FromArgb(226, 232, 240));
-                _btnPause.Click += (_, _) => PauseClicked?.Invoke();
-
-                _btnResume = MakeMiniButton("▶ 继续", Color.FromArgb(16, 185, 129), Color.White);
-                _btnResume.Click += (_, _) => ResumeClicked?.Invoke();
-
-                _btnStop = MakeMiniButton("⏹ 停止", Color.FromArgb(220, 38, 38), Color.White);
-                _btnStop.Click += (_, _) => StopClicked?.Invoke();
-
-                Controls.AddRange(new Control[] { _dotLabel, _textLabel, _btnPause, _btnResume, _btnStop });
-
-                _autoHideTimer = new System.Windows.Forms.Timer();
-                _autoHideTimer.Tick += (_, _) =>
+                MouseDown += (_, e) =>
                 {
-                    _autoHideTimer.Stop();
-                    HidePill();
+                    if (e.Button != MouseButtons.Left) return;
+                    if (!_btnPrimaryRect.IsEmpty && _btnPrimaryRect.Contains(e.Location))
+                    {
+                        if (_state == HudState.Paused) ResumeClicked?.Invoke();
+                        else if (_state == HudState.Running) PauseClicked?.Invoke();
+                    }
+                    else if (!_btnStopRect.IsEmpty && _btnStopRect.Contains(e.Location))
+                    {
+                        StopClicked?.Invoke();
+                    }
                 };
-            }
-
-            private static Button MakeMiniButton(string text, Color bg, Color fg)
-            {
-                var b = new Button
-                {
-                    Text = text,
-                    FlatStyle = FlatStyle.Flat,
-                    BackColor = bg,
-                    ForeColor = fg,
-                    Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold),
-                    Size = new Size(62, 24),
-                    TabStop = false,
-                    Cursor = Cursors.Hand
-                };
-                b.FlatAppearance.BorderSize = 0;
-                return b;
             }
 
             protected override bool ShowWithoutActivation => true;
@@ -509,7 +724,7 @@ namespace WinCuaDriver
                 get
                 {
                     var cp = base.CreateParams;
-                    cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+                    cp.ExStyle |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
                     return cp;
                 }
             }
@@ -517,99 +732,349 @@ namespace WinCuaDriver
             protected override void WndProc(ref Message m)
             {
                 if (m.Msg == WM_MOUSEACTIVATE) { m.Result = (IntPtr)MA_NOACTIVATE; return; }
+                if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == HOTKEY_ID_1)
+                {
+                    PanicHotkeyPressed?.Invoke();
+                    return;
+                }
                 base.WndProc(ref m);
             }
 
-            protected override void OnPaint(PaintEventArgs e)
+            public void RegisterPanicHotkey()
             {
-                base.OnPaint(e);
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                using var pen = new Pen(_borderColor, 1.8f);
-                e.Graphics.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
+                try
+                {
+                    // Ctrl + Alt + Pause (VK_PAUSE = 0x13)
+                    RegisterHotKey(Handle, HOTKEY_ID_1, MOD_CONTROL | MOD_ALT, 0x13);
+                }
+                catch { }
             }
 
-            public void SetState(HudState state, IntPtr targetHwnd, string message, int autoHideMs = 0)
+            public void UnregisterPanicHotkey()
             {
-                _autoHideTimer.Stop();
+                try { UnregisterHotKey(Handle, HOTKEY_ID_1); } catch { }
+            }
 
-                _textLabel.Text = message;
-                switch (state)
-                {
-                    case HudState.Running:
-                        _borderColor = Color.FromArgb(56, 189, 248);
-                        _dotLabel.ForeColor = Color.FromArgb(56, 189, 248);
-                        _btnPause.Visible = true;
-                        _btnResume.Visible = false;
-                        _btnStop.Visible = true;
-                        break;
-                    case HudState.Paused:
-                        _borderColor = Color.FromArgb(245, 158, 11);
-                        _dotLabel.ForeColor = Color.FromArgb(245, 158, 11);
-                        _btnPause.Visible = false;
-                        _btnResume.Visible = true;
-                        _btnStop.Visible = true;
-                        break;
-                    case HudState.Done:
-                        _borderColor = Color.FromArgb(16, 185, 129);
-                        _dotLabel.ForeColor = Color.FromArgb(16, 185, 129);
-                        _btnPause.Visible = false;
-                        _btnResume.Visible = false;
-                        _btnStop.Visible = false;
-                        break;
-                    default:
-                        _borderColor = Color.FromArgb(239, 68, 68);
-                        _dotLabel.ForeColor = Color.FromArgb(239, 68, 68);
-                        _btnPause.Visible = false;
-                        _btnResume.Visible = false;
-                        _btnStop.Visible = false;
-                        break;
-                }
-
-                // Dynamic compact layout
-                int x = _textLabel.Right + 12;
-                if (_btnPause.Visible) { _btnPause.Location = new Point(x, 6); x += _btnPause.Width + 6; }
-                if (_btnResume.Visible) { _btnResume.Location = new Point(x, 6); x += _btnResume.Width + 6; }
-                if (_btnStop.Visible) { _btnStop.Location = new Point(x, 6); x += _btnStop.Width + 6; }
-                Width = Math.Max(220, x + 8);
-
-                PositionNearTarget(targetHwnd);
-                Invalidate();
-
+            public void UpdateRunning(IntPtr targetHwnd, string text, double? progress)
+            {
+                if (targetHwnd != IntPtr.Zero) _targetHwnd = targetHwnd;
+                _text = string.IsNullOrWhiteSpace(text) ? "WinCUA 后台运行中" : text;
+                if (progress.HasValue) _progress = Math.Clamp(progress.Value, 0.0, 1.0);
+                _state = HudState.Running;
+                _briefStopBanner = false;
+                _fadeStartTick = 0;
+                _lastHeartbeatTick = Environment.TickCount64;
                 if (!Visible)
                 {
                     ShowWindow(Handle, SW_SHOWNOACTIVATE);
+                    SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
-                if (autoHideMs > 0)
-                {
-                    _autoHideTimer.Interval = autoHideMs;
-                    _autoHideTimer.Start();
-                }
+                if (!_animTimer.Enabled) _animTimer.Start();
+                RenderPill();
             }
 
-            private void PositionNearTarget(IntPtr targetHwnd)
+            public void UpdatePaused(IntPtr targetHwnd, string text)
             {
-                var screen = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
-                int px = screen.Left + (screen.Width - Width) / 2;
-                int py = screen.Top + 12;
-
-                if (targetHwnd != IntPtr.Zero && Win32Input.IsWindow(targetHwnd) && !Win32Input.IsIconic(targetHwnd) &&
-                    Win32Input.GetWindowBounds(targetHwnd, out var wRect))
+                if (targetHwnd != IntPtr.Zero) _targetHwnd = targetHwnd;
+                _text = text;
+                _state = HudState.Paused;
+                _briefStopBanner = false;
+                _fadeStartTick = 0;
+                _lastHeartbeatTick = Environment.TickCount64;
+                if (!Visible)
                 {
-                    var tgtScreen = Screen.FromRectangle(new Rectangle(wRect.Left, wRect.Top, Math.Max(1, wRect.Right - wRect.Left), Math.Max(1, wRect.Bottom - wRect.Top))).WorkingArea;
-                    int centerX = wRect.Left + (wRect.Right - wRect.Left) / 2;
-                    px = Math.Clamp(centerX - Width / 2, tgtScreen.Left + 8, Math.Max(tgtScreen.Left + 8, tgtScreen.Right - Width - 8));
-                    int aboveY = wRect.Top - Height - 8;
-                    py = aboveY >= tgtScreen.Top + 6 ? aboveY : tgtScreen.Top + 10;
+                    ShowWindow(Handle, SW_SHOWNOACTIVATE);
+                    SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
-
-                SetWindowPos(Handle, HWND_TOPMOST, px, py, Width, Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                if (!_animTimer.Enabled) _animTimer.Start();
+                RenderPill();
             }
 
-            public void HidePill()
+            public void ShowBriefDismiss(string text, bool isStop, int fadeMs)
             {
-                _autoHideTimer.Stop();
+                _text = text;
+                _briefStopBanner = isStop;
+                _progress = null;
+                StartFadeOut(fadeMs);
+            }
+
+            public void StartFadeOut(int durationMs)
+            {
+                if (_state == HudState.Hidden) return;
+                _state = HudState.FadingOut;
+                _fadeStartTick = Environment.TickCount64;
+                _fadeDurationMs = Math.Max(120, durationMs);
+                if (!_animTimer.Enabled) _animTimer.Start();
+                RenderPill();
+            }
+
+            public void HideIsland()
+            {
+                _state = HudState.Hidden;
+                _progress = null;
+                _fadeStartTick = 0;
+                _hoveredBtn = 0;
+                _animTimer.Stop();
                 if (Visible) ShowWindow(Handle, SW_HIDE);
             }
+
+            private void OnTick()
+            {
+                if (_state == HudState.Hidden)
+                {
+                    _animTimer.Stop();
+                    return;
+                }
+
+                // Zero-residue idle watchdog: if running without any new heartbeat for >2.6s, auto-fade out!
+                long now = Environment.TickCount64;
+                if (_state == HudState.Running && _lastHeartbeatTick > 0 && now - _lastHeartbeatTick > 2600)
+                {
+                    WatchdogExpired?.Invoke();
+                    StartFadeOut(280);
+                    return;
+                }
+
+                RenderPill();
+            }
+
+            private void RenderPill()
+            {
+                if (_state == HudState.Hidden) return;
+
+                long now = Environment.TickCount64;
+                float alpha = 1.0f;
+                if (_state == HudState.FadingOut && _fadeStartTick > 0)
+                {
+                    float t = (now - _fadeStartTick) / (float)_fadeDurationMs;
+                    if (t >= 1.0f)
+                    {
+                        HideIsland();
+                        return;
+                    }
+                    alpha = (1f - t) * (1f - t);
+                }
+
+                _gradAngle = (_gradAngle + 4.0f) % 360f;
+
+                // Measure dynamic text width accurately using a scratch Graphics
+                string displayText = _text.Length > 34 ? _text.Substring(0, 34) + "…" : _text;
+                int textW;
+                using (var tmpBmp = new Bitmap(1, 1))
+                using (var tg = Graphics.FromImage(tmpBmp))
+                using (var font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold))
+                {
+                    textW = (int)Math.Ceiling(tg.MeasureString(displayText, font).Width);
+                }
+
+                bool showButtons = _state == HudState.Running || _state == HudState.Paused;
+                int primaryW = _state == HudState.Paused ? 56 : 26;
+                int stopW = 26;
+                int btnAreaW = showButtons ? (primaryW + stopW + 14) : 0;
+
+                int pillW = Math.Clamp(34 + textW + 14 + btnAreaW + 10, 170, 560);
+                int bmpW = pillW + PAD * 2;
+                int bmpH = PILL_H + PAD * 2;
+
+                var pillRect = new Rectangle(PAD, PAD, pillW, PILL_H);
+                int pillRadius = PILL_H / 2;
+
+                using var bmp = new Bitmap(bmpW, bmpH, PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    g.Clear(Color.Transparent);
+
+                    // Soft outer colored aura around the island
+                    Color glowColor = _state == HudState.Paused
+                        ? Color.FromArgb((int)(75 * alpha), 245, 158, 11)
+                        : _briefStopBanner
+                            ? Color.FromArgb((int)(75 * alpha), 239, 68, 68)
+                            : Color.FromArgb((int)(65 * alpha), 56, 189, 248);
+                    using (var auraPath = CreateRoundedPath(Rectangle.Inflate(pillRect, 2, 2), pillRadius + 2))
+                    using (var auraPen = new Pen(glowColor, 6f))
+                    {
+                        g.DrawPath(auraPen, auraPath);
+                    }
+
+                    // Frosted dark glass body
+                    using (var bodyPath = CreateRoundedPath(pillRect, pillRadius))
+                    using (var bodyBrush = new LinearGradientBrush(
+                        pillRect,
+                        Color.FromArgb((int)(232 * alpha), 15, 23, 42),
+                        Color.FromArgb((int)(240 * alpha), 10, 15, 30),
+                        90f))
+                    {
+                        g.FillPath(bodyBrush, bodyPath);
+                    }
+
+                    // Animated rainbow border (or amber when paused)
+                    using (var borderPath = CreateRoundedPath(pillRect, pillRadius))
+                    {
+                        if (_state == HudState.Paused)
+                        {
+                            using var pPen = new Pen(Color.FromArgb((int)(235 * alpha), 245, 158, 11), 1.8f);
+                            g.DrawPath(pPen, borderPath);
+                        }
+                        else if (_briefStopBanner)
+                        {
+                            using var sPen = new Pen(Color.FromArgb((int)(235 * alpha), 239, 68, 68), 1.8f);
+                            g.DrawPath(sPen, borderPath);
+                        }
+                        else
+                        {
+                            using var rBrush = new LinearGradientBrush(pillRect, AuroraColors[0], AuroraColors[^1], _gradAngle, true);
+                            rBrush.InterpolationColors = new ColorBlend
+                            {
+                                Positions = AuroraPos,
+                                Colors = Array.ConvertAll(AuroraColors, c => Color.FromArgb((int)(235 * alpha), c))
+                            };
+                            using var rPen = new Pen(rBrush, 1.8f);
+                            g.DrawPath(rPen, borderPath);
+                        }
+                    }
+
+                    // Optional ultra-thin rainbow progress line along inner bottom edge
+                    if (_progress.HasValue && _state == HudState.Running)
+                    {
+                        int pMargin = 16;
+                        int pFullW = pillW - pMargin * 2;
+                        int pCurW = Math.Max(6, (int)(pFullW * _progress.Value));
+                        var pRect = new Rectangle(pillRect.Left + pMargin, pillRect.Bottom - 4, pCurW, 2);
+                        using var pBrush = new LinearGradientBrush(pillRect, Color.FromArgb((int)(230 * alpha), 0, 245, 255), Color.FromArgb((int)(230 * alpha), 236, 72, 153), 0f);
+                        g.FillRectangle(pBrush, pRect);
+                    }
+
+                    // Breathing glowing status orb on left
+                    int orbX = pillRect.Left + 14;
+                    int orbY = pillRect.Top + (PILL_H - 10) / 2;
+                    Color orbColor = _state == HudState.Paused
+                        ? Color.FromArgb((int)(255 * alpha), 251, 191, 36)
+                        : _briefStopBanner
+                            ? Color.FromArgb((int)(255 * alpha), 248, 113, 113)
+                            : Color.FromArgb((int)(255 * alpha), 0, 245, 255);
+                    using (var orbGlow = new SolidBrush(Color.FromArgb((int)(80 * alpha), orbColor)))
+                    {
+                        g.FillEllipse(orbGlow, orbX - 3, orbY - 3, 16, 16);
+                    }
+                    using (var orbBrush = new SolidBrush(orbColor))
+                    {
+                        g.FillEllipse(orbBrush, orbX, orbY, 10, 10);
+                    }
+
+                    // Crisp anti-aliased status text
+                    using (var font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold))
+                    using (var txtBrush = new SolidBrush(Color.FromArgb((int)(248 * alpha), 241, 245, 249)))
+                    {
+                        g.DrawString(displayText, font, txtBrush, pillRect.Left + 31, pillRect.Top + 9);
+                    }
+
+                    // Custom vector micro-buttons (Pause/Resume + Stop)
+                    if (showButtons)
+                    {
+                        int rightX = pillRect.Right - 8;
+                        _btnStopRect = new Rectangle(rightX - stopW, pillRect.Top + 6, stopW, 24);
+                        _btnPrimaryRect = new Rectangle(_btnStopRect.Left - 6 - primaryW, pillRect.Top + 6, primaryW, 24);
+
+                        // Primary button (Pause icon or "▶ 继续")
+                        Color pBg = _state == HudState.Paused
+                            ? (_hoveredBtn == 1 ? Color.FromArgb((int)(245 * alpha), 16, 185, 129) : Color.FromArgb((int)(210 * alpha), 16, 185, 129))
+                            : (_hoveredBtn == 1 ? Color.FromArgb((int)(230 * alpha), 71, 85, 105) : Color.FromArgb((int)(165 * alpha), 51, 65, 85));
+                        using (var pPath = CreateRoundedPath(_btnPrimaryRect, 12))
+                        using (var pBrush = new SolidBrush(pBg))
+                        {
+                            g.FillPath(pBrush, pPath);
+                        }
+                        if (_state == HudState.Paused)
+                        {
+                            using var bFont = new Font("Microsoft YaHei UI", 8.0f, FontStyle.Bold);
+                            using var wBrush = new SolidBrush(Color.FromArgb((int)(250 * alpha), 255, 255, 255));
+                            g.DrawString("▶ 继续", bFont, wBrush, _btnPrimaryRect.Left + 7, _btnPrimaryRect.Top + 4);
+                        }
+                        else
+                        {
+                            // Crisp vector pause bars ||
+                            using var barBrush = new SolidBrush(Color.FromArgb((int)(240 * alpha), 226, 232, 240));
+                            int cx = _btnPrimaryRect.Left + _btnPrimaryRect.Width / 2;
+                            int cy = _btnPrimaryRect.Top + _btnPrimaryRect.Height / 2;
+                            g.FillRectangle(barBrush, cx - 4, cy - 5, 3, 10);
+                            g.FillRectangle(barBrush, cx + 1, cy - 5, 3, 10);
+                        }
+
+                        // Stop button (crisp red square icon)
+                        Color sBg = _hoveredBtn == 2
+                            ? Color.FromArgb((int)(245 * alpha), 239, 68, 68)
+                            : Color.FromArgb((int)(185 * alpha), 185, 28, 28);
+                        using (var sPath = CreateRoundedPath(_btnStopRect, 12))
+                        using (var sBrush = new SolidBrush(sBg))
+                        {
+                            g.FillPath(sBrush, sPath);
+                        }
+                        using (var sqBrush = new SolidBrush(Color.FromArgb((int)(245 * alpha), 255, 255, 255)))
+                        {
+                            int sx = _btnStopRect.Left + (_btnStopRect.Width - 8) / 2;
+                            int sy = _btnStopRect.Top + (_btnStopRect.Height - 8) / 2;
+                            g.FillRectangle(sqBrush, sx, sy, 8, 8);
+                        }
+                    }
+                    else
+                    {
+                        _btnPrimaryRect = Rectangle.Empty;
+                        _btnStopRect = Rectangle.Empty;
+                    }
+                }
+
+                var (sxPos, syPos) = ComputeBottomDockedPosition(bmpW, bmpH);
+                ApplyLayeredBitmap(Handle, bmp, sxPos, syPos);
+            }
+
+            /// <summary>
+            /// Smart bottom-center docking: avoids covering top Ribbon/Menu/Tabs in Revit, CAD, Office, and Browsers.
+            /// </summary>
+            private (int x, int y) ComputeBottomDockedPosition(int bmpW, int bmpH)
+            {
+                var scr = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+                int px = scr.Left + (scr.Width - bmpW) / 2;
+                int py = scr.Bottom - bmpH - 18;
+
+                if (_targetHwnd != IntPtr.Zero && Win32Input.IsWindow(_targetHwnd) && !Win32Input.IsIconic(_targetHwnd) &&
+                    Win32Input.GetWindowBounds(_targetHwnd, out var wRect))
+                {
+                    int w = Math.Max(1, wRect.Right - wRect.Left);
+                    int h = Math.Max(1, wRect.Bottom - wRect.Top);
+                    var tgtScr = Screen.FromRectangle(new Rectangle(wRect.Left, wRect.Top, w, h)).WorkingArea;
+                    int centerX = wRect.Left + w / 2;
+                    px = Math.Clamp(centerX - bmpW / 2, tgtScr.Left + 8, Math.Max(tgtScr.Left + 8, tgtScr.Right - bmpW - 8));
+
+                    // Dock near bottom inner edge of target window (above status bar), or just below short windows
+                    int clampedBottom = Math.Min(wRect.Bottom, tgtScr.Bottom);
+                    if (h >= 160)
+                    {
+                        py = clampedBottom - bmpH - 18;
+                    }
+                    else
+                    {
+                        int belowY = wRect.Bottom + 6;
+                        py = belowY + bmpH <= tgtScr.Bottom ? belowY : Math.Max(tgtScr.Top + 8, wRect.Top - bmpH - 6);
+                    }
+                    py = Math.Clamp(py, tgtScr.Top + 8, Math.Max(tgtScr.Top + 8, tgtScr.Bottom - bmpH - 8));
+                }
+
+                return (px, py);
+            }
+        }
+
+        private static GraphicsPath CreateRoundedPath(Rectangle r, int radius)
+        {
+            var path = new GraphicsPath();
+            int d = Math.Max(2, Math.Min(radius * 2, Math.Min(r.Width, r.Height)));
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
         }
 
         private static void ApplyLayeredBitmap(IntPtr hwnd, Bitmap bmp, int screenX, int screenY)
@@ -652,10 +1117,14 @@ namespace WinCuaDriver
         private const int MA_NOACTIVATE = 3;
         private const int WM_NCHITTEST = 0x0084;
         private const int HTTRANSPARENT = -1;
+        private const int WM_HOTKEY = 0x0312;
+        private const uint MOD_ALT = 0x0001;
+        private const uint MOD_CONTROL = 0x0002;
         private const int SW_HIDE = 0;
         private const int SW_SHOWNOACTIVATE = 4;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOACTIVATE = 0x0010;
-        private const uint SWP_SHOWWINDOW = 0x0040;
         private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         private const byte AC_SRC_OVER = 0x00;
         private const byte AC_SRC_ALPHA = 0x01;
@@ -683,9 +1152,18 @@ namespace WinCuaDriver
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern IntPtr GetDC(IntPtr hWnd);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", SetLastError = true)]
         private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
         [DllImport("gdi32.dll", SetLastError = true)]
@@ -694,10 +1172,10 @@ namespace WinCuaDriver
         [DllImport("gdi32.dll", SetLastError = true)]
         private static extern bool DeleteDC(IntPtr hdc);
 
-        [DllImport("gdi32.dll")]
+        [DllImport("gdi32.dll", SetLastError = true)]
         private static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
 
-        [DllImport("gdi32.dll")]
+        [DllImport("gdi32.dll", SetLastError = true)]
         private static extern bool DeleteObject(IntPtr hObject);
 
         [DllImport("user32.dll", SetLastError = true)]

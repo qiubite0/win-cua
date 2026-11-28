@@ -329,6 +329,7 @@ function createWindowHandle(hwnd, attachedImages) {
 
     async screenshot(opts = {}) {
       const attach = Boolean(opts.attach);
+      const annotate = Boolean(opts.annotate);
       const res = await driver.call("screenshot", {
         hwnd: numHwnd,
         x: opts.x ?? null,
@@ -336,7 +337,8 @@ function createWindowHandle(hwnd, attachedImages) {
         width: opts.width ?? null,
         height: opts.height ?? null,
         maxWidth: opts.maxWidth ?? 1280,
-        includeBase64: attach
+        includeBase64: attach,
+        annotate
       });
       if (attach && res.base64) {
         attachedImages.push({ mimeType: "image/png", data: res.base64, path: res.path });
@@ -344,6 +346,32 @@ function createWindowHandle(hwnd, attachedImages) {
         return meta;
       }
       return res;
+    },
+
+    async dialogs() {
+      return driver.call("find_dialogs", { hwnd: numHwnd });
+    },
+
+    async waitDialog(timeoutMs = 5000, intervalMs = 80) {
+      const deadline = Date.now() + Math.max(200, timeoutMs);
+      while (true) {
+        const list = await driver.call("find_dialogs", { hwnd: numHwnd });
+        if (Array.isArray(list) && list.length > 0) {
+          return createWindowHandle(list[0].hwnd, attachedImages);
+        }
+        if (Date.now() >= deadline) {
+          throw new CuaError("DIALOG_TIMEOUT", `No modal/owned dialog appeared for window ${numHwnd} within ${timeoutMs}ms.`);
+        }
+        await new Promise((r) => setTimeout(r, Math.max(40, intervalMs)));
+      }
+    },
+
+    async progress(text, ratio = null) {
+      return driver.call("progress", {
+        hwnd: numHwnd,
+        text: String(text ?? ""),
+        ratio: typeof ratio === "number" ? ratio : null
+      });
     }
   };
 
@@ -404,6 +432,14 @@ function buildCuaApi(attachedImages) {
 
     async status() {
       return driver.call("status", {});
+    },
+
+    async progress(text, ratio = null, hwnd = 0) {
+      return driver.call("progress", {
+        hwnd: Number(hwnd) || 0,
+        text: String(text ?? ""),
+        ratio: typeof ratio === "number" ? ratio : null
+      });
     },
 
     async sleep(ms) {
@@ -710,7 +746,7 @@ async function handleRpc(req) {
           result: {
             protocolVersion: clientVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: "win-cua", version: "1.1.0" }
+            serverInfo: { name: "win-cua", version: "1.2.0" }
           }
         });
       }

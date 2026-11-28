@@ -248,6 +248,7 @@ namespace WinCuaDriver
             {
                 throw new CuaException("WINDOW_NOT_FOUND", $"Window handle {hwnd.ToInt64()} does not exist.");
             }
+            _guard.UpdateActiveTarget(hwnd);
             _hud.ShowRunning(hwnd, GetWindowTitle(hwnd), "扫描控件树");
 
             Win32Input.GetWindowBounds(hwnd, out var winRect);
@@ -854,11 +855,76 @@ namespace WinCuaDriver
             return new { ok = true, hwnd = hwnd.ToInt64(), action };
         }
 
-        public object Screenshot(IntPtr hwnd, string captureDir, int? rx, int? ry, int? rw, int? rh, int maxWidth, bool includeBase64)
+        public object Screenshot(IntPtr hwnd, string captureDir, int? rx, int? ry, int? rw, int? rh, int maxWidth, bool includeBase64, bool annotate)
         {
             _guard.EnsureAuthorized(hwnd, isWrite: false);
-            _hud.ShowRunning(hwnd, GetWindowTitle(hwnd), "单窗裁剪截图");
-            return Win32Input.CaptureWindowOnly(hwnd, captureDir, rx, ry, rw, rh, maxWidth, includeBase64);
+            _guard.UpdateActiveTarget(hwnd);
+            List<NodeSnapshot>? nodesToMark = null;
+            if (annotate)
+            {
+                if (!_windowCaches.TryGetValue(hwnd.ToInt64(), out var cache))
+                {
+                    GetTree(hwnd, maxDepth: 8, maxNodes: 300, interactiveOnly: true);
+                    _windowCaches.TryGetValue(hwnd.ToInt64(), out cache);
+                }
+                if (cache != null)
+                {
+                    nodesToMark = cache.Snapshots
+                        .Where(n => n.Depth > 0 && (InteractiveRoles.Contains(n.Role) || n.Patterns.Count > 0))
+                        .ToList();
+                }
+            }
+            _hud.ShowRunning(hwnd, GetWindowTitle(hwnd), annotate ? "单窗编号标注截图" : "单窗裁剪截图");
+            return Win32Input.CaptureWindowOnly(hwnd, captureDir, rx, ry, rw, rh, maxWidth, includeBase64, nodesToMark);
+        }
+
+        public List<object> FindDialogs(IntPtr ownerHwnd)
+        {
+            _guard.EnsureScreenUnlockedIfConfigured();
+            if (!Win32Input.IsWindow(ownerHwnd))
+            {
+                return new List<object>();
+            }
+            GetWindowThreadProcessId(ownerHwnd, out var ownerPid);
+            var dialogs = new List<object>();
+
+            EnumWindows((h, _) =>
+            {
+                if (h == ownerHwnd) return true;
+                if (!Win32Input.IsWindowVisible(h) || Win32Input.IsIconic(h)) return true;
+
+                GetWindowThreadProcessId(h, out var pid);
+                var owner = GetWindow(h, GW_OWNER);
+                var cls = GetWindowClass(h);
+                bool ownedByTarget = owner == ownerHwnd;
+                bool sameProcDialog = pid == ownerPid && (string.Equals(cls, "#32770", StringComparison.OrdinalIgnoreCase) || owner != IntPtr.Zero);
+
+                if (!ownedByTarget && !sameProcDialog) return true;
+                if (!Win32Input.GetWindowBounds(h, out var rect)) return true;
+                int w = rect.Right - rect.Left;
+                int hgt = rect.Bottom - rect.Top;
+                if (w < 60 || hgt < 40) return true;
+
+                dialogs.Add(new
+                {
+                    hwnd = h.ToInt64(),
+                    pid = (int)pid,
+                    processName = SafetyGuard.GetProcessNameForWindow(h),
+                    title = GetWindowTitle(h),
+                    className = cls,
+                    ownedByTarget,
+                    rect = new { x = rect.Left, y = rect.Top, width = w, height = hgt }
+                });
+                return true;
+            }, IntPtr.Zero);
+
+            return dialogs;
+        }
+
+        public void ReportProgress(IntPtr hwnd, string message, double? ratio)
+        {
+            if (hwnd != IntPtr.Zero) _guard.UpdateActiveTarget(hwnd);
+            _hud.ShowRunning(hwnd, hwnd != IntPtr.Zero ? GetWindowTitle(hwnd) : "", message, ratio);
         }
 
         private (AutomationElement el, NodeSnapshot snap) ResolveCachedNode(IntPtr hwnd, int nodeId)
@@ -1079,8 +1145,12 @@ namespace WinCuaDriver
 
         private const uint WM_GETTEXT = 0x000D;
         private const uint WM_GETTEXTLENGTH = 0x000E;
+        private const uint GW_OWNER = 4;
 
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
         [DllImport("user32.dll")]
         private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
