@@ -1,0 +1,12 @@
+{
+  "name": "win-cua",
+  "displayName": "WinCUA (Native Computer Use)",
+  "version": "1.0.0",
+  "description": "Windows-native persistent Computer Use plugin inspired by DeepSeek Harness cua-mcp: UIA control-tree targeting, cursor-free background window actions, local batch script REPL (cua_run_code), window-only screenshots, and 4-layer safety guards.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check win-cua driver status and list all currently open desktop windows",
+    "Read the UIA control tree of an open app and fill in fields in one local batch without moving my mouse",
+    "Authorize a desktop app in win-cua and capture a single-window cropped screenshot"
+  ]
+}

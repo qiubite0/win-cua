@@ -1,0 +1,27 @@
+{
+  "mcpServers": {
+    "win-cua": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/server/mcp-server.mjs"
+      ],
+      "tools": {
+        "cua_get_api_reference": {
+          "eager": true
+        },
+        "cua_run_code": {
+          "eager": true
+        },
+        "cua_reset": {
+          "eager": true
+        },
+        "cua_status": {
+          "eager": true
+        },
+        "cua_authorize": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+# .NET build artifacts
+driver/bin/
+driver/obj/
+*.user
+*.suo
+.vs/
+
+# Runtime captures & temp
+state/captures/
+*.log
+.DS_Store
+Thumbs.db

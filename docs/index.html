@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WinCUA — Windows 原生常驻 Computer Use MCP 插件</title>
+  <meta name="description" content="不瞎猜坐标、全程不抢鼠标、绝不截全屏、核心交互提速 529× 的 Windows 原生 UIA 常驻 Computer Use MCP 插件。" />
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: rgba(15, 23, 42, 0.72);
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --primary: #38bdf8;
+      --accent: #34d399;
+      --blue: #2563eb;
+      --code-bg: #0b1120;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(1200px 600px at 50% -10%, rgba(37, 99, 235, 0.25), transparent 60%),
+                  radial-gradient(900px 500px at 85% 20%, rgba(16, 185, 129, 0.14), transparent 55%),
+                  var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      overflow-x: hidden;
+    }
+    a { color: var(--primary); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+    /* Nav */
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(14px);
+      background: rgba(7, 11, 20, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 64px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: #fff; }
+    .brand:hover { text-decoration: none; }
+    .nav-links { display: flex; gap: 24px; font-size: 14px; color: var(--muted); }
+    .nav-links a { color: var(--muted); transition: color .2s; }
+    .nav-links a:hover { color: #fff; text-decoration: none; }
+
+    /* Hero */
+    .hero { padding: 84px 0 56px; text-align: center; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      color: #7dd3fc; font-size: 13px; font-weight: 500;
+      margin-bottom: 24px;
+    }
+    .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+    h1 {
+      font-size: clamp(36px, 5.6vw, 60px);
+      line-height: 1.12; font-weight: 800; letter-spacing: -0.02em;
+      background: linear-gradient(135deg, #ffffff 30%, #7dd3fc 75%, #34d399 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      margin-bottom: 20px;
+    }
+    .hero-sub {
+      max-width: 720px; margin: 0 auto 36px;
+      font-size: 18px; color: var(--muted);
+    }
+    .cta-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin-bottom: 52px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 13px 24px; border-radius: 12px; font-weight: 600; font-size: 15px;
+      transition: transform .15s, box-shadow .15s, background .15s;
+      cursor: pointer; border: 1px solid transparent;
+    }
+    .btn:hover { text-decoration: none; transform: translateY(-1px); }
+    .btn-primary {
+      background: linear-gradient(135deg, #2563eb, #0ea5e9);
+      color: #fff; box-shadow: 0 10px 30px rgba(14, 165, 233, 0.32);
+    }
+    .btn-ghost {
+      background: rgba(30, 41, 59, 0.7);
+      border-color: var(--border); color: #f8fafc;
+    }
+    .btn-ghost:hover { background: rgba(51, 65, 85, 0.85); }
+
+    /* Stats */
+    .stats {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px;
+      margin-bottom: 72px;
+    }
+    .stat-card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; padding: 22px 18px; text-align: center;
+      backdrop-filter: blur(10px);
+    }
+    .stat-num { font-size: 34px; font-weight: 800; color: #fff; letter-spacing: -0.02em; }
+    .stat-num span { color: var(--accent); }
+    .stat-label { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+    /* Sections */
+    section { padding: 56px 0; }
+    .sec-title { font-size: 30px; font-weight: 750; color: #fff; margin-bottom: 10px; text-align: center; }
+    .sec-desc { color: var(--muted); text-align: center; max-width: 640px; margin: 0 auto 38px; font-size: 15px; }
+
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; padding: 24px;
+      transition: border-color .2s, transform .2s;
+    }
+    .card:hover { border-color: rgba(56, 189, 248, 0.4); transform: translateY(-2px); }
+    .card-icon {
+      width: 40px; height: 40px; border-radius: 10px;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: rgba(56, 189, 248, 0.14); color: var(--primary);
+      font-size: 20px; margin-bottom: 14px;
+    }
+    .card h3 { font-size: 17px; color: #fff; margin-bottom: 8px; }
+    .card p { font-size: 14px; color: var(--muted); }
+
+    /* Benchmark Table */
+    .table-wrap {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; overflow: hidden;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 14px 18px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { background: rgba(15, 23, 42, 0.9); color: #cbd5e1; font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+    .tag-fast {
+      display: inline-block; padding: 2px 10px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16); color: #34d399; font-weight: 700; font-size: 13px;
+    }
+    .num-old { color: #94a3b8; text-decoration: line-through; }
+    .num-new { color: #fff; font-weight: 700; }
+
+    /* Code block */
+    .code-box {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 16px; overflow: hidden;
+    }
+    .code-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 18px; border-bottom: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.45); font-size: 13px; color: var(--muted);
+    }
+    .copy-btn {
+      background: rgba(56, 189, 248, 0.14); color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 4px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 600;
+    }
+    .copy-btn:hover { background: rgba(56, 189, 248, 0.24); }
+    pre {
+      padding: 20px; overflow-x: auto; font-size: 13.5px; line-height: 1.6;
+      font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+      color: #e2e8f0;
+    }
+    .kw { color: #c084fc; }
+    .fn { color: #38bdf8; }
+    .str { color: #34d399; }
+    .cmt { color: #64748b; }
+
+    /* Install steps */
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-bottom: 24px; }
+    .step {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; padding: 22px;
+    }
+    .step-num {
+      display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center;
+      border-radius: 8px; background: linear-gradient(135deg, #2563eb, #0ea5e9);
+      color: #fff; font-weight: 700; font-size: 13px; margin-bottom: 12px;
+    }
+    .step h4 { color: #fff; margin-bottom: 6px; font-size: 16px; }
+    .step p { color: var(--muted); font-size: 13.5px; }
+    code.inline {
+      background: rgba(148, 163, 184, 0.14); padding: 2px 6px; border-radius: 6px;
+      font-family: Consolas, monospace; font-size: 12.5px; color: #7dd3fc;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 36px 0; text-align: center; color: var(--muted); font-size: 13.5px;
+      margin-top: 40px;
+    }
+
+    @media (max-width: 820px) {
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .grid-3, .steps { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <svg width="28" height="28" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+          <defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#2563EB"/><stop offset="100%" stop-color="#0EA5E9"/></linearGradient></defs>
+          <rect x="10" y="10" width="108" height="108" rx="24" fill="url(#g)"/>
+          <rect x="26" y="30" width="76" height="54" rx="8" fill="#0F172A" stroke="#E0F2FE" stroke-width="3"/>
+          <rect x="35" y="56" width="24" height="10" rx="3" fill="#38BDF8"/>
+          <rect x="65" y="56" width="28" height="10" rx="3" fill="#1E293B" stroke="#7DD3FC" stroke-width="2"/>
+          <circle cx="96" cy="86" r="14" fill="#10B981" stroke="#FFFFFF" stroke-width="3"/>
+          <path d="M90 86 L94 90 L102 82" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        WinCUA
+      </a>
+      <div class="nav-links">
+        <a href="#features">核心原理</a>
+        <a href="#benchmark">实测性能</a>
+        <a href="#example">批处理范例</a>
+        <a href="#install">一键安装</a>
+        <a href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container">
+    <section class="hero">
+      <div class="pill"><span class="pill-dot"></span> v1.0.0 开源发布 · 零第三方依赖 · 支持 Antigravity / Codex / Claude</div>
+      <h1>不抢鼠标、不截全屏<br/>Windows 原生 Computer Use</h1>
+      <p class="hero-sub">
+        基于 <strong>.NET 9 原生 UI Automation 常驻驱动</strong> 与 <strong>Node 零依赖 MCP REPL 沙箱</strong>。
+        告别「走一步截全屏问一次云端」，本地一次批量跑完，左屏照常干活、右窗静默完成。
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/qiubite0/win-cua/releases/latest">⬇ 下载 v1.0.0 一键安装包 (167 KB)</a>
+        <a class="btn btn-ghost" href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">★ 查看 GitHub 源码</a>
+      </div>
+
+      <div class="stats">
+        <div class="stat-card">
+          <div class="stat-num">529<span>×</span></div>
+          <div class="stat-label">核心 6 步交互提速（12.1s → 23ms）</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">0<span>px</span></div>
+          <div class="stat-label">后台操作物理光标移动距离</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">66<span>ms</span></div>
+          <div class="stat-label">人手触碰目标窗即时暂停让路</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">0<span>deps</span></div>
+          <div class="stat-label">零 npm 包 · 零 NuGet 包纯原生</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2 class="sec-title">三大工程巧劲 + 四重安全护栏</h2>
+      <p class="sec-desc">从 Windows 底层重新打磨桌面控制体验，让效率、准确率与人机协作体验一步到位。</p>
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-icon">🌲</div>
+          <h3>原生控件树零误差命中</h3>
+          <p>通过 UIA <code class="inline">CacheRequest</code> 单次 IPC 预取完整控件树，按 <code class="inline">#id</code> 或选择器精准定位，自动穿透 UWP <code class="inline">ApplicationFrameHost</code> 并过滤幽灵壳。</p>
+        </div>
+        <div class="card">
+          <div class="card-icon">🖱️</div>
+          <h3>全程不抢鼠标后台直发</h3>
+          <p>L0 Win32 原生消息（<code class="inline">WM_SETTEXT</code> / <code class="inline">BM_CLICK</code> / <code class="inline">LB_SETCURSEL</code>）+ L1 UIA Patterns 静默执行，左屏照常回微信画图，右窗静默跑完。</p>
+        </div>
+        <div class="card">
+          <div class="card-icon">⚡</div>
+          <h3>cua_run_code 本地批处理</h3>
+          <p>持久 Node VM 沙箱把「找窗 → 读树 → 填写 → 勾选 → 点击 → 等待 → 回读校验」合并为单次工具调用，省去数轮全屏视觉 Token。</p>
+        </div>
+        <div class="card">
+          <div class="card-icon">🪟</div>
+          <h3>单窗口裁剪，绝不抓全屏</h3>
+          <p>遇到自绘/Canvas 界面时，用 <code class="inline">PrintWindow</code> 仅裁剪目标单窗（即使被遮挡也可完整渲染），杜绝全屏隐私泄露与无效像素。</p>
+        </div>
+        <div class="card">
+          <div class="card-icon">✋</div>
+          <h3>人手一碰立刻暂停让路</h3>
+          <p>独立监测线程实时识别物理输入：在其他窗口干活完全不误触发，一旦鼠标移进目标窗或在前台敲键，AI 立即中止让路。</p>
+        </div>
+        <div class="card">
+          <div class="card-icon">🔒</div>
+          <h3>锁屏停手 · 跨进程防并发</h3>
+          <p>内置 Windows 锁屏/安全桌面检测、跨进程命名互斥锁（Antigravity + Codex 同用不打架），以及可自由切换的授权策略。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmark">
+      <h2 class="sec-title">实测性能对比（Windows 11 · 45 控件表单）</h2>
+      <p class="sec-desc">同一份 14 步端到端测试脚本（找窗、抓树、双输入、双复选、列表选择、点击提交、等待状态、单窗截图）真机实测。</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>测试项</th>
+              <th>优化前（传统同步 UIA）</th>
+              <th>优化后（WinCUA v1.0.0）</th>
+              <th>提速</th>
+              <th>底层路由</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>14 步全流程总耗时</strong></td>
+              <td class="num-old">13,082 ms</td>
+              <td class="num-new">732 ms</td>
+              <td><span class="tag-fast">17.9×</span></td>
+              <td>单次本地批量闭环</td>
+            </tr>
+            <tr>
+              <td><strong>核心 6 步写/点合计</strong></td>
+              <td class="num-old">12,172 ms</td>
+              <td class="num-new">23 ms</td>
+              <td><span class="tag-fast">529×</span></td>
+              <td>物理光标零移动</td>
+            </tr>
+            <tr>
+              <td>中文文本写入 + 回读校验</td>
+              <td class="num-old">2,010 ms</td>
+              <td class="num-new">0 ~ 3 ms</td>
+              <td><span class="tag-fast">670×+</span></td>
+              <td>Win32.WM_SETTEXT</td>
+            </tr>
+            <tr>
+              <td>复选框切换 / 列表项选择</td>
+              <td class="num-old">2,035 ms</td>
+              <td class="num-new">1 ~ 4 ms</td>
+              <td><span class="tag-fast">508×+</span></td>
+              <td>BM_CLICK / LB_SETCURSEL</td>
+            </tr>
+            <tr>
+              <td>提交按钮点击</td>
+              <td class="num-old">2,041 ms</td>
+              <td class="num-new">12 ms</td>
+              <td><span class="tag-fast">170×</span></td>
+              <td>Win32.BM_CLICK</td>
+            </tr>
+            <tr>
+              <td>单窗口裁剪截图（560×420）</td>
+              <td class="num-old">47 ms</td>
+              <td class="num-new">31 ms</td>
+              <td><span class="tag-fast">1.5×</span></td>
+              <td>PrintWindow + LockBits</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="example">
+      <h2 class="sec-title">一次脚本跑完整个桌面流程</h2>
+      <p class="sec-desc">无需多轮截图来回确认，直接把查找、写入、点击、等待与校验写进单次 <code class="inline">cua_run_code</code>。</p>
+      <div class="code-box">
+        <div class="code-header">
+          <span>cua_run_code — 本地批量自动化示例</span>
+          <button class="copy-btn" onclick="copyText('sample-code', this)">复制代码</button>
+        </div>
+        <pre id="sample-code"><span class="cmt">// 找窗口 -> 读控件树 -> 填中文字段 -> 勾选 -> 选列表 -> 提交 -> 回读验证 -> 单窗截图</span>
+<span class="kw">const</span> win = <span class="kw">await</span> cua.<span class="fn">findWindow</span>({ titleContains: <span class="str">"报销单"</span> });
+<span class="kw">await</span> win.<span class="fn">tree</span>({ interactiveOnly: <span class="kw">true</span> });
+
+<span class="kw">await</span> win.<span class="fn">setValue</span>({ automationId: <span class="str">"ProjectName"</span> }, <span class="str">"苏州配电深化项目"</span>);
+<span class="kw">await</span> win.<span class="fn">setValue</span>({ automationId: <span class="str">"AmountBox"</span> }, <span class="str">"¥128,500"</span>);
+<span class="kw">await</span> win.<span class="fn">toggle</span>({ nameContains: <span class="str">"加急"</span> });
+<span class="kw">await</span> win.<span class="fn">select</span>({ role: <span class="str">"ListItem"</span>, name: <span class="str">"电气组"</span> });
+<span class="kw">await</span> win.<span class="fn">click</span>({ role: <span class="str">"Button"</span>, nameContains: <span class="str">"提交"</span> });
+
+<span class="kw">const</span> status = <span class="kw">await</span> win.<span class="fn">waitFor</span>({ automationId: <span class="str">"StatusOut"</span>, nameContains: <span class="str">"已保存"</span> }, 3000);
+<span class="kw">const</span> shot = <span class="kw">await</span> win.<span class="fn">screenshot</span>({ attach: <span class="kw">true</span> });
+
+<span class="kw">return</span> { verified: status.name, screenshot: <span class="str">`${shot.width}x${shot.height}`</span> };</pre>
+      </div>
+    </section>
+
+    <section id="install">
+      <h2 class="sec-title">30 秒一键安装</h2>
+      <p class="sec-desc">需要 Windows 10/11 (x64)、Node.js 18+ 与 .NET 9 Desktop Runtime（或任意 .NET 6/8/10 SDK 自动编译适配）。</p>
+      <div class="steps">
+        <div class="step">
+          <div class="step-num">1</div>
+          <h4>下载便携包</h4>
+          <p>从 <a href="https://github.com/qiubite0/win-cua/releases/latest">GitHub Releases</a> 下载 <code class="inline">win-cua-v1.0.0.zip</code>（仅 167 KB）并解压。</p>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <h4>双击一键安装</h4>
+          <p>双击 <code class="inline">一键安装.bat</code>，直接回车即可同时装到 <strong>Antigravity</strong> 与 <strong>Codex / GPT</strong>。</p>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <h4>开箱即用</h4>
+          <p>安装器自动完成驱动握手自检，支持任何标准 <code class="inline">stdio</code> MCP 客户端接入。</p>
+        </div>
+      </div>
+
+      <div class="code-box">
+        <div class="code-header">
+          <span>PowerShell 源码一键安装命令</span>
+          <button class="copy-btn" onclick="copyText('install-cmd', this)">复制命令</button>
+        </div>
+        <pre id="install-cmd">git clone https://github.com/qiubite0/win-cua.git
+cd win-cua
+powershell -ExecutionPolicy Bypass -File .\install.ps1</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      WinCUA · Open-sourced under <a href="https://github.com/qiubite0/win-cua/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> by <a href="https://github.com/qiubite0" target="_blank" rel="noopener">qiubite0</a>
+    </div>
+  </footer>
+
+  <script>
+    function copyText(id, btn) {
+      const el = document.getElementById(id);
+      navigator.clipboard.writeText(el.innerText).then(() => {
+        const old = btn.textContent;
+        btn.textContent = "已复制 ✓";
+        setTimeout(() => { btn.textContent = old; }, 1600);
+      });
+    }
+  </script>
+</body>
+</html>

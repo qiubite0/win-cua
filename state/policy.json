@@ -1,0 +1,11 @@
+{
+  "requireAuthForWrite": false,
+  "allowPhysicalFallback": true,
+  "humanYieldEnabled": true,
+  "allowedProcesses": [],
+  "blockedProcesses": [
+    "lockapp.exe",
+    "logonui.exe",
+    "lsass.exe"
+  ]
+}
