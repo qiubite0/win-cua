@@ -224,14 +224,14 @@
 
   <main class="container">
     <section class="hero">
-      <div class="pill"><span class="pill-dot"></span> v1.0.0 开源发布 · 零第三方依赖 · 支持 Antigravity / Codex / Claude</div>
+      <div class="pill"><span class="pill-dot"></span> v1.1.0 开源发布 · 发光留痕 HUD · 柔和软暂停 · 远程不断线</div>
       <h1>不抢鼠标、不截全屏<br/>Windows 原生 Computer Use</h1>
       <p class="hero-sub">
-        基于 <strong>.NET 9 原生 UI Automation 常驻驱动</strong> 与 <strong>Node 零依赖 MCP REPL 沙箱</strong>。
-        告别「走一步截全屏问一次云端」，本地一次批量跑完，左屏照常干活、右窗静默完成。
+        基于 <strong>.NET 9 原生 UIA 常驻驱动</strong> + <strong>32-bit 发光操作留痕 HUD</strong> + <strong>Node 零依赖 MCP REPL</strong>。
+        告别「走一步截全屏问云端」，左屏照常打字、右窗发光留痕静默跑完，支持远程锁屏挂机。
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/qiubite0/win-cua/releases/latest">⬇ 下载 v1.0.0 一键安装包 (167 KB)</a>
+        <a class="btn btn-primary" href="https://github.com/qiubite0/win-cua/releases/latest">⬇ 下载 v1.1.0 一键安装包</a>
         <a class="btn btn-ghost" href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">★ 查看 GitHub 源码</a>
       </div>
 
@@ -241,12 +241,12 @@
           <div class="stat-label">核心 6 步交互提速（12.1s → 23ms）</div>
         </div>
         <div class="stat-card">
-          <div class="stat-num">0<span>px</span></div>
-          <div class="stat-label">后台操作物理光标移动距离</div>
+          <div class="stat-num">667<span>ms</span></div>
+          <div class="stat-label">14 步表单全流程（含发光 HUD）</div>
         </div>
         <div class="stat-card">
-          <div class="stat-num">66<span>ms</span></div>
-          <div class="stat-label">人手触碰目标窗即时暂停让路</div>
+          <div class="stat-num">0<span>px</span></div>
+          <div class="stat-label">后台操作物理光标移动距离</div>
         </div>
         <div class="stat-card">
           <div class="stat-num">0<span>deps</span></div>
@@ -275,19 +275,19 @@
           <p>持久 Node VM 沙箱把「找窗 → 读树 → 填写 → 勾选 → 点击 → 等待 → 回读校验」合并为单次工具调用，省去数轮全屏视觉 Token。</p>
         </div>
         <div class="card">
-          <div class="card-icon">🪟</div>
-          <h3>单窗口裁剪，绝不抓全屏</h3>
-          <p>遇到自绘/Canvas 界面时，用 <code class="inline">PrintWindow</code> 仅裁剪目标单窗（即使被遮挡也可完整渲染），杜绝全屏隐私泄露与无效像素。</p>
+          <div class="card-icon">✨</div>
+          <h3>发光边框与操作留痕 HUD</h3>
+          <p>独立线程 32-bit Alpha 穿透渲染：操作窗口外沿青蓝呼吸发光，每个写入/点击控件闪现荧光高亮与动作气泡，肉眼清晰追踪且 0 挡点击。</p>
         </div>
         <div class="card">
           <div class="card-icon">✋</div>
-          <h3>人手一碰立刻暂停让路</h3>
-          <p>独立监测线程实时识别物理输入：在其他窗口干活完全不误触发，一旦鼠标移进目标窗或在前台敲键，AI 立即中止让路。</p>
+          <h3>柔和软暂停 · 一键继续/停止</h3>
+          <p>碰目标窗不再硬直报错卡死！自动弹出琥珀色不抢焦点胶囊提示，离开 2.5s 自动续跑，也可随时点「暂停 / 继续 / 停止」。</p>
         </div>
         <div class="card">
-          <div class="card-icon">🔒</div>
-          <h3>锁屏停手 · 跨进程防并发</h3>
-          <p>内置 Windows 锁屏/安全桌面检测、跨进程命名互斥锁（Antigravity + Codex 同用不打架），以及可自由切换的授权策略。</p>
+          <div class="card-icon">🌐</div>
+          <h3>最大权限 · 远程锁屏不停手</h3>
+          <p>默认 <code class="inline">stopOnLockScreen: false</code> 完美支持远程桌面断开与无人值守挂机，零硬黑名单局限，跨进程互斥锁防多端打架。</p>
         </div>
       </div>
     </section>
@@ -308,10 +308,10 @@
           </thead>
           <tbody>
             <tr>
-              <td><strong>14 步全流程总耗时</strong></td>
+              <td><strong>14 步全流程总耗时（含发光 HUD）</strong></td>
               <td class="num-old">13,082 ms</td>
-              <td class="num-new">732 ms</td>
-              <td><span class="tag-fast">17.9×</span></td>
+              <td class="num-new">667 ms</td>
+              <td><span class="tag-fast">19.6×</span></td>
               <td>单次本地批量闭环</td>
             </tr>
             <tr>
@@ -386,7 +386,7 @@
         <div class="step">
           <div class="step-num">1</div>
           <h4>下载便携包</h4>
-          <p>从 <a href="https://github.com/qiubite0/win-cua/releases/latest">GitHub Releases</a> 下载 <code class="inline">win-cua-v1.0.0.zip</code>（仅 167 KB）并解压。</p>
+          <p>从 <a href="https://github.com/qiubite0/win-cua/releases/latest">GitHub Releases</a> 下载 <code class="inline">win-cua-v1.1.0.zip</code> 并解压。</p>
         </div>
         <div class="step">
           <div class="step-num">2</div>

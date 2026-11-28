@@ -207,6 +207,7 @@ namespace WinCuaDriver
             // Hotkeys with modifiers (Ctrl+S, Ctrl+A, etc.) require real keyboard state on modern UWP/WPF/Electron apps
             if (modifiers.Count > 0 && allowPhysical)
             {
+                guard.WaitForTypingGapBeforePhysical();
                 var prevFg = GetForegroundWindow();
                 try
                 {
@@ -253,6 +254,7 @@ namespace WinCuaDriver
 
         public static void PhysicalTypeUnicodeRestoringFocus(IntPtr rootHwnd, int relX, int relY, string text, bool clearFirst, SafetyGuard guard)
         {
+            guard.WaitForTypingGapBeforePhysical();
             var prevFg = GetForegroundWindow();
             GetCursorPos(out var origPos);
             try
@@ -311,6 +313,7 @@ namespace WinCuaDriver
 
         public static void PhysicalClickRestoringCursor(IntPtr rootHwnd, int relX, int relY, string button, int clicks, SafetyGuard guard)
         {
+            guard.WaitForTypingGapBeforePhysical();
             GetWindowRect(rootHwnd, out var wRect);
             var targetX = wRect.Left + relX;
             var targetY = wRect.Top + relY;

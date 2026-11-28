@@ -20,7 +20,7 @@ export const CUA_API_REFERENCE = `# win-cua API Reference (Windows Native UIA + 
 - \`cua.getWindow(hwnd)\` -> \`WinHandle\`
 - \`await cua.findWindow(filter)\` -> \`WinHandle\` (first matching window, throws if none)
 - \`await cua.authorize(processName, scope = "session", allow = true)\` -> \`scope\`: \`"session"\` | \`"persistent"\`
-- \`await cua.setPolicy({ requireAuthForWrite?, allowPhysicalFallback?, humanYieldEnabled?, persist? })\` -> live-update permission & safety policy
+- \`await cua.setPolicy({ requireAuthForWrite?, allowPhysicalFallback?, stopOnLockScreen?, humanYieldMode?, humanResumeIdleMs?, overlayEnabled?, persist? })\` -> live-update permission, HUD overlay, lock-screen, and soft-pause policy (\`humanYieldMode\`: \`"soft_pause"\` | \`"off"\` | \`"hard_stop"\`)
 - \`await cua.status()\` -> driver PID, apartment state, lock state, human-yield state, allowed/blocked lists
 - \`await cua.sleep(ms)\` -> pause inside local batch script
 - \`cua.attachImage(pathOrBase64)\` -> attach a PNG image to the MCP tool result

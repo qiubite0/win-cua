@@ -36,7 +36,9 @@ namespace WinCuaDriver
             _execMutex = new Mutex(false, @"Local\WinCuaDriver_ExecLock");
 
             var guard = new SafetyGuard(policyPath);
-            var uia = new UiaEngine(guard);
+            using var hud = new OverlayHud(guard.OverlayEnabled);
+            guard.AttachHud(hud);
+            var uia = new UiaEngine(guard, hud);
 
             string? line;
             while ((line = Console.ReadLine()) != null)
@@ -98,7 +100,10 @@ namespace WinCuaDriver
                     return guard.UpdatePolicy(
                         GetNullableBool(p, "requireAuthForWrite"),
                         GetNullableBool(p, "allowPhysicalFallback"),
-                        GetNullableBool(p, "humanYieldEnabled"),
+                        GetNullableBool(p, "stopOnLockScreen"),
+                        GetString(p, "humanYieldMode"),
+                        GetNullableInt(p, "humanResumeIdleMs"),
+                        GetNullableBool(p, "overlayEnabled"),
                         GetBool(p, "persist", true));
 
                 case "authorize":
@@ -130,7 +135,7 @@ namespace WinCuaDriver
                 }
 
                 case "end_batch":
-                    guard.EndBatch();
+                    guard.EndBatch(GetBool(p, "success", true), GetInt(p, "elapsedMs", 0));
                     ReleaseExecLock();
                     return new { ok = true };
 

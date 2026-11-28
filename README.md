@@ -13,7 +13,7 @@
 [![MCP](https://img.shields.io/badge/Protocol-MCP%20Stdio-0EA5E9?style=flat-square)](https://github.com/qiubite0/win-cua)
 [![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
 
-[**项目介绍页**](https://qiubite0.github.io/win-cua/) · [**下载 v1.0.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**快速上手**](#-30-秒一键安装) · [**API 文档**](server/api-reference.mjs)
+[**项目介绍页**](https://qiubite0.github.io/win-cua/) · [**下载 v1.1.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**快速上手**](#-30-秒一键安装) · [**API 文档**](server/api-reference.mjs)
 
 </div>
 
@@ -23,13 +23,19 @@
 
 传统截图点坐标派 Computer Use 在 Windows 上普遍存在四大痛点：**慢（走一步截一次全屏问云端）、费 Token、点不准（DPI/挪窗失效）、抢鼠标（AI 干活时人只能干看着）**。
 
-受 DeepSeek Harness `cua-mcp` 工程思路启发，**WinCUA** 专为 Windows 10/11 从零构建了一套**零第三方依赖（零 npm 包、零 NuGet 包）**的原生常驻引擎：
+受 DeepSeek Harness `cua-mcp` 工程思路启发，**WinCUA v1.1** 专为 Windows 10/11 从零构建了一套**零第三方依赖（零 npm 包、零 NuGet 包）**的原生常驻引擎：
 
 1. **原生控件树零误差定位**：通过 .NET 原生 Windows UI Automation + `CacheRequest` 单次 IPC 批量预取控件树，按短编号 `#1`, `#2` 或查询选择器 `{ role, nameContains, automationId }` 精准命中，不猜屏幕坐标。
 2. **全程不抢鼠标，左右屏互不干扰**：L0 原生 Win32 后台消息（`WM_SETTEXT` / `BM_CLICK` / `LB_SETCURSEL`）+ L1 UIA Control Patterns 静默直发目标窗口 `HWND`；**物理光标一像素不动**，你左屏照常回微信画图，右窗 AI 静默跑完。
-3. **本地批量脚本提速（`cua_run_code`）**：在常驻 Node VM 持久 REPL 沙箱内一次跑完「找窗 → 读树 → 填表 → 勾选 → 点击 → 等待 → 回读校验」，只把最终结构化结果回传模型，省掉数轮全屏大图 Token。
-4. **单窗口裁剪截图，绝不抓全屏**：遇到游戏/自绘/Canvas 界面时，优先调用 `PrintWindow(PW_RENDERFULLCONTENT)` 仅裁剪目标单窗（窗口被遮挡也能清晰截取），拒绝全屏隐私泄露。
-5. **四重工程安全护栏**：应用授权策略（支持严格白名单或最大权限自由切换）+ 系统锁屏自动停手（`LOCKED_SCREEN`）+ 跨进程防并发互斥锁（`BUSY_CONCURRENT`）+ **人手触碰目标窗 66ms 内立刻暂停让路（`HUMAN_INTERVENTION`）**。
+3. **视觉发光留痕 + 人性化悬浮状态条（v1.1 新增）**：
+   - 独立 UI 线程 32-bit Per-Pixel Alpha 穿透绘制，绝不挡点击、绝不抢焦点；
+   - **窗口青蓝呼吸发光边框**：一眼看清 AI 正在悄悄操作哪个窗口；
+   - **控件操作荧光脉冲留痕**：每次写入/点击/勾选/滚动都在目标控件位置亮起荧光框 + 动作气泡（`✎ 写入`、`● 点击`、`☑ 勾选`），平滑淡出肉眼可见；
+   - **不抢焦点悬浮控制胶囊**：实时显示当前动作，内置 **`⏸ 暂停` / `▶ 继续` / `⏹ 停止`** 按钮，随时随手接管。
+4. **柔和软暂停 + 远程锁屏不停手（v1.1 新增）**：
+   - 人手触碰目标窗口不再硬直报错杀任务，而是自动进入**琥珀色柔和软暂停提示**，操作完离开 **2.5 秒自动无缝续跑**（也可随时点「继续」或「停止」）；
+   - **默认锁屏不停手（`stopOnLockScreen: false`）**，完美兼容远程桌面 RDP 断开与无人值守挂机；默认最大权限、零硬黑名单，全部策略可通过 `policy.json` 或 `cua.setPolicy(...)` 自由定制。
+5. **本地批量脚本提速（`cua_run_code`）+ 单窗裁剪截图**：单次本地跑完 14 步仅 **667ms**（6 步核心写/点仅 **23ms**）；自绘界面仅通过 `PrintWindow` 裁剪目标单窗，绝不抓全屏。
 
 ---
 
@@ -53,7 +59,7 @@
 
 | 测试指标 | 初始版本（UIA 2.0 同步调用） | **优化后（WinCUA v1.0.0）** | 提速倍数 |
 | :--- | ---: | ---: | ---: |
-| **全流程 14 步总耗时** | `13,082 ms` | **`732 ms`** | **17.9×** |
+| **全流程 14 步总耗时**（含发光 HUD） | `13,082 ms` | **`667 ms`** | **19.6×** |
 | **核心 6 步写入/勾选/点击合计** | `12,172 ms` | **`23 ms`** | **529×** |
 | 文本写入 `setValue`（含回读校验） | `2,010 ms` | **`0 ~ 3 ms`** | **670×+** |
 | 复选框切换 `toggle` | `2,035 ms` | **`1 ~ 4 ms`** | **508×+** |
@@ -89,7 +95,7 @@ flowchart LR
 - **.NET 9 Desktop Runtime**（若已安装 .NET 6 / 8 / 10 SDK，安装脚本会自动编译适配；否则执行 `winget install Microsoft.DotNet.DesktopRuntime.9`）
 
 ### 方式一：下载 Release 一键安装（推荐）
-1. 前往 [Releases](https://github.com/qiubite0/win-cua/releases/latest) 下载 `win-cua-v1.0.0.zip` 并解压；
+1. 前往 [Releases](https://github.com/qiubite0/win-cua/releases/latest) 下载 `win-cua-v1.1.0.zip` 并解压；
 2. 双击 **`一键安装.bat`**，回车即可自动安装到 **Antigravity（全局常驻）** 与 **Codex / GPT** 并完成握手自检。
 
 ### 方式二：源码克隆安装
@@ -155,20 +161,28 @@ return { verified: status.name, screenshot: `${shot.width}x${shot.height}` };
 
 ---
 
-## 🛡️ 权限与安全策略 (`state/policy.json`)
+## 🛡️ 权限、视觉 HUD 与远程策略 (`state/policy.json`)
 
 ```json
 {
   "requireAuthForWrite": false,
   "allowPhysicalFallback": true,
-  "humanYieldEnabled": true,
+  "stopOnLockScreen": false,
+  "humanYieldMode": "soft_pause",
+  "humanResumeIdleMs": 2500,
+  "humanPauseMaxWaitMs": 60000,
+  "overlayEnabled": true,
   "allowedProcesses": [],
-  "blockedProcesses": ["lockapp.exe", "logonui.exe", "lsass.exe"]
+  "blockedProcesses": []
 }
 ```
 
-- **最大权限模式（默认）**：`requireAuthForWrite: false` + `allowPhysicalFallback: true`，所有普通桌面软件免拦截直通，同时保留锁屏停手、防并发互斥锁、人手触碰让路和系统锁屏硬黑名单。
-- **严格白名单模式**：将 `requireAuthForWrite` 改为 `true`（或在脚本里调用 `await cua.setPolicy({ requireAuthForWrite: true })`），未授权进程写入前将强制要求 `cua_authorize`。
+- **最大权限 + 远程友好（默认）**：`requireAuthForWrite: false`、`stopOnLockScreen: false`、`blockedProcesses: []`，锁屏/远程桌面断开不停手，全应用无障碍直通。
+- **人手介入模式 (`humanYieldMode`)**：
+  - `"soft_pause"`（默认）：碰目标窗柔和暂停并弹出琥珀色提示条，离开 2.5s 自动继续，也可点「继续 / 停止」按钮；
+  - `"off"`：全速挂机不暂停；
+  - `"hard_stop"`：严格模式，碰窗立即中止报错。
+- **视觉发光留痕 (`overlayEnabled`)**：默认 `true`，随时可通过 `await cua.setPolicy({ overlayEnabled: false })` 静默关闭。
 
 ---
 

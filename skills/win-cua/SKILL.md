@@ -1,36 +1,28 @@
 ---
 name: win-cua
-description: Windows-native persistent Computer Use via UI Automation control trees, background cursor-free actions, single-window cropped screenshots, and local batch scripts (`cua_run_code`). Use whenever controlling or inspecting local Windows desktop applications without stealing the user's mouse or capturing the full screen.
+description: Windows-native persistent Computer Use via UI Automation control trees, background cursor-free actions, glowing visual action trace HUD, soft-pause human yield, single-window cropped screenshots, and local batch scripts (`cua_run_code`). Use whenever controlling or inspecting local Windows desktop applications without stealing the user's mouse or capturing the full screen.
 ---
 
-# WinCUA — Windows 原生无感桌面自动化
+# WinCUA v1.1 — Windows 原生无感桌面自动化
 
-本技能由常驻插件 `win-cua` 提供，对标 DeepSeek Harness 0.2.3 `cua-mcp` 工程架构，针对 Windows 原生实现：
-- **不瞎猜坐标**：优先读取 Windows 原生 UI Automation 控件树，按 `#id` 零误差定位。
-- **全程不抢鼠标**：优先调用 UIA Patterns（`Invoke` / `Value` / `Toggle` / `SelectionItem` / `Scroll`），次选 Win32 后台窗口消息（`PostMessage` / `SendMessage`），物理光标不移动，用户可在其他窗口照常工作。
-- **不截全屏**：遇到自绘/Canvas 界面时，用 `win.screenshot({ attach: true })` 仅裁剪目标窗口。
-- **本地批量提速**：把「找窗口 → 查节点 → 填写 → 点击 → 等待 → 读回校验」合并为一次 `cua_run_code` 调用。
-- **四重安全限制**：进程白名单授权（+ 高危黑名单）、锁屏停手、禁止并发、人手触碰目标窗立刻暂停让路。
+本技能由常驻插件 `win-cua` 提供，专为 Windows 原生打造：
+- **不瞎猜坐标**：通过 UIA `CacheRequest` 批量读取原生控件树，按 `#id` 或选择器零误差定位。
+- **全程不抢鼠标**：L0 Win32 原生消息（`WM_SETTEXT`/`BM_CLICK`/`LB_SETCURSEL`）+ L1 UIA Patterns 静默后台执行，物理光标不移动。
+- **视觉发光留痕与人性化交互**：操作时自动在目标窗外沿显示青蓝呼吸发光框、控件荧光操作留痕与不抢焦点悬浮状态条（支持随时点「暂停 / 继续 / 停止」）。
+- **柔和让路不卡死**：检测到人手操作目标窗时自动进入琥珀色软暂停提示，离开 2.5 秒自动恢复续跑；远程/锁屏默认不停手。
+- **本地批量提速**：把「找窗 → 读树 → 填写 → 勾选 → 点击 → 等待 → 校验」合并为一次 `cua_run_code`。
 
-## 标准工作流
-
-1. 首次使用或忘记方法签名时，先调用 `cua_get_api_reference` 获取完整 `cua` API 文档。
-2. 若目标进程尚未授权写操作（或 `cua_run_code` 返回 `AUTH_REQUIRED`），确认目标无风险后调用 `cua_authorize(processName, scope)`。
-3. 在一次 `cua_run_code` 中完成批量探查与操作：
-
+## 标准范例
 ```js
-// 示例：后台查找窗口 -> 读交互控件树 -> 按 #id 静默写入并回读验证
-const win = await cua.findWindow({ process: "notepad" });
-const tree = await win.tree({ interactiveOnly: true });
-const input = (await win.find({ role: "Document" }))[0] || (await win.find({ role: "Edit" }))[0];
-await win.setValue(input.id, "由 WinCUA 静默写入，未移动鼠标");
-const check = await win.getText(input.id);
-return { hwnd: win.hwnd, nodeId: input.id, verifiedText: check.text };
+const win = await cua.findWindow({ titleContains: "报销单" });
+await win.tree({ interactiveOnly: true });
+await win.setValue({ automationId: "ProjectName" }, "苏州配电深化项目");
+await win.click({ role: "Button", nameContains: "提交" });
+const st = await win.waitFor({ automationId: "StatusOut", nameContains: "已保存" }, 3000);
+return { verified: st.name };
 ```
 
-4. 若出现以下错误码，按约定处理：
-   - `AUTH_REQUIRED`：调用 `cua_authorize` 授权该进程后再试（`session` 或 `persistent`）。
-   - `HUMAN_INTERVENTION`：用户在目标窗口动了鼠标或敲了键盘，AI 已让路；等用户示意继续后调用 `cua_reset()` 解除暂停。
-   - `LOCKED_SCREEN`：Windows 已锁屏，必须停止并通知用户。
-   - `BUSY_CONCURRENT`：另一个 CUA 批量任务正在运行，等待其结束再试。
-   - `BLOCKED_PROCESS`：目标为系统安全/密码管理器硬黑名单进程，拒绝自动化。
+## 常见错误码
+- `USER_STOPPED`：用户点击了悬浮状态条上的「停止」按钮，必须立刻停止并汇报。
+- `HUMAN_PAUSE_TIMEOUT`：软暂停等待超时（默认 60 秒），告知用户并在需要时继续。
+- `BUSY_CONCURRENT`：另一个 CUA 批处理正在运行，等待其结束再试。

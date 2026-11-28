@@ -1,11 +1,11 @@
 {
   "requireAuthForWrite": false,
   "allowPhysicalFallback": true,
-  "humanYieldEnabled": true,
+  "stopOnLockScreen": false,
+  "humanYieldMode": "soft_pause",
+  "humanResumeIdleMs": 2500,
+  "humanPauseMaxWaitMs": 60000,
+  "overlayEnabled": true,
   "allowedProcesses": [],
-  "blockedProcesses": [
-    "lockapp.exe",
-    "logonui.exe",
-    "lsass.exe"
-  ]
+  "blockedProcesses": []
 }

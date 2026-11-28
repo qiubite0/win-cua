@@ -14,14 +14,13 @@ namespace WinCuaDriver
     {
         public bool RequireAuthForWrite { get; set; } = false;
         public bool AllowPhysicalFallback { get; set; } = true;
-        public bool HumanYieldEnabled { get; set; } = true;
+        public bool StopOnLockScreen { get; set; } = false;
+        public string HumanYieldMode { get; set; } = "soft_pause"; // "soft_pause" | "off" | "hard_stop"
+        public int HumanResumeIdleMs { get; set; } = 2500;
+        public int HumanPauseMaxWaitMs { get; set; } = 60000;
+        public bool OverlayEnabled { get; set; } = true;
         public List<string> AllowedProcesses { get; set; } = new List<string>();
-        public List<string> BlockedProcesses { get; set; } = new List<string>
-        {
-            "lockapp.exe",
-            "logonui.exe",
-            "lsass.exe"
-        };
+        public List<string> BlockedProcesses { get; set; } = new List<string>();
     }
 
     public sealed class CuaException : Exception
@@ -43,9 +42,12 @@ namespace WinCuaDriver
         private readonly object _lock = new object();
         private readonly HashSet<string> _sessionAllowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private SafetyPolicy _policy = new SafetyPolicy();
+        private OverlayHud? _hud;
 
-        // Human intervention tracking
+        // Human intervention & HUD pause/stop controls
         private volatile bool _humanInterrupted;
+        private volatile bool _manualPaused;
+        private volatile bool _userStopRequested;
         private string? _humanInterruptReason;
         private uint _batchStartInputTick;
         private IntPtr _activeTargetRootHwnd = IntPtr.Zero;
@@ -64,6 +66,33 @@ namespace WinCuaDriver
         {
             _policyPath = policyPath;
             LoadPolicy();
+        }
+
+        public void AttachHud(OverlayHud hud)
+        {
+            _hud = hud;
+            _hud.Enabled = _policy.OverlayEnabled;
+            _hud.UserPauseRequested += () =>
+            {
+                _manualPaused = true;
+                _humanInterrupted = true;
+                _humanInterruptReason = "你点击了暂停按钮";
+                _hud.ShowPaused(_activeTargetRootHwnd, "已手动暂停，点击「继续」恢复", null);
+            };
+            _hud.UserResumeRequested += () =>
+            {
+                _manualPaused = false;
+                _humanInterrupted = false;
+                _humanInterruptReason = null;
+                RefreshInputBaseline();
+                _hud.ShowRunning(_activeTargetRootHwnd, "", "已恢复执行");
+            };
+            _hud.UserStopRequested += () =>
+            {
+                _userStopRequested = true;
+                _manualPaused = false;
+                _hud.ShowFinished(_activeTargetRootHwnd, false, "⏹ 已由用户停止", 1800);
+            };
         }
 
         public static string NormalizeProcessName(string? name)
@@ -90,6 +119,9 @@ namespace WinCuaDriver
                         if (parsed != null)
                         {
                             _policy = parsed;
+                            _policy.HumanYieldMode = NormalizeYieldMode(_policy.HumanYieldMode);
+                            _policy.HumanResumeIdleMs = Math.Clamp(_policy.HumanResumeIdleMs <= 0 ? 2500 : _policy.HumanResumeIdleMs, 500, 30000);
+                            _policy.HumanPauseMaxWaitMs = Math.Clamp(_policy.HumanPauseMaxWaitMs <= 0 ? 60000 : _policy.HumanPauseMaxWaitMs, 3000, 300000);
                             _policy.AllowedProcesses = (_policy.AllowedProcesses ?? new List<string>())
                                 .Select(NormalizeProcessName).Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                             _policy.BlockedProcesses = (_policy.BlockedProcesses ?? new List<string>())
@@ -98,23 +130,45 @@ namespace WinCuaDriver
                         }
                     }
                 }
-                catch
-                {
-                    // Fallback to defaults if corrupted
-                }
+                catch { }
 
                 _policy = new SafetyPolicy();
                 SavePolicyUnlocked();
             }
         }
 
-        public object UpdatePolicy(bool? requireAuthForWrite, bool? allowPhysicalFallback, bool? humanYieldEnabled, bool persist)
+        private static string NormalizeYieldMode(string? mode)
+        {
+            var m = (mode ?? "soft_pause").Trim().ToLowerInvariant();
+            return m switch
+            {
+                "off" or "none" or "disabled" => "off",
+                "hard_stop" or "hard" or "strict" => "hard_stop",
+                _ => "soft_pause"
+            };
+        }
+
+        public object UpdatePolicy(
+            bool? requireAuthForWrite,
+            bool? allowPhysicalFallback,
+            bool? stopOnLockScreen,
+            string? humanYieldMode,
+            int? humanResumeIdleMs,
+            bool? overlayEnabled,
+            bool persist)
         {
             lock (_lock)
             {
                 if (requireAuthForWrite.HasValue) _policy.RequireAuthForWrite = requireAuthForWrite.Value;
                 if (allowPhysicalFallback.HasValue) _policy.AllowPhysicalFallback = allowPhysicalFallback.Value;
-                if (humanYieldEnabled.HasValue) _policy.HumanYieldEnabled = humanYieldEnabled.Value;
+                if (stopOnLockScreen.HasValue) _policy.StopOnLockScreen = stopOnLockScreen.Value;
+                if (!string.IsNullOrWhiteSpace(humanYieldMode)) _policy.HumanYieldMode = NormalizeYieldMode(humanYieldMode);
+                if (humanResumeIdleMs.HasValue) _policy.HumanResumeIdleMs = Math.Clamp(humanResumeIdleMs.Value, 500, 30000);
+                if (overlayEnabled.HasValue)
+                {
+                    _policy.OverlayEnabled = overlayEnabled.Value;
+                    if (_hud != null) _hud.Enabled = overlayEnabled.Value;
+                }
                 if (persist) SavePolicyUnlocked();
                 return GetStatusUnlocked();
             }
@@ -123,20 +177,14 @@ namespace WinCuaDriver
         private void SavePolicyUnlocked()
         {
             var dir = Path.GetDirectoryName(_policyPath);
-            if (!string.IsNullOrEmpty(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var json = JsonSerializer.Serialize(_policy, JsonOpts);
             File.WriteAllText(_policyPath, json, new UTF8Encoding(false));
         }
 
         public object GetStatus()
         {
-            lock (_lock)
-            {
-                return GetStatusUnlocked();
-            }
+            lock (_lock) { return GetStatusUnlocked(); }
         }
 
         private object GetStatusUnlocked()
@@ -146,10 +194,14 @@ namespace WinCuaDriver
             {
                 requireAuthForWrite = _policy.RequireAuthForWrite,
                 allowPhysicalFallback = _policy.AllowPhysicalFallback,
-                humanYieldEnabled = _policy.HumanYieldEnabled,
+                stopOnLockScreen = _policy.StopOnLockScreen,
+                humanYieldMode = _policy.HumanYieldMode,
+                humanResumeIdleMs = _policy.HumanResumeIdleMs,
+                overlayEnabled = _policy.OverlayEnabled,
                 screenLocked = locked,
                 screenLockReason = lockReason,
                 humanInterrupted = _humanInterrupted,
+                manualPaused = _manualPaused,
                 humanInterruptReason = _humanInterruptReason,
                 persistentAllowed = _policy.AllowedProcesses.OrderBy(x => x).ToArray(),
                 sessionAllowed = _sessionAllowed.OrderBy(x => x).ToArray(),
@@ -162,25 +214,19 @@ namespace WinCuaDriver
         {
             var norm = NormalizeProcessName(processName);
             if (string.IsNullOrEmpty(norm))
-            {
                 throw new CuaException("INVALID_ARGUMENT", "processName is required.");
-            }
 
             lock (_lock)
             {
                 if (allow && _policy.BlockedProcesses.Any(p => string.Equals(p, norm, StringComparison.OrdinalIgnoreCase)))
-                {
-                    throw new CuaException("BLOCKED_PROCESS", $"Process '{norm}' is on the hard security blocklist and cannot be authorized.");
-                }
+                    throw new CuaException("BLOCKED_PROCESS", $"Process '{norm}' is on the configured blocklist in policy.json.");
 
                 if (string.Equals(scope, "persistent", StringComparison.OrdinalIgnoreCase))
                 {
                     if (allow)
                     {
                         if (!_policy.AllowedProcesses.Any(p => string.Equals(p, norm, StringComparison.OrdinalIgnoreCase)))
-                        {
                             _policy.AllowedProcesses.Add(norm);
-                        }
                     }
                     else
                     {
@@ -191,14 +237,8 @@ namespace WinCuaDriver
                 }
                 else
                 {
-                    if (allow)
-                    {
-                        _sessionAllowed.Add(norm);
-                    }
-                    else
-                    {
-                        _sessionAllowed.Remove(norm);
-                    }
+                    if (allow) _sessionAllowed.Add(norm);
+                    else _sessionAllowed.Remove(norm);
                 }
 
                 return new
@@ -227,62 +267,52 @@ namespace WinCuaDriver
             lock (_lock)
             {
                 if (_policy.BlockedProcesses.Any(p => string.Equals(p, norm, StringComparison.OrdinalIgnoreCase)))
-                {
                     return false;
-                }
                 if (!_policy.RequireAuthForWrite)
-                {
                     return true;
-                }
                 return _sessionAllowed.Contains(norm) ||
                        _policy.AllowedProcesses.Any(p => string.Equals(p, norm, StringComparison.OrdinalIgnoreCase));
             }
         }
 
-        public bool AllowPhysicalFallback
-        {
-            get { lock (_lock) { return _policy.AllowPhysicalFallback; } }
-        }
+        public bool AllowPhysicalFallback { get { lock (_lock) { return _policy.AllowPhysicalFallback; } } }
+        public bool OverlayEnabled { get { lock (_lock) { return _policy.OverlayEnabled; } } }
 
-        public void EnsureScreenUnlocked()
+        public void EnsureScreenUnlockedIfConfigured()
         {
+            if (!_policy.StopOnLockScreen) return;
             var (locked, reason) = CheckScreenLocked();
             if (locked)
             {
-                throw new CuaException("LOCKED_SCREEN", $"Operation aborted because Windows desktop is locked or switched ({reason}).");
+                throw new CuaException("LOCKED_SCREEN", $"Operation aborted because stopOnLockScreen=true and Windows is locked ({reason}).");
             }
         }
 
         public void EnsureAuthorized(IntPtr hwnd, bool isWrite)
         {
-            EnsureScreenUnlocked();
+            EnsureScreenUnlockedIfConfigured();
             var procName = GetProcessNameForWindow(hwnd);
             if (IsProcessBlocked(procName))
-            {
-                throw new CuaException("BLOCKED_PROCESS", $"Access to security-sensitive process '{procName}' is permanently blocked.");
-            }
+                throw new CuaException("BLOCKED_PROCESS", $"Process '{procName}' is listed in blockedProcesses.");
             if (isWrite && !IsProcessAuthorizedForWrite(procName))
-            {
-                throw new CuaException(
-                    "AUTH_REQUIRED",
-                    $"Write operation on '{procName}' requires authorization. Call cua_authorize(processName='{procName}') first.",
-                    new { processName = procName, hwnd = hwnd.ToInt64() });
-            }
+                throw new CuaException("AUTH_REQUIRED", $"Write operation on '{procName}' requires authorization. Call cua_authorize(processName='{procName}') first.", new { processName = procName, hwnd = hwnd.ToInt64() });
         }
 
         public void BeginBatch(IntPtr targetHwnd)
         {
-            EnsureScreenUnlocked();
+            EnsureScreenUnlockedIfConfigured();
             lock (_lock)
             {
                 _humanInterrupted = false;
+                _manualPaused = false;
+                _userStopRequested = false;
                 _humanInterruptReason = null;
                 _batchStartInputTick = GetLastInputTick();
                 _activeTargetRootHwnd = targetHwnd != IntPtr.Zero ? GetRootWindow(targetHwnd) : IntPtr.Zero;
                 _batchActive = true;
 
                 StopMonitorUnlocked();
-                if (_policy.HumanYieldEnabled)
+                if (!string.Equals(_policy.HumanYieldMode, "off", StringComparison.OrdinalIgnoreCase))
                 {
                     _monitorCts = new CancellationTokenSource();
                     var ct = _monitorCts.Token;
@@ -304,17 +334,27 @@ namespace WinCuaDriver
 
         public void RefreshInputBaseline()
         {
-            // Called right after our own physical fallback input so we don't trip our own human-touch monitor
             _batchStartInputTick = GetLastInputTick();
         }
 
-        public void EndBatch()
+        public void EndBatch(bool success, long elapsedMs)
         {
+            var lastTarget = _activeTargetRootHwnd;
             lock (_lock)
             {
                 _batchActive = false;
                 _activeTargetRootHwnd = IntPtr.Zero;
                 StopMonitorUnlocked();
+            }
+
+            if (lastTarget != IntPtr.Zero && _hud != null && _policy.OverlayEnabled)
+            {
+                if (_userStopRequested)
+                    _hud.ShowFinished(lastTarget, false, "⏹ 已由用户停止", 1800);
+                else if (success)
+                    _hud.ShowFinished(lastTarget, true, $"✓ WinCUA 操作完成 ({elapsedMs}ms)", 1300);
+                else
+                    _hud.ShowFinished(lastTarget, false, "⚠ WinCUA 任务已结束", 1800);
             }
         }
 
@@ -323,42 +363,122 @@ namespace WinCuaDriver
             lock (_lock)
             {
                 _humanInterrupted = false;
+                _manualPaused = false;
+                _userStopRequested = false;
                 _humanInterruptReason = null;
+            }
+            _hud?.HideAll();
+        }
+
+        /// <summary>
+        /// Polite check before any physical fallback so we never steal focus while the user is actively typing in another window.
+        /// </summary>
+        public void WaitForTypingGapBeforePhysical()
+        {
+            var deadline = Environment.TickCount64 + 900;
+            while (Environment.TickCount64 < deadline)
+            {
+                if (_userStopRequested)
+                    throw new CuaException("USER_STOPPED", "Stopped by user via WinCUA HUD.");
+
+                uint idleMs = unchecked((uint)Environment.TickCount - GetLastInputTick());
+                if (idleMs >= 450) return;
+                Thread.Sleep(50);
             }
         }
 
+        /// <summary>
+        /// Soft-pause yield: shows amber HUD with Resume/Stop buttons and auto-resumes after user leaves target window idle.
+        /// </summary>
         public void CheckHumanIntervention(IntPtr targetHwnd)
         {
-            if (!_policy.HumanYieldEnabled) return;
-            if (targetHwnd != IntPtr.Zero)
-            {
-                UpdateActiveTarget(targetHwnd);
-            }
+            if (targetHwnd != IntPtr.Zero) UpdateActiveTarget(targetHwnd);
 
-            if (_humanInterrupted)
-            {
-                throw new CuaException(
-                    "HUMAN_INTERVENTION",
-                    $"Paused immediately to yield control to user: {_humanInterruptReason ?? "human touched target window"}. Call cua_reset() when ready to resume.");
-            }
+            if (_userStopRequested)
+                throw new CuaException("USER_STOPPED", "Stopped by user via WinCUA HUD.");
 
-            if (_batchActive && EvaluateHumanTouch(out var reason))
+            string mode = _policy.HumanYieldMode;
+            if (string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase) && !_manualPaused)
+                return;
+
+            bool triggered = _manualPaused || _humanInterrupted;
+            if (!triggered && _batchActive && EvaluateHumanTouch(out var reason))
             {
                 _humanInterrupted = true;
                 _humanInterruptReason = reason;
-                throw new CuaException(
-                    "HUMAN_INTERVENTION",
-                    $"Paused immediately to yield control to user: {reason}. Call cua_reset() when ready to resume.");
+                triggered = true;
+            }
+
+            if (!triggered) return;
+
+            if (string.Equals(mode, "hard_stop", StringComparison.OrdinalIgnoreCase) && !_manualPaused)
+            {
+                _hud?.ShowFinished(targetHwnd, false, $"✋ 已让路中断: {_humanInterruptReason}", 2200);
+                throw new CuaException("HUMAN_INTERVENTION", $"Paused to yield control to user: {_humanInterruptReason}. Call cua_reset() when ready.");
+            }
+
+            // Soft-pause loop: friendly HUD + countdown auto-resume + instant Resume / Stop buttons
+            long pauseStarted = Environment.TickCount64;
+            long lastTouchTick = Environment.TickCount64;
+            uint prevInputTick = GetLastInputTick();
+            int idleNeeded = _policy.HumanResumeIdleMs;
+            int maxWait = _policy.HumanPauseMaxWaitMs;
+
+            while (true)
+            {
+                if (_userStopRequested)
+                    throw new CuaException("USER_STOPPED", "Stopped by user via WinCUA HUD.");
+
+                if (!_manualPaused && !_humanInterrupted)
+                {
+                    // User clicked Resume button!
+                    RefreshInputBaseline();
+                    return;
+                }
+
+                long now = Environment.TickCount64;
+                if (now - pauseStarted > maxWait)
+                {
+                    _hud?.ShowFinished(targetHwnd, false, "⏱ 暂停超时，已自动结束任务", 2200);
+                    throw new CuaException("HUMAN_PAUSE_TIMEOUT", $"Soft-pause waited over {maxWait / 1000}s without resuming.");
+                }
+
+                if (_manualPaused)
+                {
+                    _hud?.ShowPaused(targetHwnd, "已暂停，点击「继续」恢复", null);
+                }
+                else
+                {
+                    uint curTick = GetLastInputTick();
+                    bool stillTouchingTarget = IsCursorOverTarget() || (curTick != prevInputTick && IsTargetForeground());
+                    if (stillTouchingTarget)
+                    {
+                        lastTouchTick = now;
+                        prevInputTick = curTick;
+                    }
+
+                    long idleElapsed = now - lastTouchTick;
+                    if (idleElapsed >= idleNeeded)
+                    {
+                        // User finished touching target window -> smoothly resume!
+                        _humanInterrupted = false;
+                        _humanInterruptReason = null;
+                        RefreshInputBaseline();
+                        _hud?.ShowRunning(targetHwnd, "", "已自动恢复执行");
+                        return;
+                    }
+
+                    double remainSec = Math.Max(0.1, (idleNeeded - idleElapsed) / 1000.0);
+                    _hud?.ShowPaused(targetHwnd, "检测到你在操作，已让路", remainSec);
+                }
+
+                Thread.Sleep(70);
             }
         }
 
         private void StopMonitorUnlocked()
         {
-            try
-            {
-                _monitorCts?.Cancel();
-            }
-            catch { }
+            try { _monitorCts?.Cancel(); } catch { }
             _monitorCts = null;
             _monitorThread = null;
         }
@@ -369,19 +489,36 @@ namespace WinCuaDriver
             {
                 try
                 {
-                    if (EvaluateHumanTouch(out var reason))
+                    if (!_humanInterrupted && !_manualPaused && EvaluateHumanTouch(out var reason))
                     {
                         _humanInterrupted = true;
                         _humanInterruptReason = reason;
-                        break;
                     }
-                    Thread.Sleep(35);
+                    Thread.Sleep(45);
                 }
-                catch
-                {
-                    break;
-                }
+                catch { break; }
             }
+        }
+
+        private bool IsCursorOverTarget()
+        {
+            var targetRoot = _activeTargetRootHwnd;
+            if (targetRoot == IntPtr.Zero) return false;
+            if (GetCursorPos(out var pt))
+            {
+                var under = WindowFromPoint(pt);
+                if (under != IntPtr.Zero && GetRootWindow(under) == targetRoot)
+                    return true;
+            }
+            return false;
+        }
+
+        private bool IsTargetForeground()
+        {
+            var targetRoot = _activeTargetRootHwnd;
+            if (targetRoot == IntPtr.Zero) return false;
+            var fg = GetForegroundWindow();
+            return fg != IntPtr.Zero && GetRootWindow(fg) == targetRoot;
         }
 
         private bool EvaluateHumanTouch(out string reason)
@@ -391,32 +528,18 @@ namespace WinCuaDriver
             if (targetRoot == IntPtr.Zero) return false;
 
             var lastTick = GetLastInputTick();
-            if (lastTick == _batchStartInputTick)
-            {
-                return false;
-            }
+            if (lastTick == _batchStartInputTick) return false;
 
-            if (GetCursorPos(out var pt))
+            if (IsCursorOverTarget())
             {
-                var underCursor = WindowFromPoint(pt);
-                if (underCursor != IntPtr.Zero)
-                {
-                    var cursorRoot = GetRootWindow(underCursor);
-                    if (cursorRoot == targetRoot)
-                    {
-                        reason = "physical cursor entered target window";
-                        return true;
-                    }
-                }
-            }
-
-            var fg = GetForegroundWindow();
-            if (fg != IntPtr.Zero && GetRootWindow(fg) == targetRoot)
-            {
-                reason = "physical input detected while target window is foreground";
+                reason = "鼠标进入目标窗口";
                 return true;
             }
-
+            if (IsTargetForeground())
+            {
+                reason = "正在前台操作目标窗口";
+                return true;
+            }
             return false;
         }
 
@@ -426,10 +549,7 @@ namespace WinCuaDriver
             if (hDesk == IntPtr.Zero)
             {
                 hDesk = OpenInputDesktop(0, false, DESKTOP_READOBJECTS);
-                if (hDesk == IntPtr.Zero)
-                {
-                    return (true, "OpenInputDesktop failed (secure/locked desktop)");
-                }
+                if (hDesk == IntPtr.Zero) return (true, "secure/locked desktop");
             }
 
             try
@@ -439,15 +559,10 @@ namespace WinCuaDriver
                 {
                     var deskName = Encoding.Unicode.GetString(buf, 0, Math.Max(0, needed - 2)).TrimEnd('\0');
                     if (!string.Equals(deskName, "Default", StringComparison.OrdinalIgnoreCase))
-                    {
                         return (true, $"input desktop is '{deskName}'");
-                    }
                 }
             }
-            finally
-            {
-                CloseDesktop(hDesk);
-            }
+            finally { CloseDesktop(hDesk); }
 
             var fg = GetForegroundWindow();
             if (fg != IntPtr.Zero)
@@ -455,9 +570,7 @@ namespace WinCuaDriver
                 var proc = GetProcessNameForWindow(fg);
                 if (string.Equals(proc, "lockapp.exe", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(proc, "logonui.exe", StringComparison.OrdinalIgnoreCase))
-                {
                     return (true, $"foreground process is '{proc}'");
-                }
             }
 
             return (false, null);
@@ -473,10 +586,7 @@ namespace WinCuaDriver
                 using var proc = Process.GetProcessById((int)pid);
                 return NormalizeProcessName(proc.ProcessName);
             }
-            catch
-            {
-                return $"pid-{pid}.exe";
-            }
+            catch { return $"pid-{pid}.exe"; }
         }
 
         public static IntPtr GetRootWindow(IntPtr hwnd)
@@ -498,18 +608,10 @@ namespace WinCuaDriver
         private const uint GA_ROOT = 2;
 
         [StructLayout(LayoutKind.Sequential)]
-        private struct LASTINPUTINFO
-        {
-            public uint cbSize;
-            public uint dwTime;
-        }
+        private struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
 
         [StructLayout(LayoutKind.Sequential)]
-        public struct POINT
-        {
-            public int X;
-            public int Y;
-        }
+        public struct POINT { public int X; public int Y; }
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern IntPtr OpenInputDesktop(uint dwFlags, bool fInherit, uint dwDesiredAccess);

@@ -49,6 +49,7 @@ namespace WinCuaDriver
     public sealed class UiaEngine
     {
         private readonly SafetyGuard _guard;
+        private readonly OverlayHud _hud;
         private readonly Dictionary<long, WindowCache> _windowCaches = new Dictionary<long, WindowCache>();
 
         private static readonly HashSet<string> InteractiveRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -86,9 +87,10 @@ namespace WinCuaDriver
             ["DataItem"] = ControlType.DataItem
         };
 
-        public UiaEngine(SafetyGuard guard)
+        public UiaEngine(SafetyGuard guard, OverlayHud hud)
         {
             _guard = guard;
+            _hud = hud;
         }
 
         public void ClearCaches()
@@ -127,7 +129,7 @@ namespace WinCuaDriver
 
         public List<object> ListWindows(string? processFilter, string? titleContains, bool includeMinimized)
         {
-            _guard.EnsureScreenUnlocked();
+            _guard.EnsureScreenUnlockedIfConfigured();
             var results = new List<object>();
             var fg = GetForegroundWindow();
 
@@ -246,6 +248,7 @@ namespace WinCuaDriver
             {
                 throw new CuaException("WINDOW_NOT_FOUND", $"Window handle {hwnd.ToInt64()} does not exist.");
             }
+            _hud.ShowRunning(hwnd, GetWindowTitle(hwnd), "扫描控件树");
 
             Win32Input.GetWindowBounds(hwnd, out var winRect);
             AutomationElement rawRoot;
@@ -510,6 +513,10 @@ namespace WinCuaDriver
             if (nodeId.HasValue)
             {
                 var (el, snap) = ResolveCachedNode(hwnd, nodeId.Value);
+                var labelAction = string.Equals(snap.Role, "CheckBox", StringComparison.OrdinalIgnoreCase) ? "☑ 勾选" :
+                                  string.Equals(snap.Role, "ListItem", StringComparison.OrdinalIgnoreCase) ? "☰ 选中" : "● 点击";
+                var labelText = string.IsNullOrEmpty(snap.Name) ? $"{labelAction} #{nodeId.Value}" : $"{labelAction} \"{TrimForDisplay(snap.Name, 16)}\"";
+                _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), labelText, System.Drawing.Color.FromArgb(56, 189, 248));
 
                 if (string.Equals(mode, "auto", StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(button, "left", StringComparison.OrdinalIgnoreCase) &&
@@ -621,6 +628,11 @@ namespace WinCuaDriver
             _guard.CheckHumanIntervention(hwnd);
 
             var (el, snap) = ResolveCachedNode(hwnd, nodeId);
+            _hud.FlashAction(
+                hwnd,
+                new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height),
+                $"✎ 写入 \"{TrimForDisplay(text, 16)}\"",
+                System.Drawing.Color.FromArgb(52, 211, 153));
 
             // L0 Fast-Path: Native Win32/WinForms Edit via WM_SETTEXT (<1ms, silent background, zero UIA 2s lag)
             if (snap.NativeHwnd != 0 && snap.NativeHwnd != hwnd.ToInt64())
@@ -703,6 +715,7 @@ namespace WinCuaDriver
             if (nodeId.HasValue)
             {
                 var (el, snap) = ResolveCachedNode(hwnd, nodeId.Value);
+                _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), $"✎ 输入 \"{TrimForDisplay(text, 14)}\"", System.Drawing.Color.FromArgb(52, 211, 153));
 
                 if (clearFirst && el.TryGetCurrentPattern(ValuePattern.Pattern, out var valObj) && valObj is ValuePattern vp && !vp.Current.IsReadOnly)
                 {
@@ -795,6 +808,7 @@ namespace WinCuaDriver
             if (nodeId.HasValue)
             {
                 var (el, snap) = ResolveCachedNode(hwnd, nodeId.Value);
+                _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), $"↕ 滚动 ({direction})", System.Drawing.Color.FromArgb(167, 139, 250));
                 if (el.TryGetCurrentPattern(ScrollPattern.Pattern, out var scrObj) && scrObj is ScrollPattern sp)
                 {
                     try
@@ -843,6 +857,7 @@ namespace WinCuaDriver
         public object Screenshot(IntPtr hwnd, string captureDir, int? rx, int? ry, int? rw, int? rh, int maxWidth, bool includeBase64)
         {
             _guard.EnsureAuthorized(hwnd, isWrite: false);
+            _hud.ShowRunning(hwnd, GetWindowTitle(hwnd), "单窗裁剪截图");
             return Win32Input.CaptureWindowOnly(hwnd, captureDir, rx, ry, rw, rh, maxWidth, includeBase64);
         }
 

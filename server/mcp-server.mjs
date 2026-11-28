@@ -394,7 +394,10 @@ function buildCuaApi(attachedImages) {
       return driver.call("set_policy", {
         requireAuthForWrite: opts.requireAuthForWrite ?? null,
         allowPhysicalFallback: opts.allowPhysicalFallback ?? null,
-        humanYieldEnabled: opts.humanYieldEnabled ?? null,
+        stopOnLockScreen: opts.stopOnLockScreen ?? null,
+        humanYieldMode: opts.humanYieldMode ?? null,
+        humanResumeIdleMs: opts.humanResumeIdleMs ?? null,
+        overlayEnabled: opts.overlayEnabled ?? null,
         persist: opts.persist !== false
       });
     },
@@ -460,6 +463,7 @@ async function runCodeTool(args) {
   const logs = [];
   const attachedImages = [];
   let batchBegun = false;
+  let batchOk = false;
 
   try {
     await driver.call("begin_batch", { hwnd: targetHwnd }, 10000);
@@ -492,6 +496,7 @@ async function runCodeTool(args) {
       )
     ]);
 
+    batchOk = true;
     const elapsedMs = Math.round(performance.now() - started);
     const payload = {
       ok: true,
@@ -524,7 +529,7 @@ async function runCodeTool(args) {
   } finally {
     if (batchBegun) {
       try {
-        await driver.call("end_batch", {}, 5000);
+        await driver.call("end_batch", { success: batchOk, elapsedMs: Math.round(performance.now() - started) }, 5000);
       } catch {}
     }
     batchRunning = false;
@@ -705,7 +710,7 @@ async function handleRpc(req) {
           result: {
             protocolVersion: clientVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: "win-cua", version: "1.0.0" }
+            serverInfo: { name: "win-cua", version: "1.1.0" }
           }
         });
       }
