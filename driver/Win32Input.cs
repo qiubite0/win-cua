@@ -320,33 +320,99 @@ namespace WinCuaDriver
 
             var prevFg = GetForegroundWindow();
             GetCursorPos(out var origPos);
+            WithUltimateInputGuard(guard, () =>
+            {
+                try
+                {
+                    ForceForegroundWindow(rootHwnd);
+                    Thread.Sleep(25);
+                    SetCursorPos(targetX, targetY);
+                    Thread.Sleep(5);
+
+                    uint downFlag = MOUSEEVENTF_LEFTDOWN;
+                    uint upFlag = MOUSEEVENTF_LEFTUP;
+                    if (string.Equals(button, "right", StringComparison.OrdinalIgnoreCase))
+                    {
+                        downFlag = MOUSEEVENTF_RIGHTDOWN;
+                        upFlag = MOUSEEVENTF_RIGHTUP;
+                    }
+                    else if (string.Equals(button, "middle", StringComparison.OrdinalIgnoreCase))
+                    {
+                        downFlag = MOUSEEVENTF_MIDDLEDOWN;
+                        upFlag = MOUSEEVENTF_MIDDLEUP;
+                    }
+
+                    for (int i = 0; i < Math.Max(1, clicks); i++)
+                    {
+                        mouse_event(downFlag, 0, 0, 0, UIntPtr.Zero);
+                        Thread.Sleep(5);
+                        mouse_event(upFlag, 0, 0, 0, UIntPtr.Zero);
+                        if (i + 1 < clicks) Thread.Sleep(20);
+                    }
+                    guard.RefreshInputBaseline();
+                }
+                finally
+                {
+                    SetCursorPos(origPos.X, origPos.Y);
+                    if (prevFg != IntPtr.Zero && prevFg != rootHwnd && IsWindow(prevFg))
+                    {
+                        ForceForegroundWindow(prevFg);
+                    }
+                }
+            });
+        }
+
+        public static void BackgroundDrag(IntPtr rootHwnd, int fromX, int fromY, int toX, int toY, int steps = 12)
+        {
+            steps = Math.Clamp(steps, 2, 40);
+            var startTarget = ResolveChildAtWindowRelativePoint(rootHwnd, fromX, fromY, out var sx, out var sy);
+            var endTarget = ResolveChildAtWindowRelativePoint(rootHwnd, toX, toY, out var ex, out var ey);
+            var target = startTarget != IntPtr.Zero ? startTarget : rootHwnd;
+
+            PostMessage(target, WM_LBUTTONDOWN, (IntPtr)MK_LBUTTON, MakeLParam(sx, sy));
+            Thread.Sleep(15);
+            for (int i = 1; i <= steps; i++)
+            {
+                double t = i / (double)steps;
+                int ix = (int)Math.Round(sx + (ex - sx) * t);
+                int iy = (int)Math.Round(sy + (ey - sy) * t);
+                PostMessage(target, WM_MOUSEMOVE, (IntPtr)MK_LBUTTON, MakeLParam(ix, iy));
+                Thread.Sleep(12);
+            }
+            var upTarget = endTarget == target ? target : target;
+            PostMessage(upTarget, WM_LBUTTONUP, IntPtr.Zero, MakeLParam(ex, ey));
+        }
+
+        public static void PhysicalDragRestoringCursor(IntPtr rootHwnd, int fromX, int fromY, int toX, int toY, int steps, SafetyGuard guard)
+        {
+            steps = Math.Clamp(steps, 2, 40);
+            guard.WaitForTypingGapBeforePhysical();
+            GetWindowRect(rootHwnd, out var wRect);
+            int sx = wRect.Left + fromX;
+            int sy = wRect.Top + fromY;
+            int ex = wRect.Left + toX;
+            int ey = wRect.Top + toY;
+
+            var prevFg = GetForegroundWindow();
+            GetCursorPos(out var origPos);
             try
             {
                 SetForegroundWindow(rootHwnd);
                 Thread.Sleep(25);
-                SetCursorPos(targetX, targetY);
-                Thread.Sleep(5);
-
-                uint downFlag = MOUSEEVENTF_LEFTDOWN;
-                uint upFlag = MOUSEEVENTF_LEFTUP;
-                if (string.Equals(button, "right", StringComparison.OrdinalIgnoreCase))
+                SetCursorPos(sx, sy);
+                Thread.Sleep(15);
+                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
+                Thread.Sleep(20);
+                for (int i = 1; i <= steps; i++)
                 {
-                    downFlag = MOUSEEVENTF_RIGHTDOWN;
-                    upFlag = MOUSEEVENTF_RIGHTUP;
+                    double t = i / (double)steps;
+                    int ix = (int)Math.Round(sx + (ex - sx) * t);
+                    int iy = (int)Math.Round(sy + (ey - sy) * t);
+                    SetCursorPos(ix, iy);
+                    Thread.Sleep(12);
                 }
-                else if (string.Equals(button, "middle", StringComparison.OrdinalIgnoreCase))
-                {
-                    downFlag = MOUSEEVENTF_MIDDLEDOWN;
-                    upFlag = MOUSEEVENTF_MIDDLEUP;
-                }
-
-                for (int i = 0; i < Math.Max(1, clicks); i++)
-                {
-                    mouse_event(downFlag, 0, 0, 0, UIntPtr.Zero);
-                    Thread.Sleep(5);
-                    mouse_event(upFlag, 0, 0, 0, UIntPtr.Zero);
-                    if (i + 1 < clicks) Thread.Sleep(20);
-                }
+                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+                Thread.Sleep(15);
                 guard.RefreshInputBaseline();
             }
             finally
@@ -355,6 +421,476 @@ namespace WinCuaDriver
                 if (prevFg != IntPtr.Zero && prevFg != rootHwnd && IsWindow(prevFg))
                 {
                     SetForegroundWindow(prevFg);
+                }
+            }
+        }
+
+        private sealed class ClipboardBackup
+        {
+            public bool HasText { get; set; }
+            public string? Text { get; set; }
+            public bool HasFiles { get; set; }
+            public string[]? Files { get; set; }
+        }
+
+        private static T RunOnSta<T>(Func<T> action)
+        {
+            T? result = default;
+            Exception? error = null;
+            var th = new Thread(() =>
+            {
+                try { result = action(); }
+                catch (Exception ex) { error = ex; }
+            });
+            th.SetApartmentState(ApartmentState.STA);
+            th.IsBackground = true;
+            th.Start();
+            if (!th.Join(5000))
+            {
+                throw new CuaException("CLIPBOARD_TIMEOUT", "STA clipboard operation timed out.");
+            }
+            if (error != null)
+            {
+                throw new CuaException("CLIPBOARD_ERROR", error.Message);
+            }
+            return result!;
+        }
+
+        public static string ClipboardGetText()
+        {
+            for (int i = 0; i < 15; i++)
+            {
+                if (!OpenClipboard(IntPtr.Zero))
+                {
+                    Thread.Sleep(15);
+                    continue;
+                }
+                try
+                {
+                    if (!IsClipboardFormatAvailable(CF_UNICODETEXT))
+                        return string.Empty;
+                    IntPtr hData = GetClipboardData(CF_UNICODETEXT);
+                    if (hData == IntPtr.Zero)
+                        return string.Empty;
+                    IntPtr ptr = GlobalLock(hData);
+                    if (ptr == IntPtr.Zero)
+                        return string.Empty;
+                    try
+                    {
+                        return Marshal.PtrToStringUni(ptr) ?? string.Empty;
+                    }
+                    finally
+                    {
+                        GlobalUnlock(hData);
+                    }
+                }
+                finally
+                {
+                    CloseClipboard();
+                }
+            }
+            return string.Empty;
+        }
+
+        public static void ClipboardSetText(string text)
+        {
+            RunOnSta(() =>
+            {
+                Exception? last = null;
+                for (int i = 0; i < 6; i++)
+                {
+                    try
+                    {
+                        if (string.IsNullOrEmpty(text))
+                            System.Windows.Forms.Clipboard.Clear();
+                        else
+                        {
+                            var data = new System.Windows.Forms.DataObject();
+                            data.SetText(text, System.Windows.Forms.TextDataFormat.UnicodeText);
+                            // copy: true invokes OleFlushClipboard so data survives STA thread exit!
+                            System.Windows.Forms.Clipboard.SetDataObject(data, true, 6, 25);
+                        }
+                        return true;
+                    }
+                    catch (Exception ex) { last = ex; Thread.Sleep(25); }
+                }
+                throw last ?? new InvalidOperationException("ClipboardSetText failed.");
+            });
+        }
+
+        public static void ClipboardSetFiles(string[] filePaths)
+        {
+            if (filePaths == null || filePaths.Length == 0)
+            {
+                throw new CuaException("INVALID_ARGUMENT", "At least one file path is required.");
+            }
+            var normalized = new System.Collections.Specialized.StringCollection();
+            foreach (var raw in filePaths)
+            {
+                var full = Path.GetFullPath(raw);
+                if (!File.Exists(full) && !Directory.Exists(full))
+                {
+                    throw new CuaException("FILE_NOT_FOUND", $"File or directory does not exist: {full}");
+                }
+                normalized.Add(full);
+            }
+            RunOnSta(() =>
+            {
+                Exception? last = null;
+                for (int i = 0; i < 6; i++)
+                {
+                    try
+                    {
+                        var data = new System.Windows.Forms.DataObject();
+                        data.SetFileDropList(normalized);
+                        // copy: true flushes CF_HDROP into OS global memory before STA thread exits!
+                        System.Windows.Forms.Clipboard.SetDataObject(data, true, 6, 25);
+                        return true;
+                    }
+                    catch (Exception ex) { last = ex; Thread.Sleep(25); }
+                }
+                throw last ?? new InvalidOperationException("ClipboardSetFiles failed.");
+            });
+        }
+
+        private static ClipboardBackup CaptureClipboardBackup()
+        {
+            var bak = new ClipboardBackup();
+            // First check text reliably via native OpenClipboard (immune to WinForms silent CLIPBRD_E_CANT_OPEN)
+            var existingText = ClipboardGetText();
+            if (!string.IsNullOrEmpty(existingText))
+            {
+                bak.HasText = true;
+                bak.Text = existingText;
+                return bak;
+            }
+            return RunOnSta(() =>
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    try
+                    {
+                        if (System.Windows.Forms.Clipboard.ContainsFileDropList())
+                        {
+                            var col = System.Windows.Forms.Clipboard.GetFileDropList();
+                            var arr = new string[col.Count];
+                            col.CopyTo(arr, 0);
+                            bak.HasFiles = true;
+                            bak.Files = arr;
+                        }
+                        return bak;
+                    }
+                    catch { Thread.Sleep(20); }
+                }
+                return bak;
+            });
+        }
+
+        private static void RestoreClipboardBackup(ClipboardBackup? bak)
+        {
+            if (bak == null) return;
+            try
+            {
+                if (bak.HasFiles && bak.Files != null && bak.Files.Length > 0)
+                {
+                    ClipboardSetFiles(bak.Files);
+                }
+                else if (bak.HasText)
+                {
+                    ClipboardSetText(bak.Text ?? string.Empty);
+                }
+            }
+            catch { }
+        }
+
+        public static void WithUltimateInputGuard(SafetyGuard guard, Action action)
+        {
+            bool blocked = false;
+            if (guard.IsUltimateMode && SafetyGuard.IsElevated)
+            {
+                try { blocked = BlockInput(true); } catch { blocked = false; }
+            }
+            try
+            {
+                action();
+            }
+            finally
+            {
+                if (blocked)
+                {
+                    try { BlockInput(false); } catch { }
+                }
+            }
+        }
+
+        public static List<object> ListMonitors()
+        {
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            var list = new List<object>(screens.Length);
+            for (int i = 0; i < screens.Length; i++)
+            {
+                var s = screens[i];
+                list.Add(new
+                {
+                    index = i,
+                    deviceName = s.DeviceName,
+                    isPrimary = s.Primary,
+                    bounds = new { x = s.Bounds.X, y = s.Bounds.Y, width = s.Bounds.Width, height = s.Bounds.Height },
+                    workingArea = new { x = s.WorkingArea.X, y = s.WorkingArea.Y, width = s.WorkingArea.Width, height = s.WorkingArea.Height }
+                });
+            }
+            return list;
+        }
+
+        public static object MoveResizeWindow(IntPtr hwnd, int x, int y, int width, int height)
+        {
+            if (!IsWindow(hwnd)) throw new CuaException("WINDOW_NOT_FOUND", $"Window {hwnd.ToInt64()} does not exist.");
+            if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+            width = Math.Max(120, width);
+            height = Math.Max(80, height);
+            SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+            GetWindowRect(hwnd, out var r);
+            return new { ok = true, hwnd = hwnd.ToInt64(), rect = new { x = r.Left, y = r.Top, width = r.Right - r.Left, height = r.Bottom - r.Top } };
+        }
+
+        public static object MoveWindowToMonitor(IntPtr hwnd, int monitorIndex, string? snap = null)
+        {
+            if (!IsWindow(hwnd)) throw new CuaException("WINDOW_NOT_FOUND", $"Window {hwnd.ToInt64()} does not exist.");
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            if (screens.Length == 0) throw new CuaException("NO_MONITORS", "No screens detected.");
+            int idx = Math.Clamp(monitorIndex, 0, screens.Length - 1);
+            var wa = screens[idx].WorkingArea;
+            if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+            GetWindowRect(hwnd, out var cur);
+            int curW = Math.Clamp(cur.Right - cur.Left, 320, wa.Width);
+            int curH = Math.Clamp(cur.Bottom - cur.Top, 240, wa.Height);
+
+            int nx, ny, nw, nh;
+            switch ((snap ?? "center").Trim().ToLowerInvariant())
+            {
+                case "left":
+                    nx = wa.Left; ny = wa.Top; nw = wa.Width / 2; nh = wa.Height; break;
+                case "right":
+                    nx = wa.Left + wa.Width / 2; ny = wa.Top; nw = wa.Width / 2; nh = wa.Height; break;
+                case "maximize":
+                case "max":
+                case "full":
+                    nx = wa.Left; ny = wa.Top; nw = wa.Width; nh = wa.Height; break;
+                case "keep":
+                    nx = wa.Left + Math.Max(0, (wa.Width - curW) / 2);
+                    ny = wa.Top + Math.Max(0, (wa.Height - curH) / 2);
+                    nw = curW; nh = curH; break;
+                default: // center
+                    nx = wa.Left + (wa.Width - curW) / 2;
+                    ny = wa.Top + (wa.Height - curH) / 2;
+                    nw = curW; nh = curH; break;
+            }
+            SetWindowPos(hwnd, IntPtr.Zero, nx, ny, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+            GetWindowRect(hwnd, out var after);
+            return new
+            {
+                ok = true,
+                hwnd = hwnd.ToInt64(),
+                monitorIndex = idx,
+                snap = snap ?? "center",
+                rect = new { x = after.Left, y = after.Top, width = after.Right - after.Left, height = after.Bottom - after.Top }
+            };
+        }
+
+        public static object LaunchProcess(string fileName, string? arguments, string? workingDir, bool stripElectronRunAsNode = true)
+        {
+            if (string.IsNullOrWhiteSpace(fileName))
+                throw new CuaException("INVALID_ARGUMENT", "fileName is required.");
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = fileName.Trim(),
+                Arguments = arguments ?? string.Empty,
+                WorkingDirectory = string.IsNullOrWhiteSpace(workingDir) ? Environment.CurrentDirectory : workingDir.Trim(),
+                UseShellExecute = !stripElectronRunAsNode
+            };
+            if (stripElectronRunAsNode)
+            {
+                psi.Environment.Remove("ELECTRON_RUN_AS_NODE");
+            }
+            var proc = System.Diagnostics.Process.Start(psi);
+            if (proc == null)
+                throw new CuaException("LAUNCH_FAILED", $"Failed to launch '{fileName}'.");
+            return new { ok = true, pid = proc.Id, processName = SafetyGuard.NormalizeProcessName(proc.ProcessName), fileName };
+        }
+
+        public static List<object> ListProcesses(string? filter)
+        {
+            var q = (filter ?? string.Empty).Trim().ToLowerInvariant();
+            var list = new List<object>();
+            foreach (var p in System.Diagnostics.Process.GetProcesses())
+            {
+                try
+                {
+                    var name = SafetyGuard.NormalizeProcessName(p.ProcessName);
+                    if (!string.IsNullOrEmpty(q) && !name.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                        !(p.MainWindowTitle ?? "").Contains(q, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    list.Add(new
+                    {
+                        pid = p.Id,
+                        processName = name,
+                        mainWindowHwnd = p.MainWindowHandle.ToInt64(),
+                        mainWindowTitle = p.MainWindowTitle ?? string.Empty
+                    });
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return list.OrderBy(x => ((dynamic)x).processName).ToList();
+        }
+
+        public static object KillProcess(int? pid, string? processName, SafetyGuard guard)
+        {
+            int killed = 0;
+            if (pid.HasValue && pid.Value > 0)
+            {
+                using var p = System.Diagnostics.Process.GetProcessById(pid.Value);
+                var norm = SafetyGuard.NormalizeProcessName(p.ProcessName);
+                if (guard.IsProcessBlocked(norm))
+                    throw new CuaException("BLOCKED_PROCESS", $"Refusing to kill blocked process '{norm}'.");
+                p.Kill(entireProcessTree: false);
+                killed = 1;
+            }
+            else if (!string.IsNullOrWhiteSpace(processName))
+            {
+                var norm = SafetyGuard.NormalizeProcessName(processName);
+                if (guard.IsProcessBlocked(norm))
+                    throw new CuaException("BLOCKED_PROCESS", $"Refusing to kill blocked process '{norm}'.");
+                var shortName = Path.GetFileNameWithoutExtension(norm);
+                foreach (var p in System.Diagnostics.Process.GetProcessesByName(shortName))
+                {
+                    try { p.Kill(entireProcessTree: false); killed++; } catch { }
+                    finally { p.Dispose(); }
+                }
+            }
+            else
+            {
+                throw new CuaException("INVALID_ARGUMENT", "Either pid or processName is required.");
+            }
+            return new { ok = true, killed };
+        }
+
+        public static void ForceForegroundWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+            if (GetForegroundWindow() == hwnd) return;
+            if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+
+            var fg = GetForegroundWindow();
+            uint curTid = GetCurrentThreadId();
+            uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
+            uint targetTid = GetWindowThreadProcessId(hwnd, out _);
+
+            bool attachedFg = false;
+            bool attachedTarget = false;
+            try
+            {
+                if (fgTid != 0 && fgTid != curTid)
+                    attachedFg = AttachThreadInput(curTid, fgTid, true);
+                if (targetTid != 0 && targetTid != curTid && targetTid != fgTid)
+                    attachedTarget = AttachThreadInput(curTid, targetTid, true);
+
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
+            }
+            finally
+            {
+                if (attachedTarget) AttachThreadInput(curTid, targetTid, false);
+                if (attachedFg) AttachThreadInput(curTid, fgTid, false);
+            }
+        }
+
+        public static bool BackgroundPasteToEdit(IntPtr controlHwnd, bool clearFirst)
+        {
+            if (controlHwnd == IntPtr.Zero || !IsWindow(controlHwnd)) return false;
+            if (clearFirst)
+            {
+                SendMessageTimeout(controlHwnd, EM_SETSEL, IntPtr.Zero, new IntPtr(-1), SMTO_ABORTIFHUNG, 300, out _);
+            }
+            var res = SendMessageTimeout(controlHwnd, WM_PASTE, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 500, out _);
+            return res != IntPtr.Zero;
+        }
+
+        public static void PasteViaClipboardRestoringFocus(
+            IntPtr rootHwnd,
+            IntPtr nativeControlHwnd,
+            int relX,
+            int relY,
+            string? text,
+            string[]? files,
+            bool clearFirst,
+            bool restoreClipboard,
+            SafetyGuard guard)
+        {
+            guard.WaitForTypingGapBeforePhysical();
+            ClipboardBackup? backup = restoreClipboard ? CaptureClipboardBackup() : null;
+
+            if (files != null && files.Length > 0)
+                ClipboardSetFiles(files);
+            else
+                ClipboardSetText(text ?? string.Empty);
+
+            // Fast-path: pure background WM_PASTE on native Win32/WinForms Edit when pasting text
+            if (files == null && nativeControlHwnd != IntPtr.Zero && nativeControlHwnd != rootHwnd && IsWindow(nativeControlHwnd))
+            {
+                try
+                {
+                    if (BackgroundPasteToEdit(nativeControlHwnd, clearFirst))
+                    {
+                        if (restoreClipboard && backup != null)
+                        {
+                            Thread.Sleep(40);
+                            RestoreClipboardBackup(backup);
+                        }
+                        return;
+                    }
+                }
+                catch { }
+            }
+
+            var prevFg = GetForegroundWindow();
+            GetCursorPos(out var origPos);
+            try
+            {
+                ForceForegroundWindow(rootHwnd);
+                Thread.Sleep(35);
+                if (relX >= 0 && relY >= 0 && GetWindowRect(rootHwnd, out var wRect))
+                {
+                    SetCursorPos(wRect.Left + relX, wRect.Top + relY);
+                    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
+                    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+                    SetCursorPos(origPos.X, origPos.Y);
+                    Thread.Sleep(25);
+                }
+
+                if (clearFirst)
+                {
+                    SendInputHotkey(new List<ushort> { VK_CONTROL }, (ushort)'A');
+                    Thread.Sleep(15);
+                    SendInputHotkey(new List<ushort>(), 0x08);
+                    Thread.Sleep(15);
+                }
+
+                SendInputHotkey(new List<ushort> { VK_CONTROL }, (ushort)'V');
+                Thread.Sleep(90);
+                guard.RefreshInputBaseline();
+            }
+            finally
+            {
+                SetCursorPos(origPos.X, origPos.Y);
+                if (prevFg != IntPtr.Zero && prevFg != rootHwnd && IsWindow(prevFg))
+                {
+                    ForceForegroundWindow(prevFg);
+                }
+                if (restoreClipboard && backup != null)
+                {
+                    Thread.Sleep(60);
+                    RestoreClipboardBackup(backup);
                 }
             }
         }
@@ -697,6 +1233,9 @@ namespace WinCuaDriver
         private const uint WM_COMMAND = 0x0111;
         private const uint WM_CLOSE = 0x0010;
         private const uint WM_SETTEXT = 0x000C;
+        private const uint WM_PASTE = 0x0302;
+        private const uint EM_SETSEL = 0x00B1;
+        private const uint CF_UNICODETEXT = 13;
         private const uint WM_KEYDOWN = 0x0100;
         private const uint WM_KEYUP = 0x0101;
         private const uint WM_CHAR = 0x0102;
@@ -855,7 +1394,46 @@ namespace WinCuaDriver
         private static extern bool SetForegroundWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        private static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool OpenClipboard(IntPtr hWndNewOwner);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool CloseClipboard();
+
+        [DllImport("user32.dll")]
+        private static extern bool IsClipboardFormatAvailable(uint format);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr GetClipboardData(uint uFormat);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GlobalLock(IntPtr hMem);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GlobalUnlock(IntPtr hMem);
+
+        [DllImport("user32.dll")]
         private static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOACTIVATE = 0x0010;
+
+        [DllImport("user32.dll")]
+        private static extern bool BlockInput(bool fBlockIt);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);

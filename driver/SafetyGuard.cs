@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -15,7 +16,7 @@ namespace WinCuaDriver
         public bool RequireAuthForWrite { get; set; } = false;
         public bool AllowPhysicalFallback { get; set; } = true;
         public bool StopOnLockScreen { get; set; } = false;
-        public string HumanYieldMode { get; set; } = "soft_pause"; // "soft_pause" | "off" | "hard_stop"
+        public string HumanYieldMode { get; set; } = "ultimate"; // "ultimate" | "soft_pause" | "off" | "hard_stop"
         public int HumanResumeIdleMs { get; set; } = 2500;
         public int HumanPauseMaxWaitMs { get; set; } = 60000;
         public int StandbyAfterBatchMs { get; set; } = 4500;
@@ -53,8 +54,24 @@ namespace WinCuaDriver
         private uint _batchStartInputTick;
         private IntPtr _activeTargetRootHwnd = IntPtr.Zero;
         private volatile bool _batchActive;
+        private volatile string _activeAgentId = string.Empty;
+        private volatile int _queuedCount;
         private CancellationTokenSource? _monitorCts;
         private Thread? _monitorThread;
+
+        public event Action? EmergencyStopTriggered;
+
+        public static bool IsElevated { get; } = CheckIsElevated();
+
+        private static bool CheckIsElevated()
+        {
+            try
+            {
+                using var id = WindowsIdentity.GetCurrent();
+                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
 
         private static readonly JsonSerializerOptions JsonOpts = new JsonSerializerOptions
         {
@@ -104,12 +121,23 @@ namespace WinCuaDriver
                 RefreshInputBaseline();
                 _hud.ShowRunning(_activeTargetRootHwnd, "", "已恢复执行");
             };
-            _hud.UserStopRequested += () =>
-            {
-                _userStopRequested = true;
-                _manualPaused = false;
-                _hud.DismissOnComplete(stoppedByUser: true);
-            };
+            _hud.UserStopRequested += () => RequestEmergencyStop("用户点击 HUD 终止按钮");
+        }
+
+        public void RequestEmergencyStop(string reason = "用户主动终止")
+        {
+            _userStopRequested = true;
+            _manualPaused = false;
+            _humanInterruptReason = reason;
+            _hud?.DismissOnComplete(stoppedByUser: true);
+            try { EmergencyStopTriggered?.Invoke(); } catch { }
+        }
+
+        public void SetQueueState(string? activeAgent, int queuedCount)
+        {
+            if (activeAgent != null) _activeAgentId = activeAgent;
+            _queuedCount = Math.Max(0, queuedCount);
+            _hud?.SetModeAndAgent(IsUltimateMode, _activeAgentId, _queuedCount);
         }
 
         public static string NormalizeProcessName(string? name)
@@ -157,12 +185,14 @@ namespace WinCuaDriver
 
         private static string NormalizeYieldMode(string? mode)
         {
-            var m = (mode ?? "soft_pause").Trim().ToLowerInvariant();
+            var m = (mode ?? "ultimate").Trim().ToLowerInvariant();
             return m switch
             {
+                "ultimate" or "ult" or "unstoppable" or "god" => "ultimate",
                 "off" or "none" or "disabled" => "off",
                 "hard_stop" or "hard" or "strict" => "hard_stop",
-                _ => "soft_pause"
+                "soft_pause" or "soft" => "soft_pause",
+                _ => "ultimate"
             };
         }
 
@@ -181,7 +211,11 @@ namespace WinCuaDriver
                 if (requireAuthForWrite.HasValue) _policy.RequireAuthForWrite = requireAuthForWrite.Value;
                 if (allowPhysicalFallback.HasValue) _policy.AllowPhysicalFallback = allowPhysicalFallback.Value;
                 if (stopOnLockScreen.HasValue) _policy.StopOnLockScreen = stopOnLockScreen.Value;
-                if (!string.IsNullOrWhiteSpace(humanYieldMode)) _policy.HumanYieldMode = NormalizeYieldMode(humanYieldMode);
+                if (!string.IsNullOrWhiteSpace(humanYieldMode))
+                {
+                    _policy.HumanYieldMode = NormalizeYieldMode(humanYieldMode);
+                    _hud?.SetModeAndAgent(IsUltimateMode, _activeAgentId, _queuedCount);
+                }
                 if (humanResumeIdleMs.HasValue) _policy.HumanResumeIdleMs = Math.Clamp(humanResumeIdleMs.Value, 500, 30000);
                 if (standbyAfterBatchMs.HasValue) _policy.StandbyAfterBatchMs = Math.Clamp(standbyAfterBatchMs.Value, 0, 30000);
                 if (overlayEnabled.HasValue)
@@ -216,6 +250,11 @@ namespace WinCuaDriver
                 allowPhysicalFallback = _policy.AllowPhysicalFallback,
                 stopOnLockScreen = _policy.StopOnLockScreen,
                 humanYieldMode = _policy.HumanYieldMode,
+                isUltimateMode = IsUltimateMode,
+                isElevated = IsElevated,
+                activeAgent = string.IsNullOrEmpty(_activeAgentId) ? null : _activeAgentId,
+                queuedCount = _queuedCount,
+                userStopRequested = _userStopRequested,
                 humanResumeIdleMs = _policy.HumanResumeIdleMs,
                 standbyAfterBatchMs = _policy.StandbyAfterBatchMs,
                 overlayEnabled = _policy.OverlayEnabled,
@@ -298,6 +337,8 @@ namespace WinCuaDriver
 
         public bool AllowPhysicalFallback { get { lock (_lock) { return _policy.AllowPhysicalFallback; } } }
         public bool OverlayEnabled { get { lock (_lock) { return _policy.OverlayEnabled; } } }
+        public bool IsUltimateMode { get { lock (_lock) { return string.Equals(_policy.HumanYieldMode, "ultimate", StringComparison.OrdinalIgnoreCase); } } }
+        public bool IsUserStopRequested => _userStopRequested;
 
         public void EnsureScreenUnlockedIfConfigured()
         {
@@ -319,7 +360,7 @@ namespace WinCuaDriver
                 throw new CuaException("AUTH_REQUIRED", $"Write operation on '{procName}' requires authorization. Call cua_authorize(processName='{procName}') first.", new { processName = procName, hwnd = hwnd.ToInt64() });
         }
 
-        public void BeginBatch(IntPtr targetHwnd)
+        public void BeginBatch(IntPtr targetHwnd, string? agentId = null)
         {
             EnsureScreenUnlockedIfConfigured();
             lock (_lock)
@@ -328,12 +369,15 @@ namespace WinCuaDriver
                 _manualPaused = false;
                 _userStopRequested = false;
                 _humanInterruptReason = null;
+                _activeAgentId = string.IsNullOrWhiteSpace(agentId) ? "agent" : agentId.Trim();
                 _batchStartInputTick = GetLastInputTick();
                 _activeTargetRootHwnd = targetHwnd != IntPtr.Zero ? GetRootWindow(targetHwnd) : IntPtr.Zero;
                 _batchActive = true;
+                _hud?.SetModeAndAgent(IsUltimateMode, _activeAgentId, _queuedCount);
 
                 StopMonitorUnlocked();
-                if (!string.Equals(_policy.HumanYieldMode, "off", StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(_policy.HumanYieldMode, "off", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(_policy.HumanYieldMode, "ultimate", StringComparison.OrdinalIgnoreCase))
                 {
                     _monitorCts = new CancellationTokenSource();
                     var ct = _monitorCts.Token;
@@ -408,6 +452,15 @@ namespace WinCuaDriver
         /// </summary>
         public void WaitForTypingGapBeforePhysical()
         {
+            if (_userStopRequested)
+                throw new CuaException("USER_STOPPED", "Stopped by user via WinCUA HUD.");
+
+            // In Ultimate / Off mode, user mouse/typing NEVER delays CUA execution!
+            string mode = _policy.HumanYieldMode;
+            if (string.Equals(mode, "ultimate", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase))
+                return;
+
             var deadline = Environment.TickCount64 + 900;
             while (Environment.TickCount64 < deadline)
             {
@@ -421,7 +474,8 @@ namespace WinCuaDriver
         }
 
         /// <summary>
-        /// Soft-pause yield: shows amber HUD with Resume/Stop buttons and auto-resumes after user leaves target window idle.
+        /// Ultimate mode: completely immune to user mouse/keyboard — only stops when user clicks HUD Stop / Ctrl+Alt+Pause.
+        /// Soft-pause mode: shows amber HUD with Resume/Stop buttons and auto-resumes after user leaves target window idle.
         /// </summary>
         public void CheckHumanIntervention(IntPtr targetHwnd)
         {
@@ -431,7 +485,8 @@ namespace WinCuaDriver
                 throw new CuaException("USER_STOPPED", "Stopped by user via WinCUA HUD.");
 
             string mode = _policy.HumanYieldMode;
-            if (string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase) && !_manualPaused)
+            if ((string.Equals(mode, "ultimate", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase)) && !_manualPaused)
                 return;
 
             bool triggered = _manualPaused || _humanInterrupted;

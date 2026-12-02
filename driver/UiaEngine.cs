@@ -414,12 +414,12 @@ namespace WinCuaDriver
             };
         }
 
-        public object FindNodes(IntPtr hwnd, string? role, string? name, string? nameContains, string? automationId, string? valueContains, bool refresh)
+        public object FindNodes(IntPtr hwnd, string? role, string? name, string? nameContains, string? automationId, string? valueContains, bool refresh, string? className = null)
         {
             _guard.EnsureAuthorized(hwnd, isWrite: false);
 
             // Fast-path native UIA lookup when refreshing with exact AutomationId / Name / Role (skips full tree rebuild!)
-            if (refresh && string.IsNullOrWhiteSpace(valueContains) &&
+            if (refresh && string.IsNullOrWhiteSpace(valueContains) && string.IsNullOrWhiteSpace(className) &&
                 (!string.IsNullOrWhiteSpace(automationId) || !string.IsNullOrWhiteSpace(name)))
             {
                 var fastMatch = TryNativeFastFind(hwnd, role, name, nameContains, automationId);
@@ -446,6 +446,8 @@ namespace WinCuaDriver
                 if (!string.IsNullOrWhiteSpace(automationId) && !string.Equals(n.AutomationId, automationId, StringComparison.OrdinalIgnoreCase))
                     return false;
                 if (!string.IsNullOrWhiteSpace(valueContains) && (n.Value == null || !n.Value.Contains(valueContains, StringComparison.OrdinalIgnoreCase)))
+                    return false;
+                if (!string.IsNullOrWhiteSpace(className) && !n.ClassName.Contains(className, StringComparison.OrdinalIgnoreCase))
                     return false;
                 return true;
             }).ToList();
@@ -854,6 +856,230 @@ namespace WinCuaDriver
             Win32Input.PerformWindowAction(hwnd, action);
             return new { ok = true, hwnd = hwnd.ToInt64(), action };
         }
+
+        public object PerformPatternAction(IntPtr hwnd, int nodeId, string action, bool? desiredBool, double? desiredNumber)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: true);
+            _guard.CheckHumanIntervention(hwnd);
+
+            var (el, snap) = ResolveCachedNode(hwnd, nodeId);
+            var act = (action ?? "").Trim().ToLowerInvariant();
+            _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), $"⚙ {act} \"{TrimForDisplay(snap.Name, 14)}\"", System.Drawing.Color.FromArgb(56, 189, 248));
+
+            switch (act)
+            {
+                case "expand":
+                {
+                    if (el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var obj) && obj is ExpandCollapsePattern exp)
+                    {
+                        var cur = exp.Current.ExpandCollapseState;
+                        if (cur != ExpandCollapseState.Expanded)
+                        {
+                            var t = Task.Run(() => exp.Expand());
+                            if (!t.Wait(200)) WaitUntil(() => exp.Current.ExpandCollapseState == ExpandCollapseState.Expanded, 250);
+                        }
+                        return new { ok = true, method = "UIA.ExpandCollapsePattern", nodeId, state = exp.Current.ExpandCollapseState.ToString() };
+                    }
+                    return Click(hwnd, nodeId, null, null, "left", 1, "auto");
+                }
+                case "collapse":
+                {
+                    if (el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var obj) && obj is ExpandCollapsePattern exp)
+                    {
+                        var cur = exp.Current.ExpandCollapseState;
+                        if (cur != ExpandCollapseState.Collapsed)
+                        {
+                            var t = Task.Run(() => exp.Collapse());
+                            if (!t.Wait(200)) WaitUntil(() => exp.Current.ExpandCollapseState == ExpandCollapseState.Collapsed, 250);
+                        }
+                        return new { ok = true, method = "UIA.ExpandCollapsePattern", nodeId, state = exp.Current.ExpandCollapseState.ToString() };
+                    }
+                    return Click(hwnd, nodeId, null, null, "left", 1, "auto");
+                }
+                case "toggle":
+                {
+                    if (el.TryGetCurrentPattern(TogglePattern.Pattern, out var obj) && obj is TogglePattern tog)
+                    {
+                        var cur = tog.Current.ToggleState;
+                        bool isOn = cur == ToggleState.On;
+                        if (desiredBool.HasValue && isOn == desiredBool.Value)
+                        {
+                            return new { ok = true, method = "UIA.TogglePattern(AlreadyMatch)", nodeId, state = cur.ToString(), changed = false };
+                        }
+                        var t = Task.Run(() => tog.Toggle());
+                        if (!t.Wait(180)) WaitUntil(() => tog.Current.ToggleState != cur, 180);
+                        if (tog.Current.ToggleState != cur)
+                        {
+                            return new { ok = true, method = "UIA.TogglePattern", nodeId, state = tog.Current.ToggleState.ToString(), changed = true };
+                        }
+                        // Fallback for Win32/WinForms CheckBoxes where UIA Toggle() is ignored while unfocused
+                        if (snap.NativeHwnd != 0 && snap.NativeHwnd != hwnd.ToInt64() && Win32Input.BackgroundButtonClick(new IntPtr(snap.NativeHwnd)))
+                        {
+                            WaitUntil(() => tog.Current.ToggleState != cur, 250);
+                            return new { ok = true, method = "Win32.BM_CLICK(ToggleFallback)", nodeId, state = tog.Current.ToggleState.ToString(), changed = tog.Current.ToggleState != cur };
+                        }
+                        return new { ok = true, method = "UIA.TogglePattern", nodeId, state = tog.Current.ToggleState.ToString(), changed = false };
+                    }
+                    return Click(hwnd, nodeId, null, null, "left", 1, "auto");
+                }
+                case "select":
+                {
+                    if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var obj) && obj is SelectionItemPattern sel)
+                    {
+                        if (!sel.Current.IsSelected)
+                        {
+                            var t = Task.Run(() => sel.Select());
+                            if (!t.Wait(180)) WaitUntil(() => sel.Current.IsSelected, 220);
+                        }
+                        return new { ok = true, method = "UIA.SelectionItemPattern", nodeId, isSelected = sel.Current.IsSelected, name = snap.Name };
+                    }
+                    return Click(hwnd, nodeId, null, null, "left", 1, "auto");
+                }
+                case "range":
+                {
+                    if (!desiredNumber.HasValue)
+                        throw new CuaException("INVALID_ARGUMENT", "Action 'range' requires a numeric value.");
+                    if (el.TryGetCurrentPattern(RangeValuePattern.Pattern, out var obj) && obj is RangeValuePattern rv)
+                    {
+                        double clamped = Math.Clamp(desiredNumber.Value, rv.Current.Minimum, rv.Current.Maximum);
+                        rv.SetValue(clamped);
+                        return new { ok = true, method = "UIA.RangeValuePattern", nodeId, value = rv.Current.Value, min = rv.Current.Minimum, max = rv.Current.Maximum };
+                    }
+                    throw new CuaException("PATTERN_UNSUPPORTED", $"Node #{nodeId} does not support RangeValuePattern.");
+                }
+                default:
+                    throw new CuaException("INVALID_ARGUMENT", $"Unsupported UIA pattern action '{action}'. Use expand, collapse, toggle, select, or range.");
+            }
+        }
+
+        public object PasteText(IntPtr hwnd, int? nodeId, string text, bool clearFirst, bool restoreClipboard)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: true);
+            _guard.CheckHumanIntervention(hwnd);
+            if (!_guard.AllowPhysicalFallback)
+            {
+                throw new CuaException("PHYSICAL_DISABLED", "Clipboard paste requires allowPhysicalFallback=true in policy.json.");
+            }
+            int cx = -1, cy = -1;
+            IntPtr nativeCtrl = IntPtr.Zero;
+            if (nodeId.HasValue)
+            {
+                var (_, snap) = ResolveCachedNode(hwnd, nodeId.Value);
+                cx = snap.Rect.X + Math.Max(1, snap.Rect.Width / 2);
+                cy = snap.Rect.Y + Math.Max(1, snap.Rect.Height / 2);
+                if (snap.NativeHwnd != 0) nativeCtrl = new IntPtr(snap.NativeHwnd);
+                _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), $"📋 粘贴 \"{TrimForDisplay(text, 14)}\"", System.Drawing.Color.FromArgb(52, 211, 153));
+            }
+            else
+            {
+                _hud.ShowRunning(hwnd, GetWindowTitle(hwnd), $"剪贴板粘贴 ({text.Length} 字)");
+            }
+            Win32Input.PasteViaClipboardRestoringFocus(hwnd, nativeCtrl, cx, cy, text, null, clearFirst, restoreClipboard, _guard);
+            return new { ok = true, method = nativeCtrl != IntPtr.Zero ? "Clipboard.WM_PASTE_OR_CtrlV" : "Clipboard.CtrlV(FocusRestored)", nodeId, length = text.Length, restoreClipboard };
+        }
+
+        public object PasteFiles(IntPtr hwnd, int? nodeId, string[] files, bool restoreClipboard)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: true);
+            _guard.CheckHumanIntervention(hwnd);
+            if (!_guard.AllowPhysicalFallback)
+            {
+                throw new CuaException("PHYSICAL_DISABLED", "Clipboard file paste requires allowPhysicalFallback=true in policy.json.");
+            }
+            int cx = -1, cy = -1;
+            if (nodeId.HasValue)
+            {
+                var (_, snap) = ResolveCachedNode(hwnd, nodeId.Value);
+                cx = snap.Rect.X + Math.Max(1, snap.Rect.Width / 2);
+                cy = snap.Rect.Y + Math.Max(1, snap.Rect.Height / 2);
+                _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), $"📎 粘贴 {files.Length} 个文件", System.Drawing.Color.FromArgb(56, 189, 248));
+            }
+            else
+            {
+                _hud.ShowRunning(hwnd, GetWindowTitle(hwnd), $"粘贴 {files.Length} 个文件");
+            }
+            Win32Input.PasteViaClipboardRestoringFocus(hwnd, IntPtr.Zero, cx, cy, null, files, false, restoreClipboard, _guard);
+            return new { ok = true, method = "Clipboard.FileDropCtrlV(FocusRestored)", nodeId, fileCount = files.Length, restoreClipboard };
+        }
+
+        public object Drag(IntPtr hwnd, int fromX, int fromY, int toX, int toY, int steps, string mode)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: true);
+            _guard.CheckHumanIntervention(hwnd);
+            var rx = Math.Min(fromX, toX);
+            var ry = Math.Min(fromY, toY);
+            var rw = Math.Max(16, Math.Abs(toX - fromX));
+            var rh = Math.Max(16, Math.Abs(toY - fromY));
+            _hud.FlashAction(hwnd, new System.Drawing.Rectangle(rx, ry, rw, rh), $"⇄ 拖拽 ({fromX},{fromY})→({toX},{toY})", System.Drawing.Color.FromArgb(168, 85, 247));
+
+            if (string.Equals(mode, "physical", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!_guard.AllowPhysicalFallback)
+                    throw new CuaException("PHYSICAL_DISABLED", "Physical drag is disabled by policy.json.");
+                Win32Input.PhysicalDragRestoringCursor(hwnd, fromX, fromY, toX, toY, steps, _guard);
+                return new { ok = true, method = "PhysicalDrag(CursorRestored)", fromX, fromY, toX, toY, steps };
+            }
+            Win32Input.BackgroundDrag(hwnd, fromX, fromY, toX, toY, steps);
+            return new { ok = true, method = "Win32.BackgroundDrag", fromX, fromY, toX, toY, steps };
+        }
+
+        public object ClipboardGetText()
+        {
+            var text = Win32Input.ClipboardGetText();
+            return new { ok = true, text, length = text.Length };
+        }
+
+        public object ClipboardSetText(string text)
+        {
+            Win32Input.ClipboardSetText(text);
+            return new { ok = true, length = text.Length };
+        }
+
+        public object ClipboardSetFiles(string[] files)
+        {
+            Win32Input.ClipboardSetFiles(files);
+            return new { ok = true, fileCount = files.Length };
+        }
+
+        public List<object> ListMonitors() => Win32Input.ListMonitors();
+
+        public object MoveResizeWindow(IntPtr hwnd, int x, int y, int width, int height)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: true);
+            _guard.CheckHumanIntervention(hwnd);
+            return Win32Input.MoveResizeWindow(hwnd, x, y, width, height);
+        }
+
+        public object MoveWindowToMonitor(IntPtr hwnd, int monitorIndex, string? snap)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: true);
+            _guard.CheckHumanIntervention(hwnd);
+            _hud.ShowRunning(hwnd, GetWindowTitle(hwnd), $"调度至显示器 #{monitorIndex} ({snap ?? "center"})");
+            return Win32Input.MoveWindowToMonitor(hwnd, monitorIndex, snap);
+        }
+
+        public object LaunchProcess(string fileName, string? arguments, string? workingDir, bool stripElectron)
+        {
+            return Win32Input.LaunchProcess(fileName, arguments, workingDir, stripElectron);
+        }
+
+        public List<object> ListProcesses(string? filter) => Win32Input.ListProcesses(filter);
+
+        public object KillProcess(int? pid, string? processName) => Win32Input.KillProcess(pid, processName, _guard);
+
+        public object FindImageInWindow(IntPtr hwnd, string captureDir, string templatePath, double threshold, int maxMatches, int? rx, int? ry, int? rw, int? rh)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: false);
+            dynamic shot = Win32Input.CaptureWindowOnly(hwnd, captureDir, rx, ry, rw, rh, maxWidth: 0, includeBase64: false, annotateNodes: null);
+            string shotPath = (string)shot.path;
+            int cropX = (int)shot.crop.x;
+            int cropY = (int)shot.crop.y;
+            double scaleX = shot.width > 0 ? (double)shot.crop.width / (int)shot.width : 1.0;
+            double scaleY = shot.height > 0 ? (double)shot.crop.height / (int)shot.height : 1.0;
+            return VisionEngine.FindImageTemplate(shotPath, templatePath, threshold, maxMatches, scaleX, scaleY, cropX, cropY);
+        }
+
+        public object CompareWindowFrames(string pathA, string pathB) => VisionEngine.CompareFrames(pathA, pathB);
 
         public object Screenshot(IntPtr hwnd, string captureDir, int? rx, int? ry, int? rw, int? rh, int maxWidth, bool includeBase64, bool annotate)
         {

@@ -2,7 +2,7 @@
   "requireAuthForWrite": false,
   "allowPhysicalFallback": true,
   "stopOnLockScreen": false,
-  "humanYieldMode": "soft_pause",
+  "humanYieldMode": "ultimate",
   "humanResumeIdleMs": 2500,
   "humanPauseMaxWaitMs": 60000,
   "standbyAfterBatchMs": 4500,

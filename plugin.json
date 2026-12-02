@@ -1,12 +1,12 @@
 {
   "name": "win-cua",
-  "displayName": "WinCUA (Native Computer Use)",
-  "version": "1.2.1",
-  "description": "Windows-native persistent Computer Use plugin: UIA control-tree targeting, cursor-free background window actions, local batch script REPL (cua_run_code), 60fps aurora rainbow glow HUD & bottom-docked floating island, Set-of-Mark annotated screenshots, modal dialog auto-handoff, system tray & panic hotkey.",
+  "displayName": "WinCUA v2.0 (Ultimate Desktop Bus)",
+  "version": "2.0.0",
+  "description": "Windows-native v2.0 Ultimate Multi-Agent Desktop Bus: Ultimate Mode default-on (zero mouse interruption until user clicks red HUD Stop or Ctrl+Alt+Pause), single-instance shared WinCuaDaemon (Named Pipe + auth HTTP + FIFO multi-agent queue), UIPI admin elevation scripts, zero-mouse COM lane (Excel/CAD/Word), offline 2x Chinese+English OCR, LockBits template image matching, dual-monitor isolation, 8 desktop app adapters, and global wincua CLI.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Check win-cua driver status and list all currently open desktop windows",
-    "Read the UIA control tree of an open app and fill in fields in one local batch without moving my mouse",
-    "Authorize a desktop app in win-cua and capture a single-window cropped screenshot"
+    "Check win-cua v2.0 daemon status, elevation, Ultimate Mode, and dual-monitor layout",
+    "Move an app window to my secondary monitor and run a zero-mouse COM or UIA+OCR workflow",
+    "Use cua.apps.cad / revit / wechat / excel / word / explorer / browser / fileDialog in one batch"
   ]
 }

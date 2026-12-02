@@ -2,106 +2,107 @@
 
 <img src="assets/logo.svg" width="96" height="96" alt="WinCUA Logo" />
 
-# WinCUA
+# WinCUA v2.0
 
-**Windows 原生常驻 Computer Use MCP 插件**
-*不瞎猜坐标 · 全程不抢鼠标 · 绝不截全屏 · 本地批量提速 529×*
+**Windows 原生终极多 Agent 桌面总线（Computer Use MCP + CLI）**
+*终极模式鼠标零干扰 · 多 Agent 共享 FIFO 队列 · COM 零界面直连 · 离线中文 OCR + 模板找图 · 8 大桌面软件开箱即用*
 
+[![Version](https://img.shields.io/badge/Release-v2.0.0%20Ultimate-A855F7?style=flat-square)](https://github.com/qiubite0/win-cua/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows)](https://github.com/qiubite0/win-cua)
-[![Runtime](https://img.shields.io/badge/.NET-9.0%20Native%20UIA-512BD4?style=flat-square&logo=dotnet)](https://github.com/qiubite0/win-cua)
+[![Runtime](https://img.shields.io/badge/.NET-9.0%20Native%20Daemon-512BD4?style=flat-square&logo=dotnet)](https://github.com/qiubite0/win-cua)
 [![Node](https://img.shields.io/badge/Node.js-18%2B%20Zero%20Deps-339933?style=flat-square&logo=nodedotjs)](https://github.com/qiubite0/win-cua)
-[![MCP](https://img.shields.io/badge/Protocol-MCP%20Stdio-0EA5E9?style=flat-square)](https://github.com/qiubite0/win-cua)
+[![Agents](https://img.shields.io/badge/Multi--Agent-Antigravity%20%7C%20Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20CLI-0EA5E9?style=flat-square)](https://github.com/qiubite0/win-cua)
 [![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
 
-[**项目介绍页**](https://qiubite0.github.io/win-cua/) · [**下载 v1.2.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**快速上手**](#-30-秒一键安装) · [**API 文档**](server/api-reference.mjs)
+[**项目详情页**](https://qiubite0.github.io/win-cua/) · [**下载 v2.0.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**30 秒全生态安装**](#-30-秒全生态一键安装) · [**v2.0 API 文档**](server/api-reference.mjs)
 
 </div>
 
-<p align="center">
-  <img src="assets/infographic-v1.2.png" alt="WinCUA v1.2.0 一图看懂科普介绍图" width="100%" />
-</p>
+---
+
+## 🚀 WinCUA v2.0 带来了什么？
+
+从 v1.x 的单窗无感脚本引擎，**WinCUA v2.0** 全面进化为 **零第三方依赖（0 npm 包 + 0 NuGet 包）的 Windows 多 Agent 共享桌面总线**：
+
+### 1. ⚡ 终极模式（默认开启）—— 您的鼠标绝不打断 CUA，除非您点「终止」
+- **默认 `humanYieldMode: "ultimate"`**：彻底关闭鼠标碰触暂停与 450ms 打字等待，您在主屏正常回微信、画图、甩鼠标，CUA 照常全速推进。
+- **醒目红色「⏹ 终止」大按钮 + 全局急停**：底部极光灵动岛显示 `⚡ [agentId]` 状态与大号红色 **「⏹ 终止」** 按钮（外加全局热键 `Ctrl+Alt+Pause` 与终端命令 `wincua stop`），**唯一能停下它的只有您主动点终止**，且托盘右键可一键切回「柔和软暂停」。
+- **高权限原子防抖 + 双屏隔离工位**：管理员权限下瞬时物理点击自带微秒级 `BlockInput` 防抖并无损归还光标；支持 `cua.monitors()` + `win.moveToMonitor(1, "center")` 一键将目标窗放到副屏安静干活。
+
+### 2. 🤖 多 Agent 原生共享守护总线（彻底干掉 `BUSY_CONCURRENT` 互撞）
+- **单实例常驻 `WinCuaDaemon_v2`**：监听本机 Named Pipe（`\\.\pipe\WinCuaDaemon_v2`）+ 回环鉴权 HTTP JSON-RPC（`http://127.0.0.1:17892`，随机 Bearer Token 仅存本机）。
+- **公平 FIFO 自动排队**：**Antigravity、Claude Code、Codex、Cursor、以及全局 `wincua` CLI** 可同时连接同一守护内核；读操作并发，批任务自动公平排队（灵动岛实时显示 `⚡ [claude-code] ... · 排队1`），客户端异常断开自动释放锁防死锁。
+
+### 3. 🛡️ 穿透管理员窗口（UIPI）+ 进程全生命周期掌控
+- **高权限守护模式**：内置标准 UAC 提权计划任务脚本 [`scripts/Enable-AdminDaemon.ps1`](scripts/Enable-AdminDaemon.ps1)（一次授权，非管理员 Agent 亦可无缝通过 Named Pipe 操控管理员版 Revit / AutoCAD / 广联达 / 系统安装器）。
+- **进程管理 `cua.process.*`**：`launch` / `launchOrFocus` / `list` / `kill`，自动剥离 `ELECTRON_RUN_AS_NODE` 防止 Electron 桌面客户端秒退。
+
+### 4. 🔥 四级零干扰执行栈（COM → 8 大软件适配器 → UIA/零污染剪贴板 → 视觉兜底）
+- **L0 零鼠标 COM 直连（`cua.com.*`）**：直连已打开的 **Excel / AutoCAD / Word / WPS**，读写单元格公式、发 CAD 指令、读图层、导出 PDF，**连窗口都不用切、光标零移动**。
+- **L1 8 大高频桌面软件实战适配器（`cua.apps.*`）**：开箱即用，告别重复写选择器（详见下表）。
+- **L2 原生 UIA Pattern + 零污染剪贴板**：真实 `toggle(node, true/false)`（幂等开关）、`select`、`expand`、`collapse`、`setRange`、`drag`、`contextMenu`；原生 Win32 `OpenClipboard` + `OleFlushClipboard` + `WM_PASTE` 实现中文不丢字粘贴与 `CF_HDROP` 发文件，**自动备份并在粘贴后无损还原您的原有剪贴板**。
+- **L3 视觉识别全家桶**：
+  - **本机原生离线中英 OCR**：调用 Windows 内置 `Windows.Media.Ocr`（`zh-Hans-CN` + `en-US`）+ **2 倍 `Fant` 超分**与窗口坐标自动回算，`win.ocr()` / `win.findText()` / `win.clickText()` 攻克微信 4.x / CAD 画布 / WPS 自绘盲区；
+  - **纯 C# `LockBits` 模板找图**：`win.findImage(tplPng)` / `win.clickImage()` 精准命中无文字纯图标按钮；
+  - **画面稳定等待**：`win.waitVisualStable()` / `win.waitVisualChange()` 自动判定加载或渲染完成。
 
 ---
 
-## ✨ 为什么做 WinCUA？
+## 🧩 8 大内置桌面软件实战适配器（`cua.apps.*`）
 
-传统截图点坐标派 Computer Use 在 Windows 上普遍存在四大痛点：**慢（走一步截一次全屏问云端）、费 Token、点不准（DPI/挪窗失效）、抢鼠标（AI 干活时人只能干看着）**。
-
-受 DeepSeek Harness `cua-mcp` 工程思路启发，**WinCUA v1.2** 专为 Windows 10/11 从零构建了一套**零第三方依赖（零 npm 包、零 NuGet 包）**的原生常驻引擎：
-
-1. **原生控件树零误差定位**：通过 .NET 原生 Windows UI Automation + `CacheRequest` 单次 IPC 批量预取控件树，按短编号 `#1`, `#2` 或查询选择器 `{ role, nameContains, automationId }` 精准命中，不猜屏幕坐标。
-2. **全程不抢鼠标，左右屏互不干扰**：L0 原生 Win32 后台消息（`WM_SETTEXT` / `BM_CLICK` / `LB_SETCURSEL`）+ L1 UIA Control Patterns 静默直发目标窗口 `HWND`；**物理光标一像素不动**，你左屏照常回微信画图，右窗 AI 静默跑完。
-3. **彩色流光渐变 HUD + 底部极光灵动岛（v1.2 全面重塑）**：
-   - 独立 UI 线程 32-bit Per-Pixel Alpha 穿透绘制，0 挡点击、0 抢焦点、0 拖累主线程；
-   - **60fps 彩色流动霓虹边框**（电光青 → 极光蓝 → 霓虹紫 → 玫红粉 → 落日橙），最大化窗口自动内缩贴边；
-   - **控件操作涟漪留痕**：每次写入/点击/勾选在控件处绽放彩虹框 + 扩散涟漪圆环 + 动作气泡；
-   - **底部避让极光灵动岛 + 任务完成 320ms 自动消散**：停靠目标窗口底部绝不挡 Revit/CAD/Office 顶部 Ribbon，内置 **`⏸` / `▶` / `⏹`** 与彩色进度条；任务完成瞬间丝滑消散 + 2.6s 防残留看门狗，**100% 零黑框残留**；
-   - **托盘右键控制 + 全局急停热键**：托盘一键切策略，`Ctrl+Alt+Pause` 硬件级秒停。
-4. **Set-of-Mark 编号打标截图 + 模态弹窗自动接管（v1.2 新增）**：
-   - `win.screenshot({ annotate: true, attach: true })` 在单窗图上自动标注 `#1` `#2` `#14` 彩框，视觉盲区零点偏；
-   - `await win.waitDialog(3000)` 一行自动接管「另存为 / 确认」等模态子弹窗。
-5. **柔和软暂停 + 远程锁屏不停手 + 最大权限**：碰目标窗切换琥珀呼吸光并倒计时（离开 2.5s 自动续跑）；默认 `stopOnLockScreen: false` 适配 RDP 远程挂机，零硬黑名单局限。
-
----
-
-## ⚔️ 与传统截图派 Computer Use 对比
-
-| 对比维度 | 传统截图点坐标派（`windows-mcp` 等） | **WinCUA** |
+| 适配器 | 覆盖软件 / 窗口 | 核心开箱即用能力 |
 | :--- | :--- | :--- |
-| **控件定位方式** | 截整屏发云端看图猜坐标 | 原生 UIA 控件树 `#id` / 选择器零误差定位 |
-| **物理鼠标占用** | 强占光标和焦点，人机互斥 | 后台直发目标 `HWND`，**物理光标零移动** |
-| **执行效率** | 每步往返云端，6 步耗时 20~40 秒 | 本地批量脚本一次闭环，**6 步核心交互仅 23ms** |
-| **自绘/画布截图** | 截取整块桌面，暴露隐私且费 Token | `PrintWindow` **单窗裁剪**，默认最大宽 1280px |
-| **人手接管体验** | 和 AI 抢鼠标打架 | 监测到人手碰目标窗 **66ms 内自动停手让路** |
-| **外部依赖** | Python venv / Playwright / 大量依赖 | **0 npm 包 + 0 NuGet 包**，整个发布包仅 167 KB |
-| **多端共用** | 易并发冲突 | Antigravity / Codex / Claude Desktop 共用 + 跨进程互斥锁 |
+| **`cua.apps.fileDialog`** | 全软件 `#32770` 打开/保存框 | `selectFile(path)` / `saveAs(path)`：直填 `文件名(N)` 完整路径 + 自动确认覆盖，告别逐层翻目录 |
+| **`cua.apps.cad`** | AutoCAD / 浩辰 / 中望 CAD | COM 零鼠标优先 + UIA/OCR 兜底：`info()`、`sendCommand()`、`runCommands()`、`readHistory()`、`openDwg()`、`saveAs()` |
+| **`cua.apps.revit`** | Autodesk Revit 2018–2024 | 外部弹窗协同：`getDialogs()`、`dismissWarning()`、`openFile()`、`clickRibbonTab()` |
+| **`cua.apps.wechat`** | 微信 3.x/4.x & 企业微信 | `searchChat()`、`readMessages()`、`sendText(..., { confirm })`、`sendFile(..., { confirm })`（**内置 `confirm: true` 防误发锁**） |
+| **`cua.apps.excel`** | Microsoft Excel / WPS 表格 | COM 零鼠标优先 + TSV 剪贴板回退：`info()`、`gotoCell()`、`writeRange()`、`readRange()`、`exportPdf()`、`saveAs()` |
+| **`cua.apps.word`** | Microsoft Word / WPS 文字 | COM 直连读写：`info()`、`readText()`、`appendText()`、`exportPdf()`、`saveAs()` |
+| **`cua.apps.explorer`** | Windows 资源管理器 | `navigate(folder)`、`getCurrentPath()`、`newFolder(name)` |
+| **`cua.apps.browser`** | 已登录本机 Edge / Chrome | `navigate(url)`、`newTab()`、`closeTab()`、`nextTab()`、`ocrPage()`、`saveDialog()` |
 
 ---
 
-## 🚀 实测性能基准（Windows 11，45 控件真实表单）
-
-同一套 14 步端到端任务（找窗 → 冷/热抓树 → 查找 6 控件 → 写 2 个中文字段 → 勾 2 个复选框 → 选列表项 → 点提交 → 轮询等待状态更新 → 单窗裁剪截图）：
-
-| 测试指标 | 初始版本（UIA 2.0 同步调用） | **优化后（WinCUA v1.0.0）** | 提速倍数 |
-| :--- | ---: | ---: | ---: |
-| **全流程 14 步总耗时**（含发光 HUD） | `13,082 ms` | **`667 ms`** | **19.6×** |
-| **核心 6 步写入/勾选/点击合计** | `12,172 ms` | **`23 ms`** | **529×** |
-| 文本写入 `setValue`（含回读校验） | `2,010 ms` | **`0 ~ 3 ms`** | **670×+** |
-| 复选框切换 `toggle` | `2,035 ms` | **`1 ~ 4 ms`** | **508×+** |
-| 列表项选择 `select` | `2,033 ms` | **`3 ms`** | **677×** |
-| 按钮点击 `click` | `2,041 ms` | **`12 ms`** | **170×** |
-| 状态等待 `waitFor` | `411 ms` | **`147 ms`** | **2.8×** |
-| 单窗口 `PrintWindow` 截图 | `47 ms` | **`31 ms`** | **1.5×** |
-| 全桌窗口枚举（16 应用 / 25 窗） | — | **`49 ms`** | — |
-
----
-
-## 🏗️ 架构总览
+## 🏗️ v2.0 架构总览
 
 ```mermaid
 flowchart LR
-    A["AI Client<br/>Antigravity / Codex / Claude"] -->|MCP Stdio JSON-RPC| B["Node 24 MCP Server<br/>mcp-server.mjs (零依赖)"]
-    B -->|持久 VM 沙箱| C["cua_run_code REPL<br/>单次本地批量执行"]
-    C -->|本地 JSON Pipe| D["WinCuaDriver.exe<br/>.NET 9 MTA 常驻驱动"]
-    D --> E["L0 Win32 原生直通<br/>WM_SETTEXT / BM_CLICK / LB_SETCURSEL"]
-    D --> F["L1 UIA CacheRequest<br/>Pattern + 实时回读竞速"]
-    D --> G["L2/L3 兜底<br/>PostMessage / SendInput 光标复原"]
-    D --> H["PrintWindow 单窗裁剪"]
-    D --> I["四重安全护栏<br/>授权 · 锁屏 · 互斥锁 · 人手让路"]
+    A1["Antigravity"] --> B["MCP Server / wincua CLI<br/>Zero-Deps Node.js"]
+    A2["Claude Code"] --> B
+    A3["Codex / Cursor"] --> B
+    B -->|Named Pipe WinCuaDaemon_v2| D["WinCuaDaemon v2.0<br/>.NET 9 单实例共享内核 + FIFO 队列"]
+    B -->|Loopback HTTP + Bearer| D
+    D --> L0["L0 零鼠标 COM 直连<br/>Excel / AutoCAD / Word / WPS"]
+    D --> L1["L1 8 大软件实战适配器<br/>cua.apps.*"]
+    D --> L2["L2 原生 UIA Pattern & Win32<br/>零污染剪贴板 / 拖拽 / 双屏调度"]
+    D --> L3["L3 视觉兜底引擎<br/>2x 离线中英 OCR / LockBits 找图 / 帧稳定"]
+    D --> HUD["⚡ 终极模式极光灵动岛<br/>大号红色「⏹ 终止」+ Ctrl+Alt+Pause"]
 ```
 
 ---
 
-## ⚡ 30 秒一键安装
+## 🚀 实测性能基准（Windows 11）
+
+| 测试指标 | 传统同步 UIA / 截图派 | **WinCUA v2.0** | 亮点 |
+| :--- | ---: | ---: | :--- |
+| **核心 6 步写入/勾选/点击合计** | `12,172 ms` | **`23 ms`** | **529× 提速 · 物理光标零移动** |
+| **14 步表单全流程（含极光 HUD）** | `13,082 ms` | **`667 ms`** | 单次本地批处理零往返 |
+| **双 Agent 并发执行（Claude + Codex）** | 报错 `BUSY_CONCURRENT` | **`724 ms` FIFO 平滑串行** | 共享同一常驻 Daemon 0 冲突 |
+| **纯 C# 模板找图 `findImage`（72×44 图标）** | 需 Python/OpenCV | **毫秒级 `score=1.0000`** | 0 第三方库纯 `LockBits` |
+| **外部依赖体积** | 数百 MB venv | **0 npm 包 + 0 NuGet 包** | 纯原生轻量 |
+
+---
+
+## ⚡ 30 秒全生态一键安装
 
 ### 环境要求
 - Windows 10 / 11 (x64)
 - **Node.js 18+**（推荐 Node 20 / 22 / 24）
-- **.NET 9 Desktop Runtime**（若已安装 .NET 6 / 8 / 10 SDK，安装脚本会自动编译适配；否则执行 `winget install Microsoft.DotNet.DesktopRuntime.9`）
+- **.NET 9 Desktop Runtime**（若本机已装 .NET 6/8/9/10 SDK 会自动编译适配；否则运行 `winget install Microsoft.DotNet.DesktopRuntime.9`）
 
 ### 方式一：下载 Release 一键安装（推荐）
-1. 前往 [Releases](https://github.com/qiubite0/win-cua/releases/latest) 下载 `win-cua-v1.2.0.zip` 并解压；
-2. 双击 **`一键安装.bat`**，回车即可自动安装到 **Antigravity（全局常驻）** 与 **Codex / GPT** 并完成握手自检。
+1. 前往 [Releases](https://github.com/qiubite0/win-cua/releases/latest) 下载 `win-cua-v2.0.0.zip` 并解压；
+2. 双击 **`一键安装.bat`**，回车即可一键安装到 **Antigravity + Claude Code + Codex + 全局 `wincua` CLI** 并自动完成自检。
 
 ### 方式二：源码克隆安装
 ```powershell
@@ -110,84 +111,74 @@ cd win-cua
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-### 手动接入其他 MCP 客户端（Claude Desktop / Cursor / Codex）
-
-**JSON 格式（Claude Desktop / Cursor / Antigravity）：**
-```json
-{
-  "mcpServers": {
-    "win-cua": {
-      "command": "node",
-      "args": [
-        "C:/Users/<你的用户名>/.gemini/config/plugins/win-cua/server/mcp-server.mjs"
-      ]
-    }
-  }
-}
-```
-
-**TOML 格式（OpenAI Codex `~/.codex/config.toml`）：**
-```toml
-[mcp_servers.win-cua]
-command = 'C:\Program Files\nodejs\node.exe'
-args = ['C:\Users\<你的用户名>\.gemini\config\plugins\win-cua\server\mcp-server.mjs']
-startup_timeout_sec = 30.0
-tool_timeout_sec = 150.0
+### 开启管理员高权限模式（可选，穿透 UIPI 操控管理员版 Revit / AutoCAD / 安装器）
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\win-cua\scripts\Enable-AdminDaemon.ps1"
+# 如需切回普通用户权限：运行 Disable-AdminDaemon.ps1
 ```
 
 ---
 
-## 💻 使用示例
+## 💻 全局 `wincua` CLI 与代码示例
 
-### 暴露的 5 个精简 MCP 工具
-- `cua_run_code` — 在持久 REPL 沙箱中执行本地 `async` JS 批处理脚本
-- `cua_get_api_reference` — 按需返回完整 `cua` API 参考文档
-- `cua_status` — 查看常驻驱动 PID、线程模式、锁屏/并发/人手让路状态与权限策略
-- `cua_authorize` — 动态授予或撤销指定进程的写操作权限（`session` / `persistent`）
-- `cua_reset` — 重置 REPL 持久 `state`、清空控件树缓存并解除人手暂停标记
+### 任意终端 / 脚本一行直控
+```powershell
+wincua status                        # 查看共享总线状态、高权限(isElevated)、终极模式与排队数
+wincua monitors                      # 查看多屏分辨率与工作区坐标
+wincua mode ultimate                 # 开启终极模式（鼠标零干扰，仅点终止才停）
+wincua mode soft_pause               # 切回柔和软暂停（鼠标碰目标窗暂停，离开 2.5s 自动续跑）
+wincua stop                          # 紧急终止当前及所有排队任务
+wincua run "return await cua.monitors()"
+```
 
-### 一次本地批量脚本完成整套操作
+### 示例 1：双屏隔离 + 零鼠标 COM 直连 Excel & AutoCAD
 ```js
-// 一次 cua_run_code 调用：找窗 -> 读树 -> 填表 -> 勾选 -> 选列表 -> 提交 -> 等结果 -> 单窗截图
-const win = await cua.findWindow({ titleContains: "报销单" });
-await win.tree({ interactiveOnly: true });
+// 1. 零鼠标 COM 读写 Excel（不切窗口、不动鼠标）
+const xl = await cua.com.excel.writeRange("A1", [["项目", "管径", "数量"], ["冷冻水主干管", "DN150", 48]]);
 
-await win.setValue({ automationId: "ProjectName" }, "苏州配电深化项目");
-await win.setValue({ automationId: "AmountBox" }, "¥128,500");
-await win.toggle({ nameContains: "加急" });
-await win.select({ role: "ListItem", name: "电气组" });
-await win.click({ role: "Button", nameContains: "提交" });
+// 2. 零鼠标向已打开 AutoCAD 发批处理命令并读取图纸信息
+const cad = await cua.apps.cad.attach();
+await cad.win.moveToMonitor(1, "center"); // 把 CAD 安静放到副屏
+const cadInfo = await cad.info();
+await cad.runCommands(["_ZOOM", "E", "_QSAVE"]);
 
-const status = await win.waitFor({ automationId: "StatusOut", nameContains: "已保存" }, 3000);
-const shot = await win.screenshot({ attach: true }); // 仅截目标窗口并回传模型
+cua.done();
+return { xl, cadInfo };
+```
 
-return { verified: status.name, screenshot: `${shot.width}x${shot.height}` };
+### 示例 2：离线中文 OCR + 纯图标模板找图 + 微信安全发文件
+```js
+// 自绘界面走 2x 离线中文 OCR 或 LockBits 模板找图
+const win = await cua.findWindow({ titleContains: "商业授权" });
+const hit = await win.clickText("同步云端列表");
+await win.waitVisualStable({ quietMs: 500 });
+
+// 微信发送文件（未传 confirm: true 时自动 dry-run 拦截防误发）
+const wx = await cua.apps.wechat.attach();
+const sent = await wx.sendFile("文件传输助手", "D:\\deliver\\package.zip", { confirm: true });
+
+cua.done();
+return { hit, sent };
 ```
 
 ---
 
-## 🛡️ 权限、视觉 HUD 与远程策略 (`state/policy.json`)
+## 🛡️ 默认策略配置（`state/policy.json`）
 
 ```json
 {
   "requireAuthForWrite": false,
   "allowPhysicalFallback": true,
   "stopOnLockScreen": false,
-  "humanYieldMode": "soft_pause",
+  "humanYieldMode": "ultimate",
   "humanResumeIdleMs": 2500,
   "humanPauseMaxWaitMs": 60000,
+  "standbyAfterBatchMs": 4500,
   "overlayEnabled": true,
   "allowedProcesses": [],
   "blockedProcesses": []
 }
 ```
-
-- **最大权限 + 远程友好（默认）**：`requireAuthForWrite: false`、`stopOnLockScreen: false`、`blockedProcesses: []`，锁屏/远程桌面断开不停手，全应用无障碍直通。
-- **人手介入模式 (`humanYieldMode`)**：
-  - `"soft_pause"`（默认）：碰目标窗柔和暂停并弹出琥珀色提示条，离开 2.5s 自动继续，也可点「继续 / 停止」按钮；
-  - `"off"`：全速挂机不暂停；
-  - `"hard_stop"`：严格模式，碰窗立即中止报错。
-- **视觉发光留痕 (`overlayEnabled`)**：默认 `true`，随时可通过 `await cua.setPolicy({ overlayEnabled: false })` 静默关闭。
 
 ---
 

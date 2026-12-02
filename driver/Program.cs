@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -16,7 +17,9 @@ namespace WinCuaDriver
 
         private static Mutex? _execMutex;
         private static bool _holdsExecMutex;
-        private static System.Collections.Generic.HashSet<long>? _batchWindowBaseline;
+        private static HashSet<long>? _batchWindowBaseline;
+        private static DaemonServer? _daemon;
+        private static readonly object _baselineLock = new object();
 
         // CRITICAL: UIA clients MUST run on an MTA thread; STA without a message pump causes 2000ms COM timeouts on every Pattern call!
         [MTAThread]
@@ -26,20 +29,53 @@ namespace WinCuaDriver
             Console.InputEncoding = new UTF8Encoding(false);
             Console.OutputEncoding = new UTF8Encoding(false);
 
-            var stateDir = args.Length > 0 && !string.IsNullOrWhiteSpace(args[0])
-                ? args[0]
+            bool daemonMode = false;
+            string? stateArg = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], "--daemon", StringComparison.OrdinalIgnoreCase))
+                    daemonMode = true;
+                else if (string.Equals(args[i], "--stdio", StringComparison.OrdinalIgnoreCase))
+                    daemonMode = false;
+                else if (string.IsNullOrWhiteSpace(stateArg))
+                    stateArg = args[i];
+            }
+
+            var stateDir = !string.IsNullOrWhiteSpace(stateArg)
+                ? stateArg
                 : Path.Combine(AppContext.BaseDirectory, "state");
 
             Directory.CreateDirectory(stateDir);
             var policyPath = Path.Combine(stateDir, "policy.json");
             var captureDir = Path.Combine(stateDir, "captures");
 
-            _execMutex = new Mutex(false, @"Local\WinCuaDriver_ExecLock");
+            if (daemonMode)
+            {
+                using var singleMutex = new Mutex(false, @"Local\WinCuaDaemon_Single_v2", out var createdNew);
+                if (!createdNew)
+                {
+                    // Another WinCuaDaemon instance is already running and serving the Named Pipe.
+                    return 0;
+                }
 
-            var guard = new SafetyGuard(policyPath);
-            using var hud = new OverlayHud(guard.OverlayEnabled);
-            guard.AttachHud(hud);
-            var uia = new UiaEngine(guard, hud);
+                var guard = new SafetyGuard(policyPath);
+                using var hud = new OverlayHud(guard.OverlayEnabled);
+                guard.AttachHud(hud);
+                var uia = new UiaEngine(guard, hud);
+
+                using var daemon = new DaemonServer(stateDir, captureDir, guard, uia, (m, p, cid) => Dispatch(m, p, guard, uia, captureDir, cid));
+                _daemon = daemon;
+                daemon.RunBlocking();
+                _daemon = null;
+                return 0;
+            }
+
+            // Legacy stdio mode (backwards compatible)
+            _execMutex = new Mutex(false, @"Local\WinCuaDriver_ExecLock");
+            var stdioGuard = new SafetyGuard(policyPath);
+            using var stdioHud = new OverlayHud(stdioGuard.OverlayEnabled);
+            stdioGuard.AttachHud(stdioHud);
+            var stdioUia = new UiaEngine(stdioGuard, stdioHud);
 
             string? line;
             while ((line = Console.ReadLine()) != null)
@@ -54,7 +90,7 @@ namespace WinCuaDriver
                     var method = root.GetProperty("method").GetString() ?? "";
                     var p = root.TryGetProperty("params", out var pEl) ? pEl : default;
 
-                    object? result = Dispatch(method, p, guard, uia, captureDir);
+                    object? result = Dispatch(method, p, stdioGuard, stdioUia, captureDir, "stdio");
                     WriteJson(new { id = reqId, ok = true, result });
                 }
                 catch (CuaException cex)
@@ -77,22 +113,49 @@ namespace WinCuaDriver
                 }
             }
 
-            ReleaseExecLock();
+            ReleaseStdioExecLock();
             return 0;
         }
 
-        private static object? Dispatch(string method, JsonElement p, SafetyGuard guard, UiaEngine uia, string captureDir)
+        private static HashSet<long>? GetBaseline()
+        {
+            lock (_baselineLock) { return _batchWindowBaseline; }
+        }
+
+        private static void SetBaseline(HashSet<long>? baseline)
+        {
+            lock (_baselineLock) { _batchWindowBaseline = baseline; }
+        }
+
+        private static object? Dispatch(string method, JsonElement p, SafetyGuard guard, UiaEngine uia, string captureDir, string clientId)
         {
             switch (method)
             {
                 case "ping":
-                    return new { alive = true, pid = Environment.ProcessId, busy = _holdsExecMutex };
+                    return new
+                    {
+                        alive = true,
+                        version = "2.0.0",
+                        pid = Environment.ProcessId,
+                        daemonMode = _daemon != null,
+                        isElevated = SafetyGuard.IsElevated,
+                        busy = _daemon != null ? _daemon.IsBatchLocked : _holdsExecMutex,
+                        queuedCount = _daemon?.QueuedCount ?? 0
+                    };
 
                 case "status":
                     return new
                     {
+                        version = "2.0.0",
                         driverPid = Environment.ProcessId,
-                        batchLocked = _holdsExecMutex,
+                        daemonMode = _daemon != null,
+                        pipeName = _daemon != null ? DaemonServer.PipeName : null,
+                        httpPort = _daemon != null ? DaemonServer.HttpPort : (int?)null,
+                        isElevated = SafetyGuard.IsElevated,
+                        batchLocked = _daemon != null ? _daemon.IsBatchLocked : _holdsExecMutex,
+                        connectedClients = _daemon?.ConnectedClients ?? 1,
+                        queuedCount = _daemon?.QueuedCount ?? 0,
+                        activeAgent = _daemon?.ActiveAgentId,
                         apartment = Thread.CurrentThread.GetApartmentState().ToString(),
                         safety = guard.GetStatus()
                     };
@@ -114,25 +177,41 @@ namespace WinCuaDriver
                         GetString(p, "scope") ?? "session",
                         GetBool(p, "allow", true));
 
+                case "emergency_stop":
+                    guard.RequestEmergencyStop(GetString(p, "reason") ?? "外部触发紧急终止");
+                    return new { ok = true, stopped = true };
+
+                case "shutdown":
+                    _daemon?.RequestShutdown();
+                    return new { ok = true, shuttingDown = true };
+
                 case "reset":
                     uia.ClearCaches();
                     guard.ResetHumanInterrupt();
-                    ReleaseExecLock();
+                    if (_daemon != null) _daemon.ReleaseBatchSlot(clientId);
+                    else ReleaseStdioExecLock();
                     return new { ok = true };
 
                 case "begin_batch":
                 {
-                    AcquireExecLock();
+                    var agentId = GetString(p, "agentId") ?? "agent";
+                    var queueWaitMs = GetInt(p, "queueWaitMs", 60000);
+                    if (_daemon != null)
+                        _daemon.AcquireBatchSlotAsync(clientId, agentId, queueWaitMs).GetAwaiter().GetResult();
+                    else
+                        AcquireStdioExecLock();
+
                     try
                     {
                         var hwnd = GetHwnd(p, "hwnd", required: false);
-                        _batchWindowBaseline = uia.CaptureVisibleWindowSet();
-                        guard.BeginBatch(hwnd);
-                        return new { ok = true };
+                        SetBaseline(uia.CaptureVisibleWindowSet());
+                        guard.BeginBatch(hwnd, agentId);
+                        return new { ok = true, agentId, queuedCount = _daemon?.QueuedCount ?? 0 };
                     }
                     catch
                     {
-                        ReleaseExecLock();
+                        if (_daemon != null) _daemon.ReleaseBatchSlot(clientId);
+                        else ReleaseStdioExecLock();
                         throw;
                     }
                 }
@@ -140,10 +219,10 @@ namespace WinCuaDriver
                 case "end_batch":
                 {
                     var activeTarget = guard.ActiveTargetRootHwnd;
-                    var appeared = uia.DiffNewWindows(_batchWindowBaseline, activeTarget, null);
-                    var activeDialogs = activeTarget != IntPtr.Zero ? uia.FindDialogs(activeTarget, _batchWindowBaseline) : new System.Collections.Generic.List<object>();
+                    var baseline = GetBaseline();
+                    var appeared = uia.DiffNewWindows(baseline, activeTarget, null);
+                    var activeDialogs = activeTarget != IntPtr.Zero ? uia.FindDialogs(activeTarget, baseline) : new List<object>();
 
-                    // If a new popup/window appeared during this batch, seamlessly move the standby rainbow glow to it!
                     IntPtr preferredNext = IntPtr.Zero;
                     string? standbyHint = null;
                     if (activeDialogs.Count > 0)
@@ -168,22 +247,26 @@ namespace WinCuaDriver
                         GetNullableInt(p, "standbyMs"),
                         preferredNext,
                         standbyHint);
-                    ReleaseExecLock();
+                    if (_daemon != null) _daemon.ReleaseBatchSlot(clientId);
+                    else ReleaseStdioExecLock();
                     return new { ok = true, appearedWindows = appeared, activeDialogs };
                 }
 
                 case "snapshot_windows":
-                    _batchWindowBaseline = uia.CaptureVisibleWindowSet();
-                    return new { ok = true, count = _batchWindowBaseline.Count };
+                {
+                    var snap = uia.CaptureVisibleWindowSet();
+                    SetBaseline(snap);
+                    return new { ok = true, count = snap.Count };
+                }
 
                 case "diff_new_windows":
                     return uia.DiffNewWindows(
-                        _batchWindowBaseline,
+                        GetBaseline(),
                         GetHwnd(p, "ownerHwnd", required: false),
                         GetString(p, "process"));
 
                 case "resolve_active":
-                    return uia.ResolveActiveWindow(GetHwnd(p, "hwnd", required: true), _batchWindowBaseline);
+                    return uia.ResolveActiveWindow(GetHwnd(p, "hwnd", required: true), GetBaseline());
 
                 case "finish_hud":
                     guard.EndBatch(true, 0, isFinal: true, standbyOverrideMs: 0, preferredNextHwnd: IntPtr.Zero, standbyHint: null);
@@ -216,7 +299,8 @@ namespace WinCuaDriver
                         GetString(p, "nameContains"),
                         GetString(p, "automationId"),
                         GetString(p, "valueContains"),
-                        GetBool(p, "refresh", false));
+                        GetBool(p, "refresh", false),
+                        GetString(p, "className"));
 
                 case "click":
                     return uia.Click(
@@ -279,7 +363,7 @@ namespace WinCuaDriver
                         GetBool(p, "annotate", false));
 
                 case "find_dialogs":
-                    return uia.FindDialogs(GetHwnd(p, "hwnd", required: true), _batchWindowBaseline);
+                    return uia.FindDialogs(GetHwnd(p, "hwnd", required: true), GetBaseline());
 
                 case "progress":
                     uia.ReportProgress(
@@ -288,24 +372,111 @@ namespace WinCuaDriver
                         GetNullableDouble(p, "ratio"));
                     return new { ok = true };
 
+                case "uia_pattern":
+                    return uia.PerformPatternAction(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetInt(p, "nodeId", -1),
+                        GetString(p, "action") ?? "",
+                        GetNullableBool(p, "desiredBool"),
+                        GetNullableDouble(p, "desiredNumber"));
+
+                case "paste_text":
+                    return uia.PasteText(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetNullableInt(p, "nodeId"),
+                        GetString(p, "text") ?? "",
+                        GetBool(p, "clearFirst", false),
+                        GetBool(p, "restoreClipboard", true));
+
+                case "paste_files":
+                    return uia.PasteFiles(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetNullableInt(p, "nodeId"),
+                        GetStringArray(p, "files"),
+                        GetBool(p, "restoreClipboard", true));
+
+                case "drag":
+                    return uia.Drag(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetInt(p, "fromX", 0),
+                        GetInt(p, "fromY", 0),
+                        GetInt(p, "toX", 0),
+                        GetInt(p, "toY", 0),
+                        GetInt(p, "steps", 12),
+                        GetString(p, "mode") ?? "auto");
+
+                case "clipboard_get":
+                    return uia.ClipboardGetText();
+
+                case "clipboard_set":
+                    return uia.ClipboardSetText(GetString(p, "text") ?? "");
+
+                case "clipboard_set_files":
+                    return uia.ClipboardSetFiles(GetStringArray(p, "files"));
+
+                case "list_monitors":
+                    return uia.ListMonitors();
+
+                case "move_resize":
+                    return uia.MoveResizeWindow(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetInt(p, "x", 0),
+                        GetInt(p, "y", 0),
+                        GetInt(p, "width", 800),
+                        GetInt(p, "height", 600));
+
+                case "move_to_monitor":
+                    return uia.MoveWindowToMonitor(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetInt(p, "monitorIndex", 0),
+                        GetString(p, "snap"));
+
+                case "process_launch":
+                    return uia.LaunchProcess(
+                        GetString(p, "fileName") ?? "",
+                        GetString(p, "arguments"),
+                        GetString(p, "workingDir"),
+                        GetBool(p, "stripElectron", true));
+
+                case "process_list":
+                    return uia.ListProcesses(GetString(p, "filter"));
+
+                case "process_kill":
+                    return uia.KillProcess(
+                        GetNullableInt(p, "pid"),
+                        GetString(p, "processName"));
+
+                case "find_image":
+                    return uia.FindImageInWindow(
+                        GetHwnd(p, "hwnd", required: true),
+                        captureDir,
+                        GetString(p, "templatePath") ?? "",
+                        GetNullableDouble(p, "threshold") ?? 0.86,
+                        GetInt(p, "maxMatches", 5),
+                        GetNullableInt(p, "x"),
+                        GetNullableInt(p, "y"),
+                        GetNullableInt(p, "width"),
+                        GetNullableInt(p, "height"));
+
+                case "compare_frames":
+                    return uia.CompareWindowFrames(
+                        GetString(p, "pathA") ?? "",
+                        GetString(p, "pathB") ?? "");
+
                 default:
                     throw new CuaException("UNKNOWN_METHOD", $"Unknown driver method '{method}'.");
             }
         }
 
-        private static void AcquireExecLock()
+        private static void AcquireStdioExecLock()
         {
             if (_holdsExecMutex)
-            {
-                throw new CuaException("BUSY_CONCURRENT", "Another CUA batch is currently executing. Concurrent execution is forbidden.");
-            }
+                throw new CuaException("BUSY_CONCURRENT", "Another CUA batch is currently executing.");
             try
             {
                 bool acquired = _execMutex != null && _execMutex.WaitOne(0);
                 if (!acquired)
-                {
-                    throw new CuaException("BUSY_CONCURRENT", "Another process is currently running a CUA batch. Concurrent execution is forbidden.");
-                }
+                    throw new CuaException("BUSY_CONCURRENT", "Another process is currently running a CUA batch.");
                 _holdsExecMutex = true;
             }
             catch (AbandonedMutexException)
@@ -314,7 +485,7 @@ namespace WinCuaDriver
             }
         }
 
-        private static void ReleaseExecLock()
+        private static void ReleaseStdioExecLock()
         {
             if (_holdsExecMutex)
             {
@@ -372,6 +543,22 @@ namespace WinCuaDriver
             return null;
         }
 
+        private static string[] GetStringArray(JsonElement p, string prop)
+        {
+            if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty(prop, out var v) || v.ValueKind != JsonValueKind.Array)
+                return Array.Empty<string>();
+            var list = new List<string>();
+            foreach (var item in v.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    var s = item.GetString();
+                    if (!string.IsNullOrWhiteSpace(s)) list.Add(s);
+                }
+            }
+            return list.ToArray();
+        }
+
         private static IntPtr GetHwnd(JsonElement p, string prop, bool required)
         {
             if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty(prop, out var v))
@@ -382,9 +569,7 @@ namespace WinCuaDriver
                     return new IntPtr(s);
             }
             if (required)
-            {
                 throw new CuaException("INVALID_ARGUMENT", $"Missing required integer handle '{prop}'.");
-            }
             return IntPtr.Zero;
         }
     }

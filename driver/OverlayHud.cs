@@ -125,18 +125,20 @@ namespace WinCuaDriver
                 if (!_ownsTrayMutex) return;
 
                 var menu = new ContextMenuStrip();
-                var header = new ToolStripMenuItem("WinCUA v1.2.0 · 原生无感桌面助手") { Enabled = false };
+                var header = new ToolStripMenuItem("WinCUA v2.0 · 终极桌面总线") { Enabled = false };
                 var miGlow = new ToolStripMenuItem("彩色流光 HUD 与操作留痕") { CheckOnClick = false };
+                var miUltimate = new ToolStripMenuItem("⚡ 终极模式（鼠标不打断，仅点终止才停）");
                 var miSoft = new ToolStripMenuItem("人手让路：柔和软暂停 (2.5s 自动继续)");
-                var miOff = new ToolStripMenuItem("人手让路：挂机全速模式 (不暂停)");
+                var miOff = new ToolStripMenuItem("挂机全速模式 (不暂停)");
                 var miLock = new ToolStripMenuItem("远程锁屏不停手 (RDP 挂机友好)");
-                var miStop = new ToolStripMenuItem("紧急急停当前任务 (Ctrl+Alt+Pause)");
+                var miStop = new ToolStripMenuItem("⏹ 立即终止当前及排队任务 (Ctrl+Alt+Pause)");
                 var miHide = new ToolStripMenuItem("立即隐藏发光层");
 
                 menu.Opening += (_, _) =>
                 {
                     var snap = GetPolicySnapshot?.Invoke() ?? new HudPolicySnapshot { OverlayEnabled = _enabled };
                     miGlow.Checked = snap.OverlayEnabled;
+                    miUltimate.Checked = string.Equals(snap.HumanYieldMode, "ultimate", StringComparison.OrdinalIgnoreCase);
                     miSoft.Checked = string.Equals(snap.HumanYieldMode, "soft_pause", StringComparison.OrdinalIgnoreCase);
                     miOff.Checked = string.Equals(snap.HumanYieldMode, "off", StringComparison.OrdinalIgnoreCase);
                     miLock.Checked = !snap.StopOnLockScreen;
@@ -149,6 +151,7 @@ namespace WinCuaDriver
                     OverlayToggledFromTray?.Invoke(next);
                     if (!next) HideAllImmediate();
                 };
+                miUltimate.Click += (_, _) => YieldModeChangedFromTray?.Invoke("ultimate");
                 miSoft.Click += (_, _) => YieldModeChangedFromTray?.Invoke("soft_pause");
                 miOff.Click += (_, _) => YieldModeChangedFromTray?.Invoke("off");
                 miLock.Click += (_, _) =>
@@ -166,6 +169,7 @@ namespace WinCuaDriver
                     header,
                     new ToolStripSeparator(),
                     miGlow,
+                    miUltimate,
                     miSoft,
                     miOff,
                     miLock,
@@ -177,7 +181,7 @@ namespace WinCuaDriver
                 _trayIcon = new NotifyIcon
                 {
                     Icon = CreateAuroraTrayIcon(),
-                    Text = "WinCUA v1.2.0 — 彩色流光无感桌面助手",
+                    Text = "WinCUA v2.0 — 终极多Agent无感桌面总线",
                     ContextMenuStrip = menu,
                     Visible = true
                 };
@@ -217,6 +221,18 @@ namespace WinCuaDriver
             try { form.BeginInvoke(action); } catch { }
         }
 
+        private volatile bool _isUltimateMode = true;
+        private volatile string _agentLabel = string.Empty;
+        private volatile int _queuedCount;
+
+        public void SetModeAndAgent(bool isUltimate, string? agentId, int queuedCount)
+        {
+            _isUltimateMode = isUltimate;
+            _agentLabel = string.IsNullOrWhiteSpace(agentId) ? string.Empty : agentId.Trim();
+            _queuedCount = Math.Max(0, queuedCount);
+            RunOnUi(() => _islandForm?.SetModeAndAgent(isUltimate, _agentLabel, _queuedCount));
+        }
+
         public void ShowRunning(IntPtr targetHwnd, string windowTitle, string actionText, double? progress = null)
         {
             if (!_enabled) return;
@@ -224,6 +240,7 @@ namespace WinCuaDriver
             {
                 if (targetHwnd != IntPtr.Zero)
                     _glowForm?.SetTarget(targetHwnd, HudState.Running);
+                _islandForm?.SetModeAndAgent(_isUltimateMode, _agentLabel, _queuedCount);
                 _islandForm?.UpdateRunning(targetHwnd, FormatStatus(windowTitle, actionText), progress);
             });
         }
@@ -700,6 +717,16 @@ namespace WinCuaDriver
             private Rectangle _btnPrimaryRect = Rectangle.Empty; // Pause (running) or Resume (paused)
             private Rectangle _btnStopRect = Rectangle.Empty;
             private int _hoveredBtn; // 0=none, 1=primary, 2=stop
+            private bool _isUltimate = true;
+            private string _agentLabel = string.Empty;
+            private int _queuedCount;
+
+            public void SetModeAndAgent(bool isUltimate, string agentLabel, int queuedCount)
+            {
+                _isUltimate = isUltimate;
+                _agentLabel = agentLabel ?? string.Empty;
+                _queuedCount = Math.Max(0, queuedCount);
+            }
 
             private static readonly Color[] AuroraColors =
             {
@@ -934,7 +961,11 @@ namespace WinCuaDriver
                 _gradAngle = (_gradAngle + (_state == HudState.Standby ? 1.8f : 4.0f)) % 360f;
 
                 // Measure dynamic text width accurately using a scratch Graphics
-                string displayText = _text.Length > 34 ? _text.Substring(0, 34) + "…" : _text;
+                string prefix = _isUltimate ? "⚡ " : "";
+                string agentTag = string.IsNullOrWhiteSpace(_agentLabel) ? "" : $"[{_agentLabel}] ";
+                string queueTag = _queuedCount > 0 ? $" · 排队{_queuedCount}" : "";
+                string combined = $"{prefix}{agentTag}{_text}{queueTag}";
+                string displayText = combined.Length > 42 ? combined.Substring(0, 42) + "…" : combined;
                 int textW;
                 using (var tmpBmp = new Bitmap(1, 1))
                 using (var tg = Graphics.FromImage(tmpBmp))
@@ -945,10 +976,10 @@ namespace WinCuaDriver
 
                 bool showButtons = _state == HudState.Running || _state == HudState.Paused || _state == HudState.Standby;
                 int primaryW = _state == HudState.Paused ? 56 : 26;
-                int stopW = 26;
+                int stopW = _isUltimate ? 58 : 26;
                 int btnAreaW = showButtons ? (primaryW + stopW + 14) : 0;
 
-                int pillW = Math.Clamp(34 + textW + 14 + btnAreaW + 10, 170, 560);
+                int pillW = Math.Clamp(34 + textW + 14 + btnAreaW + 10, 200, 640);
                 int bmpW = pillW + PAD * 2;
                 int bmpH = PILL_H + PAD * 2;
 
@@ -1078,20 +1109,29 @@ namespace WinCuaDriver
                             g.FillRectangle(barBrush, cx + 1, cy - 5, 3, 10);
                         }
 
-                        // Stop button (crisp red square icon)
+                        // Stop button (prominent red "⏹ 终止" pill in Ultimate Mode, crisp red square otherwise)
                         Color sBg = _hoveredBtn == 2
-                            ? Color.FromArgb((int)(245 * alpha), 239, 68, 68)
-                            : Color.FromArgb((int)(185 * alpha), 185, 28, 28);
+                            ? Color.FromArgb((int)(250 * alpha), 239, 68, 68)
+                            : (_isUltimate ? Color.FromArgb((int)(225 * alpha), 220, 38, 38) : Color.FromArgb((int)(185 * alpha), 185, 28, 28));
                         using (var sPath = CreateRoundedPath(_btnStopRect, 12))
                         using (var sBrush = new SolidBrush(sBg))
                         {
                             g.FillPath(sBrush, sPath);
                         }
-                        using (var sqBrush = new SolidBrush(Color.FromArgb((int)(245 * alpha), 255, 255, 255)))
+                        if (_isUltimate)
                         {
-                            int sx = _btnStopRect.Left + (_btnStopRect.Width - 8) / 2;
-                            int sy = _btnStopRect.Top + (_btnStopRect.Height - 8) / 2;
-                            g.FillRectangle(sqBrush, sx, sy, 8, 8);
+                            using var bFont = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold);
+                            using var wBrush = new SolidBrush(Color.FromArgb((int)(255 * alpha), 255, 255, 255));
+                            g.DrawString("⏹ 终止", bFont, wBrush, _btnStopRect.Left + 7, _btnStopRect.Top + 4);
+                        }
+                        else
+                        {
+                            using (var sqBrush = new SolidBrush(Color.FromArgb((int)(245 * alpha), 255, 255, 255)))
+                            {
+                                int sx = _btnStopRect.Left + (_btnStopRect.Width - 8) / 2;
+                                int sy = _btnStopRect.Top + (_btnStopRect.Height - 8) / 2;
+                                g.FillRectangle(sqBrush, sx, sy, 8, 8);
+                            }
                         }
                     }
                     else

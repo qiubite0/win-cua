@@ -1,10 +1,14 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { CUA_API_REFERENCE } from "./api-reference.mjs";
+import { OcrBridge } from "./ocr-worker.mjs";
+import { ComBridge, buildComApi } from "./com-worker.mjs";
+import { buildAppAdapters } from "./app-adapters.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,6 +16,7 @@ const PLUGIN_ROOT = path.resolve(__dirname, "..");
 const STATE_DIR = path.join(PLUGIN_ROOT, "state");
 const DRIVER_EXE = path.join(PLUGIN_ROOT, "driver", "bin", "Release", "net9.0-windows", "WinCuaDriver.exe");
 const DRIVER_DLL = path.join(PLUGIN_ROOT, "driver", "bin", "Release", "net9.0-windows", "WinCuaDriver.dll");
+const PIPE_PATH = "\\\\.\\pipe\\WinCuaDaemon_v2";
 
 fs.mkdirSync(STATE_DIR, { recursive: true });
 
@@ -24,28 +29,55 @@ class CuaError extends Error {
   }
 }
 
-class DriverBridge {
+/**
+ * Multi-agent shared Daemon client over Named Pipe (\\.\pipe\WinCuaDaemon_v2).
+ * Auto-launches single-instance detached WinCuaDriver.exe --daemon if not running.
+ */
+class DaemonPipeBridge {
   constructor() {
-    this.proc = null;
+    this.sock = null;
+    this.connecting = null;
     this.nextId = 1;
     this.pending = new Map();
     this.stdoutBuf = "";
-    this.stderrTail = [];
   }
 
-  ensureStarted() {
-    if (this.proc && !this.proc.killed && this.proc.exitCode === null) {
-      return;
-    }
+  _tryConnectOnce(timeoutMs = 700) {
+    return new Promise((resolve, reject) => {
+      const s = net.connect(PIPE_PATH);
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try { s.destroy(); } catch {}
+          reject(new Error("PIPE_CONNECT_TIMEOUT"));
+        }
+      }, timeoutMs);
 
-    let cmd;
-    let args;
+      s.once("connect", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(s);
+      });
+      s.once("error", (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { s.destroy(); } catch {}
+        reject(err);
+      });
+    });
+  }
+
+  _spawnDetachedDaemon() {
+    let cmd, args;
     if (fs.existsSync(DRIVER_EXE)) {
       cmd = DRIVER_EXE;
-      args = [STATE_DIR];
+      args = ["--daemon", STATE_DIR];
     } else if (fs.existsSync(DRIVER_DLL)) {
       cmd = "dotnet";
-      args = [DRIVER_DLL, STATE_DIR];
+      args = [DRIVER_DLL, "--daemon", STATE_DIR];
     } else {
       throw new CuaError(
         "DRIVER_NOT_BUILT",
@@ -53,117 +85,127 @@ class DriverBridge {
       );
     }
 
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
     const child = spawn(cmd, args, {
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      env
     });
+    child.unref();
+  }
 
-    this.proc = child;
-    this.stdoutBuf = "";
+  async ensureConnected() {
+    if (this.sock && !this.sock.destroyed && this.sock.writable) return;
+    if (this.connecting) return this.connecting;
 
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      this.stdoutBuf += chunk;
-      let nl;
-      while ((nl = this.stdoutBuf.indexOf("\n")) !== -1) {
-        const line = this.stdoutBuf.slice(0, nl).trim();
-        this.stdoutBuf = this.stdoutBuf.slice(nl + 1);
-        if (!line) continue;
-        this._handleLine(line);
+    this.connecting = (async () => {
+      let sock = null;
+      try {
+        sock = await this._tryConnectOnce(500);
+      } catch {
+        this._spawnDetachedDaemon();
+        const deadline = Date.now() + 6500;
+        let lastErr = null;
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 120));
+          try {
+            sock = await this._tryConnectOnce(600);
+            break;
+          } catch (e) {
+            lastErr = e;
+          }
+        }
+        if (!sock) {
+          throw new CuaError("DAEMON_CONNECT_FAILED", `Failed to connect to WinCuaDaemon_v2 pipe: ${lastErr?.message || "timeout"}`);
+        }
       }
-    });
 
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => {
-      this.stderrTail.push(chunk);
-      if (this.stderrTail.length > 20) this.stderrTail.shift();
-    });
+      this.sock = sock;
+      this.stdoutBuf = "";
+      sock.setEncoding("utf8");
+      sock.on("data", (chunk) => {
+        this.stdoutBuf += chunk;
+        let nl;
+        while ((nl = this.stdoutBuf.indexOf("\n")) !== -1) {
+          const line = this.stdoutBuf.slice(0, nl).trim();
+          this.stdoutBuf = this.stdoutBuf.slice(nl + 1);
+          if (!line) continue;
+          this._handleLine(line);
+        }
+      });
 
-    child.on("exit", (code, signal) => {
-      const err = new CuaError(
-        "DRIVER_EXITED",
-        `WinCuaDriver exited unexpectedly (code=${code}, signal=${signal}). ${this.stderrTail.join("").slice(-300)}`
-      );
-      for (const [, p] of this.pending) {
-        clearTimeout(p.timer);
-        p.reject(err);
-      }
-      this.pending.clear();
-      if (this.proc === child) {
-        this.proc = null;
-      }
-    });
+      const onDisconnect = (reason) => {
+        const err = new CuaError("DAEMON_DISCONNECTED", `Disconnected from WinCuaDaemon_v2 (${reason}).`);
+        for (const [, p] of this.pending) {
+          clearTimeout(p.timer);
+          p.reject(err);
+        }
+        this.pending.clear();
+        if (this.sock === sock) this.sock = null;
+      };
+      sock.on("close", () => onDisconnect("closed"));
+      sock.on("error", (e) => onDisconnect(e.message));
+    })();
 
-    child.on("error", (err) => {
-      const wrapped = new CuaError("DRIVER_SPAWN_FAILED", `Failed to start WinCuaDriver: ${err.message}`);
-      for (const [, p] of this.pending) {
-        clearTimeout(p.timer);
-        p.reject(wrapped);
-      }
-      this.pending.clear();
-      if (this.proc === child) {
-        this.proc = null;
-      }
-    });
+    try {
+      await this.connecting;
+    } finally {
+      this.connecting = null;
+    }
   }
 
   _handleLine(line) {
     let msg;
-    try {
-      msg = JSON.parse(line);
-    } catch {
-      return;
-    }
+    try { msg = JSON.parse(line); } catch { return; }
     const entry = this.pending.get(String(msg.id));
     if (!entry) return;
     this.pending.delete(String(msg.id));
     clearTimeout(entry.timer);
-    if (msg.ok) {
-      entry.resolve(msg.result);
-    } else {
+    if (msg.ok) entry.resolve(msg.result);
+    else {
       const e = msg.error || {};
       entry.reject(new CuaError(e.code || "DRIVER_ERROR", e.message || "Driver error", e.details));
     }
   }
 
-  call(method, params = {}, timeoutMs = 20000) {
-    this.ensureStarted();
+  async call(method, params = {}, timeoutMs = 25000) {
+    await this.ensureConnected();
     const id = String(this.nextId++);
     const payload = JSON.stringify({ id, method, params }) + "\n";
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new CuaError("DRIVER_TIMEOUT", `Driver call '${method}' timed out after ${timeoutMs}ms.`));
+        reject(new CuaError("DRIVER_TIMEOUT", `Daemon call '${method}' timed out after ${timeoutMs}ms.`));
       }, timeoutMs);
 
       this.pending.set(id, { resolve, reject, timer });
       try {
-        this.proc.stdin.write(payload, "utf8");
+        this.sock.write(payload, "utf8");
       } catch (err) {
         clearTimeout(timer);
         this.pending.delete(id);
-        reject(new CuaError("DRIVER_WRITE_FAILED", `Failed writing to driver stdin: ${err.message}`));
+        reject(new CuaError("DRIVER_WRITE_FAILED", `Failed writing to daemon pipe: ${err.message}`));
       }
     });
   }
 
-  shutdown() {
-    if (this.proc && !this.proc.killed) {
-      try {
-        this.proc.stdin.end();
-      } catch {}
-      try {
-        this.proc.kill();
-      } catch {}
+  disconnect() {
+    if (this.sock && !this.sock.destroyed) {
+      try { this.sock.end(); } catch {}
+      try { this.sock.destroy(); } catch {}
     }
-    this.proc = null;
+    this.sock = null;
   }
 }
 
-const driver = new DriverBridge();
-let batchRunning = false;
+const driver = new DaemonPipeBridge();
+const ocr = new OcrBridge();
+const com = new ComBridge();
 let replState = Object.create(null);
+let detectedAgentId = (process.env.WINCUA_AGENT_ID || "").trim() || "antigravity";
 
 function normalizeNodeId(nodeOrId) {
   if (typeof nodeOrId === "number" && Number.isFinite(nodeOrId)) return Math.trunc(nodeOrId);
@@ -187,7 +229,8 @@ function isQuerySelector(obj) {
       obj.name !== undefined ||
       obj.nameContains !== undefined ||
       obj.automationId !== undefined ||
-      obj.valueContains !== undefined)
+      obj.valueContains !== undefined ||
+      obj.className !== undefined)
   );
 }
 
@@ -208,11 +251,9 @@ function createWindowHandle(hwnd, attachedImages) {
   const handle = {
     hwnd: numHwnd,
 
-    async info() {
-      return driver.call("window_info", { hwnd: numHwnd });
-    },
+    info: () => driver.call("window_info", { hwnd: numHwnd }),
 
-    async tree(opts = {}) {
+    tree(opts = {}) {
       return driver.call("get_tree", {
         hwnd: numHwnd,
         maxDepth: opts.maxDepth ?? 8,
@@ -229,6 +270,7 @@ function createWindowHandle(hwnd, attachedImages) {
         nameContains: query.nameContains ?? null,
         automationId: query.automationId ?? null,
         valueContains: query.valueContains ?? null,
+        className: query.className ?? null,
         refresh: Boolean(query.refresh)
       });
       return res.nodes || [];
@@ -270,12 +312,119 @@ function createWindowHandle(hwnd, attachedImages) {
       return driver.call("click", params);
     },
 
-    async toggle(node) {
-      return handle.click(node, { button: "left", clicks: 1, mode: "auto" });
+    async toggle(node, desiredBool = null) {
+      return driver.call("uia_pattern", {
+        hwnd: numHwnd,
+        nodeId: await resolveTargetNodeId(node),
+        action: "toggle",
+        desiredBool: typeof desiredBool === "boolean" ? desiredBool : null
+      });
     },
 
     async select(node) {
-      return handle.click(node, { button: "left", clicks: 1, mode: "auto" });
+      return driver.call("uia_pattern", {
+        hwnd: numHwnd,
+        nodeId: await resolveTargetNodeId(node),
+        action: "select"
+      });
+    },
+
+    async expand(node) {
+      return driver.call("uia_pattern", {
+        hwnd: numHwnd,
+        nodeId: await resolveTargetNodeId(node),
+        action: "expand"
+      });
+    },
+
+    async collapse(node) {
+      return driver.call("uia_pattern", {
+        hwnd: numHwnd,
+        nodeId: await resolveTargetNodeId(node),
+        action: "collapse"
+      });
+    },
+
+    async setRange(node, value) {
+      return driver.call("uia_pattern", {
+        hwnd: numHwnd,
+        nodeId: await resolveTargetNodeId(node),
+        action: "range",
+        desiredNumber: Number(value)
+      });
+    },
+
+    rightClick: (target, opts = {}) => handle.click(target, { ...opts, button: "right", clicks: 1 }),
+    doubleClick: (target, opts = {}) => handle.click(target, { ...opts, button: "left", clicks: 2 }),
+
+    async contextMenu(target, itemName, opts = {}) {
+      await handle.rightClick(target, { mode: opts.mode ?? "physical" });
+      await new Promise((r) => setTimeout(r, Math.max(120, Number(opts.waitMs) || 220)));
+      const needle = String(itemName || "").trim();
+      if (!needle) return { ok: true, opened: true };
+
+      const dlgs = await handle.dialogs().catch(() => []);
+      for (const cand of [...dlgs.map((d) => createWindowHandle(d.hwnd, attachedImages)), handle]) {
+        try {
+          await cand.tree({ maxDepth: 6, maxNodes: 200, interactiveOnly: true });
+          const items = await cand.find({ role: "MenuItem", nameContains: needle });
+          if (items.length) {
+            await cand.click(items[0].id);
+            return { ok: true, method: "UIA.MenuItem", item: items[0].name };
+          }
+        } catch {}
+      }
+      const hit = await handle.clickText(needle, { mode: "physical" });
+      return { ok: true, method: "OCR.ContextMenu", item: needle, hit };
+    },
+
+    async pasteText(node, text, opts = {}) {
+      const params = {
+        hwnd: numHwnd,
+        text: String(text ?? ""),
+        clearFirst: Boolean(opts.clearFirst),
+        restoreClipboard: opts.restoreClipboard !== false
+      };
+      if (node !== null && node !== undefined) params.nodeId = await resolveTargetNodeId(node);
+      return driver.call("paste_text", params);
+    },
+
+    async pasteFiles(node, files, opts = {}) {
+      const list = Array.isArray(files) ? files.map(String) : [String(files)];
+      const params = {
+        hwnd: numHwnd,
+        files: list,
+        restoreClipboard: opts.restoreClipboard !== false
+      };
+      if (node !== null && node !== undefined) params.nodeId = await resolveTargetNodeId(node);
+      return driver.call("paste_files", params);
+    },
+
+    async drag(from, to, opts = {}) {
+      async function toPoint(pt) {
+        if (pt && typeof pt === "object" && typeof pt.x === "number" && typeof pt.y === "number" && pt.id === undefined) {
+          return { x: Math.round(pt.x), y: Math.round(pt.y) };
+        }
+        const nid = await resolveTargetNodeId(pt);
+        const nodes = await handle.find({});
+        const hit = nodes.find((n) => n.id === nid);
+        if (!hit || !hit.rect) throw new CuaError("NODE_NOT_FOUND", `Could not resolve rect for node #${nid}.`);
+        return {
+          x: Math.round(hit.rect.x + Math.max(1, hit.rect.width / 2)),
+          y: Math.round(hit.rect.y + Math.max(1, hit.rect.height / 2))
+        };
+      }
+      const p1 = await toPoint(from);
+      const p2 = await toPoint(to);
+      return driver.call("drag", {
+        hwnd: numHwnd,
+        fromX: p1.x,
+        fromY: p1.y,
+        toX: p2.x,
+        toY: p2.y,
+        steps: Math.max(2, Number(opts.steps) || 12),
+        mode: opts.mode ?? "auto"
+      });
     },
 
     async setValue(node, text, opts = {}) {
@@ -294,9 +443,7 @@ function createWindowHandle(hwnd, attachedImages) {
         clearFirst: Boolean(opts.clearFirst),
         mode: opts.mode ?? "auto"
       };
-      if (node !== null && node !== undefined) {
-        params.nodeId = await resolveTargetNodeId(node);
-      }
+      if (node !== null && node !== undefined) params.nodeId = await resolveTargetNodeId(node);
       return driver.call("type_text", params);
     },
 
@@ -309,23 +456,23 @@ function createWindowHandle(hwnd, attachedImages) {
 
     async keys(keySpec, node = null) {
       const params = { hwnd: numHwnd, keys: String(keySpec ?? "") };
-      if (node !== null && node !== undefined) {
-        params.nodeId = await resolveTargetNodeId(node);
-      }
+      if (node !== null && node !== undefined) params.nodeId = await resolveTargetNodeId(node);
       return driver.call("send_keys", params);
     },
 
     async scroll(direction = "down", amount = 3, node = null) {
       const params = { hwnd: numHwnd, direction, amount };
-      if (node !== null && node !== undefined) {
-        params.nodeId = await resolveTargetNodeId(node);
-      }
+      if (node !== null && node !== undefined) params.nodeId = await resolveTargetNodeId(node);
       return driver.call("scroll", params);
     },
 
-    async windowAction(action) {
-      return driver.call("window_action", { hwnd: numHwnd, action });
-    },
+    windowAction: (action) => driver.call("window_action", { hwnd: numHwnd, action }),
+
+    move: (x, y, width, height) =>
+      driver.call("move_resize", { hwnd: numHwnd, x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }),
+
+    moveToMonitor: (monitorIndex = 1, snap = "center") =>
+      driver.call("move_to_monitor", { hwnd: numHwnd, monitorIndex: Number(monitorIndex) || 0, snap }),
 
     async screenshot(opts = {}) {
       const attach = Boolean(opts.attach);
@@ -348,17 +495,166 @@ function createWindowHandle(hwnd, attachedImages) {
       return res;
     },
 
-    async dialogs() {
-      return driver.call("find_dialogs", { hwnd: numHwnd });
+    async ocr(opts = {}) {
+      const shot = await handle.screenshot({
+        x: opts.x ?? null,
+        y: opts.y ?? null,
+        width: opts.width ?? null,
+        height: opts.height ?? null,
+        maxWidth: opts.maxWidth ?? 1920,
+        attach: Boolean(opts.attach),
+        annotate: false
+      });
+      const res = await ocr.recognizeShot(shot, { lang: opts.lang || "auto", timeoutMs: opts.timeoutMs });
+      return { hwnd: numHwnd, screenshotPath: shot.path, ...res };
     },
+
+    async findText(query, opts = {}) {
+      const region = opts.region || opts;
+      const res = await handle.ocr({
+        x: region.x ?? null,
+        y: region.y ?? null,
+        width: region.width ?? null,
+        height: region.height ?? null,
+        lang: opts.lang || "auto",
+        maxWidth: opts.maxWidth ?? 1920
+      });
+      const isRegex = query instanceof RegExp;
+      const needle = isRegex ? query : String(query || "").trim().toLowerCase();
+      if (!isRegex && !needle) throw new CuaError("INVALID_ARGUMENT", "findText requires a non-empty query.");
+
+      const matches = [];
+      for (const line of res.lines || []) {
+        const hay = (line.text || "").toLowerCase();
+        const hitLine = isRegex ? needle.test(line.text) : hay.includes(needle);
+        if (!hitLine) continue;
+
+        let box = { x: line.x, y: line.y, width: line.width, height: line.height, cx: line.cx, cy: line.cy };
+        if (!isRegex && Array.isArray(line.words) && line.words.length > 1) {
+          let acc = "";
+          const spans = [];
+          for (const w of line.words) {
+            const start = acc.length;
+            acc += (w.text || "").toLowerCase();
+            spans.push({ w, start, end: acc.length });
+          }
+          const compactNeedle = needle.replace(/\s+/g, "");
+          const idx = acc.indexOf(compactNeedle);
+          if (idx !== -1) {
+            const endIdx = idx + compactNeedle.length;
+            const hitWords = spans.filter((s) => s.end > idx && s.start < endIdx).map((s) => s.w);
+            if (hitWords.length > 0) {
+              const minX = Math.min(...hitWords.map((w) => w.x));
+              const minY = Math.min(...hitWords.map((w) => w.y));
+              const maxX = Math.max(...hitWords.map((w) => w.x + w.width));
+              const maxY = Math.max(...hitWords.map((w) => w.y + w.height));
+              box = {
+                x: minX,
+                y: minY,
+                width: Math.max(1, maxX - minX),
+                height: Math.max(1, maxY - minY),
+                cx: Math.round((minX + maxX) / 2),
+                cy: Math.round((minY + maxY) / 2)
+              };
+            }
+          }
+        }
+        matches.push({ text: line.text, ...box });
+      }
+      return matches;
+    },
+
+    async clickText(query, opts = {}) {
+      const matches = await handle.findText(query, opts);
+      if (!matches.length) throw new CuaError("OCR_TEXT_NOT_FOUND", `No OCR text matched '${query}' in window ${numHwnd}.`);
+      const index = Math.min(Math.max(0, Number(opts.index) || 0), matches.length - 1);
+      const target = matches[index];
+      const clickRes = await handle.click(
+        { x: target.cx, y: target.cy },
+        { button: opts.button ?? "left", clicks: opts.clicks ?? 1, mode: opts.mode ?? "physical" }
+      );
+      return { ok: true, matched: target, totalMatches: matches.length, click: clickRes };
+    },
+
+    async findImage(templatePath, opts = {}) {
+      const region = opts.region || opts;
+      return driver.call("find_image", {
+        hwnd: numHwnd,
+        templatePath: path.resolve(String(templatePath || "")),
+        threshold: typeof opts.threshold === "number" ? opts.threshold : 0.86,
+        maxMatches: Number(opts.maxMatches) || 5,
+        x: region.x ?? null,
+        y: region.y ?? null,
+        width: region.width ?? null,
+        height: region.height ?? null
+      });
+    },
+
+    async clickImage(templatePath, opts = {}) {
+      const res = await handle.findImage(templatePath, opts);
+      if (!res.found || !res.matches?.length) {
+        throw new CuaError("IMAGE_NOT_FOUND", `Template image '${templatePath}' not found in window ${numHwnd}.`);
+      }
+      const idx = Math.min(Math.max(0, Number(opts.index) || 0), res.matches.length - 1);
+      const hit = res.matches[idx];
+      const click = await handle.click(
+        { x: hit.cx, y: hit.cy },
+        { button: opts.button ?? "left", clicks: opts.clicks ?? 1, mode: opts.mode ?? "physical" }
+      );
+      return { ok: true, matched: hit, click };
+    },
+
+    async waitVisualStable(opts = {}) {
+      const quietMs = Math.max(150, Number(opts.quietMs) || 600);
+      const timeoutMs = Math.max(500, Number(opts.timeoutMs) || 8000);
+      const intervalMs = Math.max(80, Number(opts.intervalMs) || 200);
+      const maxDiff = typeof opts.maxDiff === "number" ? opts.maxDiff : 0.008;
+
+      const deadline = Date.now() + timeoutMs;
+      let prev = await handle.screenshot({ maxWidth: 640 });
+      let stableSince = Date.now();
+
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, intervalMs));
+        const cur = await handle.screenshot({ maxWidth: 640 });
+        const diff = await driver.call("compare_frames", { pathA: prev.path, pathB: cur.path });
+        prev = cur;
+        if (diff.diffRatio <= maxDiff) {
+          if (Date.now() - stableSince >= quietMs) {
+            return { ok: true, stable: true, diffRatio: diff.diffRatio, elapsedMs: Date.now() - (deadline - timeoutMs) };
+          }
+        } else {
+          stableSince = Date.now();
+        }
+      }
+      return { ok: false, stable: false, reason: "timeout" };
+    },
+
+    async waitVisualChange(opts = {}) {
+      const timeoutMs = Math.max(400, Number(opts.timeoutMs) || 8000);
+      const intervalMs = Math.max(80, Number(opts.intervalMs) || 180);
+      const minDiff = typeof opts.minDiff === "number" ? opts.minDiff : 0.012;
+
+      const baseline = await handle.screenshot({ maxWidth: 640 });
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, intervalMs));
+        const cur = await handle.screenshot({ maxWidth: 640 });
+        const diff = await driver.call("compare_frames", { pathA: baseline.path, pathB: cur.path });
+        if (diff.diffRatio >= minDiff) {
+          return { ok: true, changed: true, diffRatio: diff.diffRatio, changedCells: diff.changedCells };
+        }
+      }
+      return { ok: false, changed: false, reason: "timeout" };
+    },
+
+    dialogs: () => driver.call("find_dialogs", { hwnd: numHwnd }),
 
     async waitDialog(timeoutMs = 5000, intervalMs = 80) {
       const deadline = Date.now() + Math.max(200, timeoutMs);
       while (true) {
         const list = await driver.call("find_dialogs", { hwnd: numHwnd });
-        if (Array.isArray(list) && list.length > 0) {
-          return createWindowHandle(list[0].hwnd, attachedImages);
-        }
+        if (Array.isArray(list) && list.length > 0) return createWindowHandle(list[0].hwnd, attachedImages);
         if (Date.now() >= deadline) {
           throw new CuaError("DIALOG_TIMEOUT", `No modal/owned dialog appeared for window ${numHwnd} within ${timeoutMs}ms.`);
         }
@@ -400,27 +696,20 @@ function createWindowHandle(hwnd, attachedImages) {
         }
         await new Promise((r) => setTimeout(r, intervalMs));
       }
-
       return { clicked, switched: false, activeWindow: handle, popupInfo: null, tree: null };
     },
 
-    async progress(text, ratio = null) {
-      return driver.call("progress", {
-        hwnd: numHwnd,
-        text: String(text ?? ""),
-        ratio: typeof ratio === "number" ? ratio : null
-      });
-    }
+    progress: (text, ratio = null) =>
+      driver.call("progress", { hwnd: numHwnd, text: String(text ?? ""), ratio: typeof ratio === "number" ? ratio : null })
   };
 
   return handle;
 }
 
 function buildCuaApi(attachedImages, controlFlags) {
-  return {
-    async listApps() {
-      return driver.call("list_apps", {});
-    },
+  const api = {
+    listApps: () => driver.call("list_apps", {}),
+    monitors: () => driver.call("list_monitors", {}),
 
     async listWindows(filter) {
       if (typeof filter === "string") {
@@ -440,24 +729,19 @@ function buildCuaApi(attachedImages, controlFlags) {
       });
     },
 
-    getWindow(hwnd) {
-      return createWindowHandle(hwnd, attachedImages);
-    },
+    getWindow: (hwnd) => createWindowHandle(hwnd, attachedImages),
 
     async findWindow(filter) {
-      const list = await this.listWindows(filter);
-      if (!list.length) {
-        throw new CuaError("WINDOW_NOT_FOUND", `No visible window matched filter: ${JSON.stringify(filter)}`);
-      }
+      const list = await api.listWindows(filter);
+      if (!list.length) throw new CuaError("WINDOW_NOT_FOUND", `No visible window matched filter: ${JSON.stringify(filter)}`);
       return createWindowHandle(list[0].hwnd, attachedImages);
     },
 
-    async authorize(processName, scope = "session", allow = true) {
-      return driver.call("authorize", { processName, scope, allow });
-    },
+    authorize: (processName, scope = "session", allow = true) =>
+      driver.call("authorize", { processName, scope, allow }),
 
-    async setPolicy(opts = {}) {
-      return driver.call("set_policy", {
+    setPolicy: (opts = {}) =>
+      driver.call("set_policy", {
         requireAuthForWrite: opts.requireAuthForWrite ?? null,
         allowPhysicalFallback: opts.allowPhysicalFallback ?? null,
         stopOnLockScreen: opts.stopOnLockScreen ?? null,
@@ -466,12 +750,15 @@ function buildCuaApi(attachedImages, controlFlags) {
         standbyAfterBatchMs: opts.standbyAfterBatchMs ?? null,
         overlayEnabled: opts.overlayEnabled ?? null,
         persist: opts.persist !== false
-      });
-    },
+      }),
 
-    async snapshotWindows() {
-      return driver.call("snapshot_windows", {});
-    },
+    setMode: (mode = "ultimate", persist = true) =>
+      driver.call("set_policy", { humanYieldMode: String(mode), persist: persist !== false }),
+
+    emergencyStop: (reason = "脚本主动终止") =>
+      driver.call("emergency_stop", { reason }),
+
+    snapshotWindows: () => driver.call("snapshot_windows", {}),
 
     async waitNewWindow(opts = {}) {
       const timeoutMs = Math.max(200, Number(opts.timeoutMs) || 5000);
@@ -482,14 +769,51 @@ function buildCuaApi(attachedImages, controlFlags) {
           ownerHwnd: Number(opts.ownerHwnd) || 0,
           process: opts.process ?? null
         });
-        if (Array.isArray(newly) && newly.length > 0) {
-          return createWindowHandle(newly[0].hwnd, attachedImages);
-        }
-        if (Date.now() >= deadline) {
-          throw new CuaError("WINDOW_TIMEOUT", `No new window appeared within ${timeoutMs}ms.`);
-        }
+        if (Array.isArray(newly) && newly.length > 0) return createWindowHandle(newly[0].hwnd, attachedImages);
+        if (Date.now() >= deadline) throw new CuaError("WINDOW_TIMEOUT", `No new window appeared within ${timeoutMs}ms.`);
         await new Promise((r) => setTimeout(r, intervalMs));
       }
+    },
+
+    process: {
+      async launch(fileName, args = "", opts = {}) {
+        const launched = await driver.call("process_launch", {
+          fileName: String(fileName || ""),
+          arguments: String(args || ""),
+          workingDir: opts.workingDir ?? null,
+          stripElectron: opts.stripElectron !== false
+        });
+        if (opts.waitWindowMs && opts.waitWindowMs > 0) {
+          const deadline = Date.now() + opts.waitWindowMs;
+          const procFilter = opts.processFilter || path.basename(fileName, path.extname(fileName));
+          while (Date.now() < deadline) {
+            const wins = await api.listWindows({ process: procFilter });
+            if (wins.length) {
+              return { ...launched, window: createWindowHandle(wins[0].hwnd, attachedImages), windowMeta: wins[0] };
+            }
+            await new Promise((r) => setTimeout(r, 150));
+          }
+        }
+        return launched;
+      },
+
+      async launchOrFocus(filter, fileName, args = "", opts = {}) {
+        const existing = await api.listWindows(filter);
+        if (existing.length) {
+          const win = createWindowHandle(existing[0].hwnd, attachedImages);
+          await win.windowAction("restore");
+          return { ok: true, launched: false, window: win, windowMeta: existing[0] };
+        }
+        const res = await api.process.launch(fileName, args, { ...opts, waitWindowMs: opts.waitWindowMs ?? 8000 });
+        return { ok: true, launched: true, ...res };
+      },
+
+      list: (filter = null) => driver.call("process_list", { filter }),
+
+      kill: (pidOrName) =>
+        typeof pidOrName === "number"
+          ? driver.call("process_kill", { pid: pidOrName })
+          : driver.call("process_kill", { processName: String(pidOrName || "") })
     },
 
     done() {
@@ -497,17 +821,9 @@ function buildCuaApi(attachedImages, controlFlags) {
       return true;
     },
 
-    async status() {
-      return driver.call("status", {});
-    },
-
-    async progress(text, ratio = null, hwnd = 0) {
-      return driver.call("progress", {
-        hwnd: Number(hwnd) || 0,
-        text: String(text ?? ""),
-        ratio: typeof ratio === "number" ? ratio : null
-      });
-    },
+    status: () => driver.call("status", {}),
+    progress: (text, ratio = null, hwnd = 0) =>
+      driver.call("progress", { hwnd: Number(hwnd) || 0, text: String(text ?? ""), ratio: typeof ratio === "number" ? ratio : null }),
 
     async sleep(ms) {
       const clamped = Math.max(0, Math.min(Number(ms) || 0, 30000));
@@ -523,16 +839,30 @@ function buildCuaApi(attachedImages, controlFlags) {
       }
       attachedImages.push({ mimeType: "image/png", data: pathOrBase64.trim() });
       return true;
+    },
+
+    clipboard: {
+      getText: () => driver.call("clipboard_get", {}),
+      setText: (text) => driver.call("clipboard_set", { text: String(text ?? "") }),
+      setFiles: (files) => driver.call("clipboard_set_files", { files: Array.isArray(files) ? files.map(String) : [String(files)] })
+    },
+
+    async reloadDriver() {
+      try { await driver.call("shutdown", {}, 3000); } catch {}
+      driver.disconnect();
+      await new Promise((r) => setTimeout(r, 350));
+      return driver.call("ping", {});
     }
   };
+
+  api.com = buildComApi(com);
+  api.apps = buildAppAdapters(api);
+  return api;
 }
 
 function safeSerialize(value) {
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
+  try { return JSON.stringify(value, null, 2); }
+  catch { return String(value); }
 }
 
 async function runCodeTool(args) {
@@ -544,26 +874,8 @@ async function runCodeTool(args) {
   const targetHwnd = args?.targetHwnd ? Number(args.targetHwnd) : 0;
   const controlFlags = { explicitFinal: Boolean(args?.final) };
   const standbyMs = typeof args?.standbyMs === "number" ? Math.max(0, Math.min(args.standbyMs, 30000)) : null;
+  const agentId = (typeof args?.agentId === "string" && args.agentId.trim()) ? args.agentId.trim() : detectedAgentId;
 
-  if (batchRunning) {
-    return {
-      isError: true,
-      content: [
-        {
-          type: "text",
-          text: safeSerialize({
-            ok: false,
-            error: {
-              code: "BUSY_CONCURRENT",
-              message: "Another cua_run_code batch is already running. Concurrent execution is forbidden."
-            }
-          })
-        }
-      ]
-    };
-  }
-
-  batchRunning = true;
   const started = performance.now();
   const logs = [];
   const attachedImages = [];
@@ -571,7 +883,8 @@ async function runCodeTool(args) {
   let batchOk = false;
 
   try {
-    await driver.call("begin_batch", { hwnd: targetHwnd }, 10000);
+    // Shared WinCuaDaemon FIFO queue: multiple agents queue smoothly instead of colliding with BUSY_CONCURRENT!
+    await driver.call("begin_batch", { hwnd: targetHwnd, agentId, queueWaitMs: Math.min(90000, timeoutMs + 30000) }, timeoutMs + 35000);
     batchBegun = true;
 
     const cua = buildCuaApi(attachedImages, controlFlags);
@@ -622,6 +935,7 @@ async function runCodeTool(args) {
     const elapsedMs = Math.round(performance.now() - started);
     const payload = {
       ok: true,
+      agentId,
       elapsedMs,
       logs: logs.length ? logs : undefined,
       appearedWindows: endInfo?.appearedWindows?.length ? endInfo.appearedWindows : undefined,
@@ -638,6 +952,7 @@ async function runCodeTool(args) {
     const elapsedMs = Math.round(performance.now() - started);
     const payload = {
       ok: false,
+      agentId,
       elapsedMs,
       error: {
         code: err?.code || "SCRIPT_ERROR",
@@ -656,7 +971,6 @@ async function runCodeTool(args) {
         await driver.call("end_batch", { success: batchOk, elapsedMs: Math.round(performance.now() - started), final: true }, 5000);
       } catch {}
     }
-    batchRunning = false;
   }
 }
 
@@ -664,40 +978,22 @@ const TOOLS = [
   {
     name: "cua_get_api_reference",
     description:
-      "Return the complete win-cua JavaScript API reference and batch scripting guide for cua_run_code (native Windows UIA tree, background non-hijacking actions, single-window crop screenshots, safety guards).",
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false
-    }
+      "Return the complete WinCUA v2.0 JavaScript API reference (Ultimate Mode, multi-agent shared daemon, UIA patterns, offline Chinese OCR, template image matching, COM zero-mouse Excel/CAD/Word lane, multi-monitor layout, and 8 app adapters).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
     name: "cua_run_code",
     description:
-      "Execute a multi-step async JavaScript batch script locally against Windows desktop apps via the pre-bound `cua` API (native UIA tree, silent background input without moving the physical cursor, single-window screenshots, lock-screen/concurrency/human-yield guards). Prefer batching inspect -> act -> verify in one call.",
+      "Execute a multi-step async JavaScript batch script against Windows desktop apps via the shared WinCUA v2.0 Daemon (`cua` API + persistent `state`). Supports Ultimate Mode (immune to user mouse until user clicks HUD Stop), FIFO multi-agent queuing, offline OCR, image matching, COM zero-mouse automation, and 8 desktop app adapters.",
     inputSchema: {
       type: "object",
       properties: {
-        code: {
-          type: "string",
-          description: "Async JavaScript body using global `cua` and persistent `state`. Use `return ...` to return structured results."
-        },
-        targetHwnd: {
-          type: "integer",
-          description: "Optional primary target window handle (HWND) to pre-arm the human-touch yield monitor."
-        },
-        timeoutMs: {
-          type: "integer",
-          description: "Execution timeout in milliseconds (default 30000, max 120000)."
-        },
-        final: {
-          type: "boolean",
-          description: "Set true on the final step of a workflow to fade out the rainbow glow HUD immediately (360ms). Default false keeps a gentle 4.5s standby glow for seamless multi-turn / popup follow-up."
-        },
-        standbyMs: {
-          type: "integer",
-          description: "Optional override for post-batch standby glow duration in ms (0..30000)."
-        }
+        code: { type: "string", description: "Async JavaScript body using global `cua` and persistent `state`. Use `return ...` for structured output." },
+        targetHwnd: { type: "integer", description: "Optional primary target window handle (HWND)." },
+        timeoutMs: { type: "integer", description: "Execution timeout in milliseconds (default 30000, max 120000)." },
+        final: { type: "boolean", description: "Set true on the final step to fade out the HUD immediately (360ms)." },
+        standbyMs: { type: "integer", description: "Optional override for post-batch standby glow duration in ms (0..30000)." },
+        agentId: { type: "string", description: "Optional caller agent label shown on HUD island (auto-detected if omitted)." }
       },
       required: ["code"],
       additionalProperties: false
@@ -705,49 +1001,29 @@ const TOOLS = [
   },
   {
     name: "cua_reset",
-    description:
-      "Reset the persistent REPL `state` object, clear cached UIA control trees, and clear any paused HUMAN_INTERVENTION flag.",
-    inputSchema: {
-      type: "object",
-      properties: {},
-      additionalProperties: false
-    }
+    description: "Reset persistent REPL `state`, clear UIA caches, clear any paused/stopped flags, and release stale batch locks.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
     name: "cua_status",
-    description:
-      "Inspect persistent WinCuaDriver health, Windows lock-screen state, concurrency lock state, human-yield state, and authorized/blocked application lists.",
+    description: "Inspect shared WinCuaDaemon v2.0 health, Ultimate Mode state, admin elevation (`isElevated`), multi-agent queue status, monitors, and optionally visible windows.",
     inputSchema: {
       type: "object",
       properties: {
-        includeWindows: {
-          type: "boolean",
-          description: "If true, also include a summary of currently visible top-level windows."
-        }
+        includeWindows: { type: "boolean", description: "If true, also include visible top-level windows." }
       },
       additionalProperties: false
     }
   },
   {
     name: "cua_authorize",
-    description:
-      "Grant or revoke write-operation authorization for a Windows process name (e.g. 'notepad.exe'). Hard security blocklist processes can never be authorized.",
+    description: "Grant or revoke write-operation authorization for a Windows process name (e.g. 'notepad.exe' or 'acad').",
     inputSchema: {
       type: "object",
       properties: {
-        processName: {
-          type: "string",
-          description: "Executable or process name, e.g. 'notepad.exe' or 'acad'."
-        },
-        scope: {
-          type: "string",
-          enum: ["session", "persistent"],
-          description: "'session' lasts until driver restart; 'persistent' is saved in state/policy.json."
-        },
-        allow: {
-          type: "boolean",
-          description: "True to authorize (default), false to revoke."
-        }
+        processName: { type: "string", description: "Executable or process name." },
+        scope: { type: "string", enum: ["session", "persistent"], description: "'session' or 'persistent'." },
+        allow: { type: "boolean", description: "True to authorize (default), false to revoke." }
       },
       required: ["processName"],
       additionalProperties: false
@@ -772,7 +1048,7 @@ async function handleToolCall(name, args) {
 
       case "cua_status": {
         const status = await driver.call("status", {});
-        const out = { ok: true, mcpPid: process.pid, batchRunning, ...status };
+        const out = { ok: true, mcpPid: process.pid, agentId: detectedAgentId, ...status };
         if (args?.includeWindows) {
           out.windows = await driver.call("list_windows", { includeMinimized: false });
         }
@@ -797,24 +1073,18 @@ async function handleToolCall(name, args) {
   } catch (err) {
     return {
       isError: true,
-      content: [
-        {
-          type: "text",
-          text: safeSerialize({
-            ok: false,
-            error: {
-              code: err?.code || "TOOL_ERROR",
-              message: err?.message || String(err),
-              details: err?.details ?? undefined
-            }
-          })
-        }
-      ]
+      content: [{
+        type: "text",
+        text: safeSerialize({
+          ok: false,
+          error: { code: err?.code || "TOOL_ERROR", message: err?.message || String(err), details: err?.details ?? undefined }
+        })
+      }]
     };
   }
 }
 
-// --- Dual-mode MCP stdio transport (newline-delimited JSON & Content-Length framing) ---
+// --- Dual-mode MCP stdio transport (NDJSON & Content-Length framing) ---
 let transportMode = "ndjson";
 
 function sendMessage(msg) {
@@ -835,6 +1105,9 @@ async function handleRpc(req) {
   try {
     if (method === "initialize") {
       const clientVersion = typeof params?.protocolVersion === "string" ? params.protocolVersion : "2024-11-05";
+      if (!process.env.WINCUA_AGENT_ID && typeof params?.clientInfo?.name === "string" && params.clientInfo.name.trim()) {
+        detectedAgentId = params.clientInfo.name.trim().slice(0, 24);
+      }
       if (hasId) {
         sendMessage({
           jsonrpc: "2.0",
@@ -842,52 +1115,26 @@ async function handleRpc(req) {
           result: {
             protocolVersion: clientVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: "win-cua", version: "1.2.1" }
+            serverInfo: { name: "win-cua", version: "2.0.0" }
           }
         });
       }
       return;
     }
 
-    if (method === "notifications/initialized" || method === "notifications/cancelled") {
-      return;
-    }
-
-    if (method === "ping") {
-      if (hasId) sendMessage({ jsonrpc: "2.0", id, result: {} });
-      return;
-    }
-
-    if (method === "tools/list") {
-      if (hasId) sendMessage({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
-      return;
-    }
+    if (method === "notifications/initialized" || method === "notifications/cancelled") return;
+    if (method === "ping") { if (hasId) sendMessage({ jsonrpc: "2.0", id, result: {} }); return; }
+    if (method === "tools/list") { if (hasId) sendMessage({ jsonrpc: "2.0", id, result: { tools: TOOLS } }); return; }
 
     if (method === "tools/call") {
-      const toolName = params?.name;
-      const toolArgs = params?.arguments || {};
-      const toolRes = await handleToolCall(toolName, toolArgs);
-      if (hasId) {
-        sendMessage({ jsonrpc: "2.0", id, result: toolRes });
-      }
+      const toolRes = await handleToolCall(params?.name, params?.arguments || {});
+      if (hasId) sendMessage({ jsonrpc: "2.0", id, result: toolRes });
       return;
     }
 
-    if (hasId) {
-      sendMessage({
-        jsonrpc: "2.0",
-        id,
-        error: { code: -32601, message: `Method not found: ${method}` }
-      });
-    }
+    if (hasId) sendMessage({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });
   } catch (err) {
-    if (hasId) {
-      sendMessage({
-        jsonrpc: "2.0",
-        id,
-        error: { code: -32000, message: err?.message || String(err) }
-      });
-    }
+    if (hasId) sendMessage({ jsonrpc: "2.0", id, error: { code: -32000, message: err?.message || String(err) } });
   }
 }
 
@@ -895,17 +1142,13 @@ let inBuf = Buffer.alloc(0);
 
 function drainBuffer() {
   while (inBuf.length > 0) {
-    // Trim leading CR/LF whitespace
     let start = 0;
-    while (start < inBuf.length && (inBuf[start] === 0x0d || inBuf[start] === 0x0a || inBuf[start] === 0x20 || inBuf[start] === 0x09)) {
-      start++;
-    }
+    while (start < inBuf.length && (inBuf[start] === 0x0d || inBuf[start] === 0x0a || inBuf[start] === 0x20 || inBuf[start] === 0x09)) start++;
     if (start > 0) {
       inBuf = inBuf.subarray(start);
       if (inBuf.length === 0) break;
     }
 
-    // Check for Content-Length framing
     const prefix = inBuf.subarray(0, Math.min(inBuf.length, 24)).toString("ascii");
     if (/^Content-Length:/i.test(prefix)) {
       transportMode = "lsp";
@@ -913,30 +1156,22 @@ function drainBuffer() {
       if (headerEnd === -1) break;
       const headerStr = inBuf.subarray(0, headerEnd).toString("ascii");
       const m = headerStr.match(/Content-Length:\s*(\d+)/i);
-      if (!m) {
-        inBuf = inBuf.subarray(headerEnd + 4);
-        continue;
-      }
+      if (!m) { inBuf = inBuf.subarray(headerEnd + 4); continue; }
       const len = Number.parseInt(m[1], 10);
       const total = headerEnd + 4 + len;
       if (inBuf.length < total) break;
       const jsonStr = inBuf.subarray(headerEnd + 4, total).toString("utf8");
       inBuf = inBuf.subarray(total);
-      try {
-        handleRpc(JSON.parse(jsonStr));
-      } catch {}
+      try { handleRpc(JSON.parse(jsonStr)); } catch {}
       continue;
     }
 
-    // Newline-delimited JSON
     const nl = inBuf.indexOf(0x0a);
     if (nl === -1) break;
     const line = inBuf.subarray(0, nl).toString("utf8").trim();
     inBuf = inBuf.subarray(nl + 1);
     if (!line) continue;
-    try {
-      handleRpc(JSON.parse(line));
-    } catch {}
+    try { handleRpc(JSON.parse(line)); } catch {}
   }
 }
 
@@ -945,17 +1180,13 @@ process.stdin.on("data", (chunk) => {
   drainBuffer();
 });
 
-process.stdin.on("end", () => {
-  driver.shutdown();
+function cleanupAndExit() {
+  ocr.shutdown();
+  com.shutdown();
+  driver.disconnect(); // NOTE: disconnect only — keep shared WinCuaDaemon alive for other agents!
   process.exit(0);
-});
+}
 
-process.on("SIGINT", () => {
-  driver.shutdown();
-  process.exit(0);
-});
-
-process.on("SIGTERM", () => {
-  driver.shutdown();
-  process.exit(0);
-});
+process.stdin.on("end", cleanupAndExit);
+process.on("SIGINT", cleanupAndExit);
+process.on("SIGTERM", cleanupAndExit);

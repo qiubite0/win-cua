@@ -1,10 +1,11 @@
-# WinCUA 常驻桌面控制路由规则
+# WinCUA v2.0 终极多 Agent 桌面总线路由规则
 
-当需要读取或自动化操作本机 Windows 桌面软件窗口时：
-1. **优先使用 `win-cua` MCP 工具**（`cua_run_code` / `cua_status` / `cua_authorize`），不抢物理鼠标、不截全屏。
-2. **三步高效范式**：
-   - 先读原生 UIA 控件树（`win.tree()`）按 `#id` 或选择器定位，不猜坐标；
-   - 把查找、填写、点击、等待、回读校验合并进**单次 `cua_run_code` 本地批量脚本**一次跑完；
-   - 点击可能弹出新窗/对话框的按钮时，优先用 `win.clickAndFollow(btn)` 或读取返回的 `appearedWindows` / `activeDialogs` 无缝继续控制新弹窗；
-   - 整件任务全部完成后，在最后一步调用 `cua.done()`（或传 `final: true`）让彩色极光流光立即优雅消散（中间轮次默认保持 4.5s 柔和衔接不闪灭）。
-3. **人性化视觉与软暂停**：操作期间会在目标窗外沿显示彩色渐变流光、操作涟漪留痕与底部极光灵动岛（支持随时点「暂停 / 继续 / 停止」或按 `Ctrl+Alt+Pause` 急停）；遇到 `USER_STOPPED` 或 `BUSY_CONCURRENT` 时停手并如实汇报。
+当需要读取、启动或自动化操控本机 Windows 桌面软件窗口时：
+1. **优先使用 `win-cua` v2.0 MCP 工具**（`cua_run_code` / `cua_status` / `cua_authorize`），支持多 Agent 共享常驻守护总线 `WinCuaDaemon_v2` 自动 FIFO 排队。
+2. **默认终极模式（鼠标零干扰）**：执行期间用户鼠标与主屏办公不受影响亦不打断 CUA，仅用户点击灵动岛红色 **「⏹ 终止」** 或 `Ctrl+Alt+Pause` 才立即中止（遇 `USER_STOPPED` 立刻停手汇报）；适合双屏协作时用 `win.moveToMonitor(1)` 将目标窗移至副屏安静执行。
+3. **四级精准操控优先级**：
+   - **L0 COM 直连**：操作已打开的 Excel/AutoCAD/Word/WPS 优先走 `cua.com.*` 零鼠标通道；
+   - **L1 内置 8 大适配器**：`cua.apps.{fileDialog,cad,revit,wechat,excel,explorer,browser,word}`（微信发消息/发文件必须经用户确认并显式传 `confirm: true`）；
+   - **L2 原生 UIA + 零污染剪贴板**：`win.tree()` + `toggle/select/expand/pasteText/pasteFiles/drag/contextMenu` 合并进单次 `cua_run_code` 批脚本；
+   - **L3 视觉兜底**：自绘文字用 `win.ocr/findText/clickText`，纯图标用 `win.findImage/clickImage`，加载等待用 `win.waitVisualStable`。
+4. **弹窗续控与收工**：点弹窗按钮用 `win.clickAndFollow(btn)`；全部结束时调 `cua.done()`（或 `final: true`）360ms 消散极光流光。
