@@ -664,17 +664,28 @@ namespace WinCuaDriver
             return (false, null);
         }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, (string Name, long ExpireTick)> _pidNameCache = new();
+
         public static string GetProcessNameForWindow(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero) return string.Empty;
             GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == 0) return string.Empty;
+            long now = Environment.TickCount64;
+            if (_pidNameCache.TryGetValue(pid, out var cached) && now < cached.ExpireTick)
+            {
+                return cached.Name;
+            }
+            string resolved;
             try
             {
                 using var proc = Process.GetProcessById((int)pid);
-                return NormalizeProcessName(proc.ProcessName);
+                resolved = NormalizeProcessName(proc.ProcessName);
             }
-            catch { return $"pid-{pid}.exe"; }
+            catch { resolved = $"pid-{pid}.exe"; }
+            if (_pidNameCache.Count > 256) _pidNameCache.Clear();
+            _pidNameCache[pid] = (resolved, now + 5000);
+            return resolved;
         }
 
         public static IntPtr GetRootWindow(IntPtr hwnd)

@@ -218,8 +218,76 @@ export function buildAppAdapters(cua) {
     }
   };
 
-  // 3. Autodesk Revit 2018-2024 Desktop Dialog & Ribbon Companion Adapter
+  // 3. Autodesk Revit 2018-2026 Desktop Dialog, AutoPilot & Ribbon Companion Adapter
   const revit = {
+    /**
+     * Build portable, bilingual (CN + EN) safe AutoPilot rules for Revit non-destructive dialogs.
+     * Never clicks destructive Save/Delete confirmations.
+     */
+    buildSafeAutoDismissRules(opts = {}) {
+      const ttlMs = typeof opts.ttlMs === "number" ? opts.ttlMs : 600000;
+      const rules = [
+        {
+          id: "revit-rename-views-no",
+          process: "revit",
+          bodyRegex: "是否重命名相应视图|rename corresponding views",
+          buttonRegex: "^(否|No)$",
+          action: "clickButton",
+          ttlMs
+        },
+        {
+          id: "revit-safe-warnings-ok",
+          process: "revit",
+          bodyRegex: "几何图元的范围超过|1E9|exceeds.*limits|无法使图元保持连接|keep elements joined|可以忽略|can be ignored|模型正在升级|upgrading|缺少第三方更新程序|missing third-party updater",
+          buttonRegex: "^(确定|关闭|忽略|继续|OK|Close|Ignore|Continue)$",
+          action: "clickButton",
+          ttlMs
+        },
+        {
+          id: "revit-family-overwrite",
+          process: "revit",
+          bodyRegex: "族.*已存在|覆盖现有版本|already exists|overwrite the existing version",
+          buttonRegex: "^(覆盖现有版本|覆盖现有版本及其参数值|Overwrite the existing version|确定|OK)$",
+          action: "clickButton",
+          ttlMs
+        }
+      ];
+      if (opts.includeThirdPartyPopups !== false) {
+        rules.push(
+          {
+            id: "revit-cn-thirdparty-warn",
+            process: "revit",
+            bodyRegex: "HWSSO\\.UI\\.WranningWindow|此文件会导致建模大师无法正常使用|发现高风险文件|wranningwindow\\.xaml",
+            action: "close",
+            ttlMs
+          },
+          {
+            id: "pmsoft-welcome-ad",
+            process: "pmsoft.welcome",
+            titleRegex: "品茗软件",
+            action: "close",
+            ttlMs
+          }
+        );
+      }
+      if (Array.isArray(opts.extraRules) && opts.extraRules.length) {
+        rules.push(...opts.extraRules);
+      }
+      return rules;
+    },
+
+    armSafeAutoDismiss(opts = {}) {
+      const rules = revit.buildSafeAutoDismissRules(opts);
+      return cua.autopilot.arm(rules, {
+        replace: Boolean(opts.replace),
+        sweepExisting: opts.sweepExisting !== false,
+        ttlMs: opts.ttlMs ?? 600000
+      });
+    },
+
+    disarmAutoDismiss: (ruleId = null) => cua.autopilot.disarm(ruleId),
+    autoDismissHistory: (clear = false) => cua.autopilot.history(clear),
+
     async attach(opts = {}) {
       const found = await firstMatchingWindow(cua, ["Revit"], opts.titleContains || null);
       if (!found) throw new Error("No visible Autodesk Revit window found.");
@@ -229,32 +297,57 @@ export function buildAppAdapters(cua) {
         meta,
         win,
         getDialogs: () => win.dialogs(),
+        armSafeAutoDismiss: (armOpts = {}) => revit.armSafeAutoDismiss(armOpts),
+        disarmAutoDismiss: (ruleId = null) => revit.disarmAutoDismiss(ruleId),
+        autoDismissHistory: (clear = false) => revit.autoDismissHistory(clear),
 
-        async dismissWarning(preferButtonRegex = /^(关闭|确定|忽略|取消|是|Close|OK|Ignore|Cancel|Yes)$/i) {
+        async inspectDialog() {
+          const dlgs = await win.dialogs();
+          if (!dlgs || !dlgs.length) return { ok: true, hasDialog: false, dialog: null };
+          const dWin = cua.getWindow(dlgs[0].hwnd);
+          const detail = await dWin.inspectDialog();
+          return { ok: true, hasDialog: true, dialog: detail, window: dWin };
+        },
+
+        async dismissWarning(preferButtonRegex = /^(关闭|确定|忽略|继续|是|取消|Close|OK|Ignore|Continue|Yes|Cancel)$/i, dismissOpts = {}) {
           const dlgs = await win.dialogs();
           if (!dlgs || !dlgs.length) return { ok: true, dismissed: false, reason: "no_active_dialog" };
           const dWin = cua.getWindow(dlgs[0].hwnd);
-          await dWin.tree({ interactiveOnly: true });
-          const btns = await dWin.find({ role: "Button" });
-          const re = preferButtonRegex instanceof RegExp ? preferButtonRegex : new RegExp(String(preferButtonRegex), "i");
-          const target = btns.find((b) => re.test((b.name || "").trim())) || btns[0];
-          if (!target) throw new Error(`Revit dialog '${dlgs[0].title}' has no clickable Button nodes.`);
-          await dWin.click(target.id);
-          return { ok: true, dismissed: true, dialogTitle: dlgs[0].title, clickedButton: target.name };
+          const res = await dWin.clickDialogButton(preferButtonRegex, {
+            fallbackFirst: dismissOpts.fallbackFirst !== false
+          });
+          return { ok: true, dismissed: true, ...res };
+        },
+
+        async dismissAllWarnings(allOpts = {}) {
+          const maxCount = Math.max(1, Number(allOpts.maxCount) || 12);
+          const settleMs = Math.max(20, Number(allOpts.settleMs) || 60);
+          const regex = allOpts.preferButtonRegex || /^(关闭|确定|忽略|继续|是|Close|OK|Ignore|Continue|Yes)$/i;
+          const dismissed = [];
+
+          for (let i = 0; i < maxCount; i++) {
+            const dlgs = await win.dialogs();
+            if (!dlgs || !dlgs.length) break;
+            const dWin = cua.getWindow(dlgs[0].hwnd);
+            const res = await dWin.clickDialogButton(regex, { fallbackFirst: Boolean(allOpts.fallbackFirst) });
+            dismissed.push(res);
+            await cua.sleep(settleMs);
+          }
+          return { ok: true, count: dismissed.length, dismissed };
         },
 
         async openFile(filePath) {
           await win.keys("Ctrl+O");
-          await cua.sleep(350);
+          await cua.sleep(220);
           return fileDialog.selectFile(filePath, { ownerWin: win });
         },
 
         async clickRibbonTab(tabName) {
-          await win.tree({ maxDepth: 6, maxNodes: 350, interactiveOnly: true });
+          await win.tree({ maxDepth: 5, maxNodes: 250, interactiveOnly: true, budgetMs: 1200 });
           const tabs = await win.find({ role: "TabItem", nameContains: tabName });
           if (tabs.length) {
             await win.select(tabs[0].id);
-            return { ok: true, method: "UIA.TabItem", tabName: tabs[0].name };
+            return { ok: true, method: "UIA3.TabItem", tabName: tabs[0].name };
           }
           const info = await win.info();
           const hit = await win.clickText(tabName, { region: { x: 0, y: 0, width: info.rect.width, height: Math.min(180, info.rect.height) } });

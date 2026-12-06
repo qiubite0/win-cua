@@ -30,6 +30,282 @@ namespace WinCuaDriver
             return GetWindowRect(hwnd, out rect);
         }
 
+        public static bool IsWindowCloaked(IntPtr hwnd)
+        {
+            try
+            {
+                int cloaked = 0;
+                int hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out cloaked, sizeof(int));
+                return hr == 0 && cloaked != 0;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Filters out offscreen-parked MFC/Revit ghost windows (e.g. Revit "族" parked at x=10000,y=10000).
+        /// </summary>
+        public static bool IsRectOnVirtualScreen(RECT r)
+        {
+            int w = r.Right - r.Left;
+            int h = r.Bottom - r.Top;
+            if (w <= 0 || h <= 0) return false;
+            var vs = System.Windows.Forms.SystemInformation.VirtualScreen;
+            int pad = 80;
+            return r.Right > vs.Left - pad && r.Left < vs.Right + pad &&
+                   r.Bottom > vs.Top - pad && r.Top < vs.Bottom + pad;
+        }
+
+        public static bool IsWindowOnVirtualScreen(IntPtr hwnd, out RECT rect)
+        {
+            if (!GetWindowRect(hwnd, out rect)) return false;
+            return IsRectOnVirtualScreen(rect);
+        }
+
+        /// <summary>
+        /// O(1) Win32 kernel lookup for the active modal/owned popup blocking a top-level window (0.01ms).
+        /// </summary>
+        public static IntPtr GetActivePopupWindow(IntPtr ownerHwnd)
+        {
+            if (ownerHwnd == IntPtr.Zero || !IsWindow(ownerHwnd)) return IntPtr.Zero;
+            var popup = GetLastActivePopup(ownerHwnd);
+            if (popup == IntPtr.Zero || popup == ownerHwnd) return IntPtr.Zero;
+            if (!IsWindowVisible(popup) || IsIconic(popup) || IsWindowCloaked(popup)) return IntPtr.Zero;
+            if (!IsWindowOnVirtualScreen(popup, out var rect)) return IntPtr.Zero;
+            if (rect.Right - rect.Left < 40 || rect.Bottom - rect.Top < 25) return IntPtr.Zero;
+            return popup;
+        }
+
+        public static string GetWindowTextTimeout(IntPtr hwnd, uint timeoutMs = 40)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return string.Empty;
+            if (SendMessageTimeout(hwnd, WM_GETTEXTLENGTH, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, timeoutMs, out var lenPtr) == IntPtr.Zero)
+                return string.Empty;
+            int len = (int)lenPtr.ToInt64();
+            if (len <= 0 || len > 500000) return string.Empty;
+            var sb = new StringBuilder(len + 2);
+            if (SendMessageTimeoutStrOut(hwnd, WM_GETTEXT, (IntPtr)sb.Capacity, sb, SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, timeoutMs, out _) == IntPtr.Zero)
+                return string.Empty;
+            return sb.ToString();
+        }
+
+        public static string GetWindowTitleFast(IntPtr hwnd)
+        {
+            int len = GetWindowTextLengthW(hwnd);
+            if (len <= 0) return string.Empty;
+            var sb = new StringBuilder(len + 2);
+            GetWindowTextW(hwnd, sb, sb.Capacity);
+            return sb.ToString();
+        }
+
+        public static string GetWindowClassFast(IntPtr hwnd)
+        {
+            var sb = new StringBuilder(256);
+            GetClassNameW(hwnd, sb, sb.Capacity);
+            return sb.ToString();
+        }
+
+        public sealed class Win32DialogControl
+        {
+            public long NativeHwnd { get; set; }
+            public int CtrlId { get; set; }
+            public string Role { get; set; } = string.Empty;
+            public string Name { get; set; } = string.Empty;
+            public string RawText { get; set; } = string.Empty;
+            public string ClassName { get; set; } = string.Empty;
+            public bool IsEnabled { get; set; }
+            public bool IsDefault { get; set; }
+            public string? ToggleState { get; set; }
+            public NodeRect Rect { get; set; } = new NodeRect();
+        }
+
+        public sealed class Win32DialogInspection
+        {
+            public long Hwnd { get; set; }
+            public long OwnerHwnd { get; set; }
+            public string ProcessName { get; set; } = string.Empty;
+            public string Title { get; set; } = string.Empty;
+            public string ClassName { get; set; } = string.Empty;
+            public bool IsModalBlocking { get; set; }
+            public bool HasDirectUiHost { get; set; }
+            public bool HasWpfOrWebHost { get; set; }
+            public List<string> Texts { get; } = new List<string>();
+            public List<Win32DialogControl> Controls { get; } = new List<Win32DialogControl>();
+            public RECT WindowRect { get; set; }
+        }
+
+        private static string CleanMnemonic(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return string.Empty;
+            var s = raw.Replace("&&", "\u0001").Replace("&", "").Replace("\u0001", "&");
+            return s.Trim();
+        }
+
+        /// <summary>
+        /// Sub-millisecond pure Win32 dialog inspector (zero UIA, zero COM IPC).
+        /// Extracts title, message text, buttons, checkboxes, edits & ctrlIds for #32770 / MFC / WinForms dialogs.
+        /// </summary>
+        public static Win32DialogInspection InspectWin32DialogFast(IntPtr dialogHwnd, int maxChildren = 128)
+        {
+            GetWindowRect(dialogHwnd, out var wRect);
+            var owner = GetWindow(dialogHwnd, GW_OWNER);
+            var cls = GetWindowClassFast(dialogHwnd);
+            var info = new Win32DialogInspection
+            {
+                Hwnd = dialogHwnd.ToInt64(),
+                OwnerHwnd = owner.ToInt64(),
+                ProcessName = SafetyGuard.GetProcessNameForWindow(dialogHwnd),
+                Title = GetWindowTitleFast(dialogHwnd),
+                ClassName = cls,
+                IsModalBlocking = owner != IntPtr.Zero && !IsWindowEnabled(owner),
+                HasWpfOrWebHost = cls.StartsWith("HwndWrapper[", StringComparison.OrdinalIgnoreCase) ||
+                                  cls.StartsWith("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase) ||
+                                  cls.StartsWith("Qt5", StringComparison.OrdinalIgnoreCase),
+                WindowRect = wRect
+            };
+
+            var seenText = new HashSet<string>(StringComparer.Ordinal);
+            int visited = 0;
+
+            EnumChildWindows(dialogHwnd, (child, _) =>
+            {
+                if (++visited > maxChildren) return false;
+                if (!IsWindowVisible(child)) return true;
+
+                var cCls = GetWindowClassFast(child);
+                if (string.Equals(cCls, "DirectUIHWND", StringComparison.OrdinalIgnoreCase))
+                {
+                    info.HasDirectUiHost = true;
+                    return true;
+                }
+                if (cCls.StartsWith("HwndWrapper[", StringComparison.OrdinalIgnoreCase) ||
+                    cCls.StartsWith("Chrome_RenderWidgetHost", StringComparison.OrdinalIgnoreCase))
+                {
+                    info.HasWpfOrWebHost = true;
+                }
+
+                GetWindowRect(child, out var cr);
+                int cw = Math.Max(0, cr.Right - cr.Left);
+                int ch = Math.Max(0, cr.Bottom - cr.Top);
+                if (cw == 0 || ch == 0) return true;
+
+                int style = GetWindowLongW(child, GWL_STYLE);
+                int ctrlId = GetDlgCtrlID(child);
+                bool enabled = IsWindowEnabled(child);
+                string rawText = GetWindowTextFast(child);
+                if (string.IsNullOrEmpty(rawText) && (cCls.Contains("Edit", StringComparison.OrdinalIgnoreCase) || cCls.Contains("RichEdit", StringComparison.OrdinalIgnoreCase)))
+                {
+                    rawText = GetWindowTextTimeout(child, 25);
+                }
+
+                var rect = new NodeRect
+                {
+                    X = cr.Left - wRect.Left,
+                    Y = cr.Top - wRect.Top,
+                    Width = cw,
+                    Height = ch
+                };
+
+                string lowerCls = cCls.ToLowerInvariant();
+                if (lowerCls == "button" || lowerCls.Contains(".button."))
+                {
+                    int btnType = style & BS_TYPEMASK;
+                    string role = "Button";
+                    string? tog = null;
+                    bool isDefault = btnType == BS_DEFPUSHBUTTON || btnType == BS_DEFSPLITBUTTON || btnType == BS_DEFCOMMANDLINK;
+                    if (btnType == BS_GROUPBOX)
+                    {
+                        var gt = CleanMnemonic(rawText);
+                        if (!string.IsNullOrEmpty(gt) && seenText.Add(gt)) info.Texts.Add(gt);
+                        return true;
+                    }
+                    if (btnType == BS_CHECKBOX || btnType == BS_AUTOCHECKBOX || btnType == BS_3STATE || btnType == BS_AUTO3STATE)
+                    {
+                        role = "CheckBox";
+                        if (SendMessageTimeout(child, BM_GETCHECK, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 25, out var chk) != IntPtr.Zero)
+                        {
+                            int cv = (int)chk.ToInt64();
+                            tog = cv == 1 ? "On" : cv == 2 ? "Indeterminate" : "Off";
+                        }
+                    }
+                    else if (btnType == BS_RADIOBUTTON || btnType == BS_AUTORADIOBUTTON)
+                    {
+                        role = "RadioButton";
+                        if (SendMessageTimeout(child, BM_GETCHECK, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 25, out var chk) != IntPtr.Zero)
+                        {
+                            tog = ((int)chk.ToInt64()) == 1 ? "On" : "Off";
+                        }
+                    }
+
+                    info.Controls.Add(new Win32DialogControl
+                    {
+                        NativeHwnd = child.ToInt64(),
+                        CtrlId = ctrlId,
+                        Role = role,
+                        Name = CleanMnemonic(rawText),
+                        RawText = rawText,
+                        ClassName = cCls,
+                        IsEnabled = enabled,
+                        IsDefault = isDefault,
+                        ToggleState = tog,
+                        Rect = rect
+                    });
+                }
+                else if (lowerCls == "static" || lowerCls.Contains(".static.") || lowerCls == "syslink")
+                {
+                    var txt = rawText.Trim();
+                    if (!string.IsNullOrEmpty(txt) && seenText.Add(txt))
+                    {
+                        info.Texts.Add(txt);
+                    }
+                }
+                else if (lowerCls == "edit" || lowerCls.Contains(".edit.") || lowerCls.StartsWith("richedit"))
+                {
+                    bool readOnly = (style & ES_READONLY) != 0;
+                    if (readOnly && !string.IsNullOrWhiteSpace(rawText))
+                    {
+                        var txt = rawText.Trim();
+                        if (seenText.Add(txt)) info.Texts.Add(txt);
+                    }
+                    info.Controls.Add(new Win32DialogControl
+                    {
+                        NativeHwnd = child.ToInt64(),
+                        CtrlId = ctrlId,
+                        Role = "Edit",
+                        Name = readOnly ? "" : rawText,
+                        RawText = rawText,
+                        ClassName = cCls,
+                        IsEnabled = enabled,
+                        Rect = rect
+                    });
+                }
+                else if (lowerCls == "combobox" || lowerCls.Contains(".combobox."))
+                {
+                    info.Controls.Add(new Win32DialogControl
+                    {
+                        NativeHwnd = child.ToInt64(),
+                        CtrlId = ctrlId,
+                        Role = "ComboBox",
+                        Name = rawText.Trim(),
+                        RawText = rawText,
+                        ClassName = cCls,
+                        IsEnabled = enabled,
+                        Rect = rect
+                    });
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            return info;
+        }
+
+        private static string GetWindowTextFast(IntPtr hwnd)
+        {
+            // GetWindowText works across processes for top-level titles; for child controls use quick timeout WM_GETTEXT
+            var parent = GetParent(hwnd);
+            if (parent == IntPtr.Zero) return GetWindowTitleFast(hwnd);
+            return GetWindowTextTimeout(hwnd, 25);
+        }
+
         public static IntPtr ResolveChildAtWindowRelativePoint(IntPtr rootHwnd, int relX, int relY, out int childClientX, out int childClientY)
         {
             GetWindowRect(rootHwnd, out var wRect);
@@ -57,11 +333,30 @@ namespace WinCuaDriver
             return current;
         }
 
+        /// <summary>
+        /// Zero-block, zero-activation background button click (<0.1ms).
+        /// Uses PostMessage(WM_COMMAND, BN_CLICKED) for standard dialog/MFC controls so modal Revit regeneration never stalls 500ms.
+        /// </summary>
         public static bool BackgroundButtonClick(IntPtr controlHwnd)
         {
             if (controlHwnd == IntPtr.Zero || !IsWindow(controlHwnd)) return false;
-            var res = SendMessageTimeout(controlHwnd, BM_CLICK, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 500, out _);
-            return res != IntPtr.Zero;
+            var parent = GetParent(controlHwnd);
+            int ctrlId = GetDlgCtrlID(controlHwnd);
+            if (parent != IntPtr.Zero && ctrlId > 0)
+            {
+                var wParam = new IntPtr(((BN_CLICKED << 16) & unchecked((int)0xFFFF0000)) | (ctrlId & 0xFFFF));
+                if (PostMessage(parent, WM_COMMAND, wParam, controlHwnd))
+                {
+                    return true;
+                }
+            }
+            return PostMessage(controlHwnd, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        public static bool PostDialogCommand(IntPtr dialogHwnd, int commandId)
+        {
+            if (dialogHwnd == IntPtr.Zero || !IsWindow(dialogHwnd) || commandId <= 0) return false;
+            return PostMessage(dialogHwnd, WM_COMMAND, new IntPtr(commandId & 0xFFFF), IntPtr.Zero);
         }
 
         public static bool BackgroundListBoxSelectByText(IntPtr listHwnd, string itemText)
@@ -1225,8 +1520,28 @@ namespace WinCuaDriver
         private const uint CWP_SKIPTRANSPARENT = 0x0004;
         private const uint PW_RENDERFULLCONTENT = 0x00000002;
         private const uint SMTO_ABORTIFHUNG = 0x0002;
+        private const uint SMTO_ERRORONEXIT = 0x0020;
+        private const int DWMWA_CLOAKED = 14;
+        private const uint GW_OWNER = 4;
+        private const int GWL_STYLE = -16;
+        private const int BN_CLICKED = 0;
 
+        private const uint WM_GETTEXT = 0x000D;
+        private const uint WM_GETTEXTLENGTH = 0x000E;
+        private const uint BM_GETCHECK = 0x00F0;
         private const uint BM_CLICK = 0x00F5;
+        private const int BS_TYPEMASK = 0x000F;
+        private const int BS_DEFPUSHBUTTON = 0x0001;
+        private const int BS_CHECKBOX = 0x0002;
+        private const int BS_AUTOCHECKBOX = 0x0003;
+        private const int BS_RADIOBUTTON = 0x0004;
+        private const int BS_3STATE = 0x0005;
+        private const int BS_AUTO3STATE = 0x0006;
+        private const int BS_GROUPBOX = 0x0007;
+        private const int BS_AUTORADIOBUTTON = 0x0009;
+        private const int BS_DEFSPLITBUTTON = 0x000D;
+        private const int BS_DEFCOMMANDLINK = 0x000F;
+        private const int ES_READONLY = 0x0800;
         private const uint LB_SETCURSEL = 0x0186;
         private const uint LB_FINDSTRINGEXACT = 0x01A2;
         private const int LBN_SELCHANGE = 1;
@@ -1374,6 +1689,38 @@ namespace WinCuaDriver
 
         [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessageTimeoutStr(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessageTimeoutStrOut(IntPtr hWnd, uint Msg, IntPtr wParam, StringBuilder lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        private delegate bool EnumChildProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetLastActivePopup(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowEnabled(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowLongW(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowTextLengthW(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
         [DllImport("user32.dll")]
         private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);

@@ -1,50 +1,70 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="96" height="96" alt="WinCUA Logo" />
+<img src="assets/logo.svg" width="88" height="88" alt="WinCUA Logo" />
 
-# WinCUA v2.0
+# WinCUA v3.0
 
-**Windows 原生终极多 Agent 桌面总线（Computer Use MCP + CLI）**
-*终极模式鼠标零干扰 · 多 Agent 共享 FIFO 队列 · COM 零界面直连 · 离线中文 OCR + 模板找图 · 8 大桌面软件开箱即用*
+**事件驱动 · 原生 COM UIA 3.0 · 零 LLM 弹窗自动驾驶的 Windows 桌面总线（MCP + CLI）**
+*内核 `SetWinEventHook` 毫秒推送 · `DialogAutoPilot` 0–16 ms 自动消弹窗 · `CUIAutomation8` 硬超时防卡死 · 零第三方依赖跨机直跑*
 
-[![Version](https://img.shields.io/badge/Release-v2.0.0%20Ultimate-A855F7?style=flat-square)](https://github.com/qiubite0/win-cua/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows)](https://github.com/qiubite0/win-cua)
-[![Runtime](https://img.shields.io/badge/.NET-9.0%20Native%20Daemon-512BD4?style=flat-square&logo=dotnet)](https://github.com/qiubite0/win-cua)
+[![Version](https://img.shields.io/badge/Release-v3.0.0%20Event--Driven-10B981?style=flat-square)](https://github.com/qiubite0/win-cua/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows)](https://github.com/qiubite0/win-cua)
+[![Runtime](https://img.shields.io/badge/.NET-9.0%20COM%20UIA%203.0-512BD4?style=flat-square&logo=dotnet)](https://github.com/qiubite0/win-cua)
 [![Node](https://img.shields.io/badge/Node.js-18%2B%20Zero%20Deps-339933?style=flat-square&logo=nodedotjs)](https://github.com/qiubite0/win-cua)
 [![Agents](https://img.shields.io/badge/Multi--Agent-Antigravity%20%7C%20Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20CLI-0EA5E9?style=flat-square)](https://github.com/qiubite0/win-cua)
-[![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-A855F7?style=flat-square)](LICENSE)
 
-[**项目详情页**](https://qiubite0.github.io/win-cua/) · [**下载 v2.0.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**30 秒全生态安装**](#-30-秒全生态一键安装) · [**v2.0 API 文档**](server/api-reference.mjs)
+[**项目宣传主页**](https://qiubite0.github.io/win-cua/) · [**下载 v3.0.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**30 秒全生态安装**](#-30-秒全生态一键安装) · [**v3.0 API 文档**](server/api-reference.mjs)
+
+<br />
+
+<img src="assets/hero-v3.0.png" width="100%" alt="WinCUA v3.0 事件驱动 UIA 3.0 与零 LLM 弹窗自动驾驶架构总览" />
 
 </div>
 
 ---
 
-## 🚀 WinCUA v2.0 带来了什么？
+## 🔥 WinCUA v3.0 五大跨代突破
 
-从 v1.x 的单窗无感脚本引擎，**WinCUA v2.0** 全面进化为 **零第三方依赖（0 npm 包 + 0 NuGet 包）的 Windows 多 Agent 共享桌面总线**：
+传统 Computer Use（含轮询式 UIA 工具）在真实工程与办公场景下之所以慢，根源在于 **「80ms 轮询发现延迟 + 旧版 UIA 2.0 无边界扫树卡 15 秒 + 每次弹窗都要 LLM 往返思考 10–30 秒」**。
 
-### 1. ⚡ 终极模式（默认开启）—— 您的鼠标绝不打断 CUA，除非您点「终止」
-- **默认 `humanYieldMode: "ultimate"`**：彻底关闭鼠标碰触暂停与 450ms 打字等待，您在主屏正常回微信、画图、甩鼠标，CUA 照常全速推进。
-- **醒目红色「⏹ 终止」大按钮 + 全局急停**：底部极光灵动岛显示 `⚡ [agentId]` 状态与大号红色 **「⏹ 终止」** 按钮（外加全局热键 `Ctrl+Alt+Pause` 与终端命令 `wincua stop`），**唯一能停下它的只有您主动点终止**，且托盘右键可一键切回「柔和软暂停」。
-- **高权限原子防抖 + 双屏隔离工位**：管理员权限下瞬时物理点击自带微秒级 `BlockInput` 防抖并无损归还光标；支持 `cua.monitors()` + `win.moveToMonitor(1, "center")` 一键将目标窗放到副屏安静干活。
+**WinCUA v3.0** 从内核层、协议层到智能体自治层全面重构，保持 **0 npm 包 + 0 NuGet 包**，让任意 Windows 10/11 用户开箱即用：
 
-### 2. 🤖 多 Agent 原生共享守护总线（彻底干掉 `BUSY_CONCURRENT` 互撞）
-- **单实例常驻 `WinCuaDaemon_v2`**：监听本机 Named Pipe（`\\.\pipe\WinCuaDaemon_v2`）+ 回环鉴权 HTTP JSON-RPC（`http://127.0.0.1:17892`，随机 Bearer Token 仅存本机）。
-- **公平 FIFO 自动排队**：**Antigravity、Claude Code、Codex、Cursor、以及全局 `wincua` CLI** 可同时连接同一守护内核；读操作并发，批任务自动公平排队（灵动岛实时显示 `⚡ [claude-code] ... · 排队1`），客户端异常断开自动释放锁防死锁。
+### 1. ⚡ 内核 `SetWinEventHook` 零轮询推送 + O(1) `GetLastActivePopup`
+- 守护进程常驻 Windows 内核窗口事件监听（`EVENT_SYSTEM_DIALOGSTART` / `EVENT_OBJECT_SHOW` / `EVENT_OBJECT_DESTROY`，空闲 0% CPU），`waitDialog()` 与 `clickAndFollow()` 在弹窗创建同一毫秒（**`< 1 ms`**）唤醒，彻底告别 `80ms` 睡眠轮询。
+- 检测模态弹窗优先调 O(1) 内核 API `GetLastActivePopup`，叠加虚拟桌面边界校验与 `DWMWA_CLOAKED` 过滤，**100% 免疫 Revit `(10000, 10000)` 离屏 `"族"` 等幽灵窗劫持**。
 
-### 3. 🛡️ 穿透管理员窗口（UIPI）+ 进程全生命周期掌控
-- **高权限守护模式**：内置标准 UAC 提权计划任务脚本 [`scripts/Enable-AdminDaemon.ps1`](scripts/Enable-AdminDaemon.ps1)（一次授权，非管理员 Agent 亦可无缝通过 Named Pipe 操控管理员版 Revit / AutoCAD / 广联达 / 系统安装器）。
-- **进程管理 `cua.process.*`**：`launch` / `launchOrFocus` / `list` / `kill`，自动剥离 `ELECTRON_RUN_AS_NODE` 防止 Electron 桌面客户端秒退。
+### 2. 🤖 零 LLM 往返「弹窗自动驾驶仪 `DialogAutoPilot`」（25 秒 → 0–16 ms）
+- 通用本地规则引擎 `cua.autopilot.{arm, disarm, status, history}` 支持任意 Windows 软件（Revit / AutoCAD / Excel / 安装器 / ERP / 浏览器），按进程、标题正则、正文正则、按钮正则在本地 **0–16 ms** 静默消解弹窗，**0 次 LLM 往返、0 鼠标移动、0 焦点抢占**，并记录完整环形审计日志。
+- 内置中英双语安全护航预设 **`cua.apps.revit.armSafeAutoDismiss()`**（覆盖 1E9、无法保持连接、族覆盖、模型升级、重命名视图→否等非破坏性弹窗，**绝不误点保存/删除确认**），长耗时任务期间全程后台护航不卡死。
 
-### 4. 🔥 四级零干扰执行栈（COM → 8 大软件适配器 → UIA/零污染剪贴板 → 视觉兜底）
-- **L0 零鼠标 COM 直连（`cua.com.*`）**：直连已打开的 **Excel / AutoCAD / Word / WPS**，读写单元格公式、发 CAD 指令、读图层、导出 PDF，**连窗口都不用切、光标零移动**。
-- **L1 8 大高频桌面软件实战适配器（`cua.apps.*`）**：开箱即用，告别重复写选择器（详见下表）。
-- **L2 原生 UIA Pattern + 零污染剪贴板**：真实 `toggle(node, true/false)`（幂等开关）、`select`、`expand`、`collapse`、`setRange`、`drag`、`contextMenu`；原生 Win32 `OpenClipboard` + `OleFlushClipboard` + `WM_PASTE` 实现中文不丢字粘贴与 `CF_HDROP` 发文件，**自动备份并在粘贴后无损还原您的原有剪贴板**。
-- **L3 视觉识别全家桶**：
-  - **本机原生离线中英 OCR**：调用 Windows 内置 `Windows.Media.Ocr`（`zh-Hans-CN` + `en-US`）+ **2 倍 `Fant` 超分**与窗口坐标自动回算，`win.ocr()` / `win.findText()` / `win.clickText()` 攻克微信 4.x / CAD 画布 / WPS 自绘盲区；
-  - **纯 C# `LockBits` 模板找图**：`win.findImage(tplPng)` / `win.clickImage()` 精准命中无文字纯图标按钮；
-  - **画面稳定等待**：`win.waitVisualStable()` / `win.waitVisualChange()` 自动判定加载或渲染完成。
+### 3. 🚀 全面升维原生 COM UIA 3.0（`CUIAutomation8`）+ 零 UIA Win32 旁路
+- 弃用 2006 年旧版 `.NET System.Windows.Automation`（UIA 2.0），通过内置相对路径互操作库 [`driver/lib/Interop.UIAutomationClient.dll`](driver/lib/Interop.UIAutomationClient.dll) 零依赖直连系统原生 `UIAutomationCore.dll`（`CUIAutomation8` / `IUIAutomation2`），启用硬超时防死锁（`ConnectionTimeout=250ms`、`TransactionTimeout=1000ms`），无需安装 VS/SDK，其他用户开箱编译运行。
+- **双引擎分层**：`#32770` / MFC / WinForms 弹窗直走纯 Win32 `EnumChildWindows`（**`2 ms`** 读完全部提示正文与按钮）；`TaskDialog (DirectUIHWND)` / WPF 弹窗与巨型主窗走剪枝单包 `FindAllBuildCache` + 预算控制 `budgetMs`。
+
+### 4. 🎯 真·后台非阻塞点击梯队（彻底消除 500ms 模态超时）
+- 原生按钮点击改用异步 **`PostMessage(parent, WM_COMMAND, (BN_CLICKED << 16) | ctrlId, btnHwnd)`**（驱动实测 **`2 ms`**），后台无需激活窗口，绝不因 Revit/CAD 模态再生卡满 500ms 超时或误点后方界面。
+
+### 5. 📊 单次增量聚合观测（`win.state({ diffOnly: true })`）+ 终极多 Agent 共享总线
+- 借鉴并超越 `trycua/cua` 的 `get_window_state`：一次 RPC 返回窗口元数据 + 热弹窗 + 可交互控件树（开启 `diffOnly: true` 仅吐变化/新增控件，未变帧返回 **`0` 节点**，省 70–85% Token）。
+- 延续 v2.0 全部王牌能力：**终极模式默认开启**（鼠标绝不打断，仅点底部极光灵动岛大号红色 **「⏹ 终止」** 或 `Ctrl+Alt+Pause` 才停）、多 Agent 共享 `WinCuaDaemon_v2` FIFO 排队、UIPI 提权穿透、COM 零鼠标直连、2x 离线中文 OCR、纯 C# `LockBits` 找图与零污染剪贴板。
+
+---
+
+## 📊 v3.0 实测性能突破（Windows 11 · 活体 Revit 2018）
+
+<div align="center">
+<img src="assets/benchmark-v3.0.png" width="100%" alt="WinCUA v3.0 实测性能与 Revit 弹窗专项突破对比" />
+</div>
+
+| 实测场景 | 改造前 (v2.0 / 传统轮询) | **WinCUA v3.0 实测** | 突破亮点 |
+| :--- | ---: | ---: | :--- |
+| **连续 5 个真实 `#32770` 模态弹窗消解** | `~100,000 ms`（多轮 LLM） | **`316 ms` 总计（`0–16 ms`/个）** | **0 次 LLM 往返 · 100% 审计日志** |
+| **单弹窗读取 + 点击（`inspect` + `click`）** | `500–3,000+ ms`（全树+阻塞） | **`2 ms` 读 + `2 ms` 点** | **纯 Win32 旁路 + 异步 `WM_COMMAND`** |
+| **活体 Revit 2018 主窗交互控件扫描** | `15,115 ms`（UIA 2.0） | **`2,837 ms`** | **5.3× 提速 · 支持 `budgetMs` 控时** |
+| **Revit 离屏幽灵窗 `"族"` `(10000,10000)`** | 100% 劫持 `dialogs()` | **`0` 误报（`4 ms`）** | **虚拟桌面边界 + Cloaked 净化** |
+| **核心 6 步表单写入/勾选/点击合计** | `12,172 ms` | **`23 ms`** | **529× 提速 · 光标移动 `0 px`** |
+| **双 Agent 并发执行（Claude + Codex）** | 报错 `BUSY_CONCURRENT` | **`724 ms` FIFO 平滑串行** | **单实例共享守护总线 0 冲突** |
 
 ---
 
@@ -52,44 +72,14 @@
 
 | 适配器 | 覆盖软件 / 窗口 | 核心开箱即用能力 |
 | :--- | :--- | :--- |
-| **`cua.apps.fileDialog`** | 全软件 `#32770` 打开/保存框 | `selectFile(path)` / `saveAs(path)`：直填 `文件名(N)` 完整路径 + 自动确认覆盖，告别逐层翻目录 |
+| **`cua.apps.revit`** | Autodesk Revit 2018–2026 | **v3.0 全面升级**：`armSafeAutoDismiss()` 中英双语弹窗护航、`inspectDialog()`（`2ms`）、`dismissWarning()`、`dismissAllWarnings()`、`clickRibbonTab()` |
+| **`cua.apps.fileDialog`** | 全软件 `#32770` 打开/保存框 | `selectFile(path)` / `saveAs(path)`：直填完整路径 + 自动确认覆盖 |
 | **`cua.apps.cad`** | AutoCAD / 浩辰 / 中望 CAD | COM 零鼠标优先 + UIA/OCR 兜底：`info()`、`sendCommand()`、`runCommands()`、`readHistory()`、`openDwg()`、`saveAs()` |
-| **`cua.apps.revit`** | Autodesk Revit 2018–2024 | 外部弹窗协同：`getDialogs()`、`dismissWarning()`、`openFile()`、`clickRibbonTab()` |
-| **`cua.apps.wechat`** | 微信 3.x/4.x & 企业微信 | `searchChat()`、`readMessages()`、`sendText(..., { confirm })`、`sendFile(..., { confirm })`（**内置 `confirm: true` 防误发锁**） |
+| **`cua.apps.wechat`** | 微信 3.x/4.x & 企业微信 | `searchChat()`、`readMessages()`、`sendText(..., { confirm })`、`sendFile(..., { confirm })`（**强制 `confirm: true` 防误发锁**） |
 | **`cua.apps.excel`** | Microsoft Excel / WPS 表格 | COM 零鼠标优先 + TSV 剪贴板回退：`info()`、`gotoCell()`、`writeRange()`、`readRange()`、`exportPdf()`、`saveAs()` |
 | **`cua.apps.word`** | Microsoft Word / WPS 文字 | COM 直连读写：`info()`、`readText()`、`appendText()`、`exportPdf()`、`saveAs()` |
 | **`cua.apps.explorer`** | Windows 资源管理器 | `navigate(folder)`、`getCurrentPath()`、`newFolder(name)` |
 | **`cua.apps.browser`** | 已登录本机 Edge / Chrome | `navigate(url)`、`newTab()`、`closeTab()`、`nextTab()`、`ocrPage()`、`saveDialog()` |
-
----
-
-## 🏗️ v2.0 架构总览
-
-```mermaid
-flowchart LR
-    A1["Antigravity"] --> B["MCP Server / wincua CLI<br/>Zero-Deps Node.js"]
-    A2["Claude Code"] --> B
-    A3["Codex / Cursor"] --> B
-    B -->|Named Pipe WinCuaDaemon_v2| D["WinCuaDaemon v2.0<br/>.NET 9 单实例共享内核 + FIFO 队列"]
-    B -->|Loopback HTTP + Bearer| D
-    D --> L0["L0 零鼠标 COM 直连<br/>Excel / AutoCAD / Word / WPS"]
-    D --> L1["L1 8 大软件实战适配器<br/>cua.apps.*"]
-    D --> L2["L2 原生 UIA Pattern & Win32<br/>零污染剪贴板 / 拖拽 / 双屏调度"]
-    D --> L3["L3 视觉兜底引擎<br/>2x 离线中英 OCR / LockBits 找图 / 帧稳定"]
-    D --> HUD["⚡ 终极模式极光灵动岛<br/>大号红色「⏹ 终止」+ Ctrl+Alt+Pause"]
-```
-
----
-
-## 🚀 实测性能基准（Windows 11）
-
-| 测试指标 | 传统同步 UIA / 截图派 | **WinCUA v2.0** | 亮点 |
-| :--- | ---: | ---: | :--- |
-| **核心 6 步写入/勾选/点击合计** | `12,172 ms` | **`23 ms`** | **529× 提速 · 物理光标零移动** |
-| **14 步表单全流程（含极光 HUD）** | `13,082 ms` | **`667 ms`** | 单次本地批处理零往返 |
-| **双 Agent 并发执行（Claude + Codex）** | 报错 `BUSY_CONCURRENT` | **`724 ms` FIFO 平滑串行** | 共享同一常驻 Daemon 0 冲突 |
-| **纯 C# 模板找图 `findImage`（72×44 图标）** | 需 Python/OpenCV | **毫秒级 `score=1.0000`** | 0 第三方库纯 `LockBits` |
-| **外部依赖体积** | 数百 MB venv | **0 npm 包 + 0 NuGet 包** | 纯原生轻量 |
 
 ---
 
@@ -101,8 +91,8 @@ flowchart LR
 - **.NET 9 Desktop Runtime**（若本机已装 .NET 6/8/9/10 SDK 会自动编译适配；否则运行 `winget install Microsoft.DotNet.DesktopRuntime.9`）
 
 ### 方式一：下载 Release 一键安装（推荐）
-1. 前往 [Releases](https://github.com/qiubite0/win-cua/releases/latest) 下载 `win-cua-v2.0.0.zip` 并解压；
-2. 双击 **`一键安装.bat`**，回车即可一键安装到 **Antigravity + Claude Code + Codex + 全局 `wincua` CLI** 并自动完成自检。
+1. 前往 [Releases](https://github.com/qiubite0/win-cua/releases/latest) 下载 `win-cua-v3.0.0.zip` 并解压；
+2. 双击 **`一键安装.bat`**，回车即可一键接入 **Antigravity + Claude Code + Codex + 全局 `wincua` CLI** 并完成自检。
 
 ### 方式二：源码克隆安装
 ```powershell
@@ -119,65 +109,46 @@ powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugin
 
 ---
 
-## 💻 全局 `wincua` CLI 与代码示例
+## 💻 实战代码示例
 
-### 任意终端 / 脚本一行直控
-```powershell
-wincua status                        # 查看共享总线状态、高权限(isElevated)、终极模式与排队数
-wincua monitors                      # 查看多屏分辨率与工作区坐标
-wincua mode ultimate                 # 开启终极模式（鼠标零干扰，仅点终止才停）
-wincua mode soft_pause               # 切回柔和软暂停（鼠标碰目标窗暂停，离开 2.5s 自动续跑）
-wincua stop                          # 紧急终止当前及所有排队任务
-wincua run "return await cua.monitors()"
+### 示例 1：Revit 零 LLM 弹窗自动驾驶 + 增量观测（v3.0 新特性）
+```js
+// 1. 一键布防 Revit 中英双语安全弹窗护航（本地 <5ms 静默消解，不碰保存/删除）
+await cua.apps.revit.armSafeAutoDismiss({ ttlMs: 600000 });
+
+// 2. 任意自定义软件规则（如 AutoCAD / 安装器 / ERP）
+await cua.autopilot.arm([
+  { id: "cad-ok", process: "acad", bodyRegex: "继续|Continue", buttonRegex: "^(确定|OK)$" }
+]);
+
+// 3. 单次增量观测：窗口元信息 + 实时弹窗 + 仅变化的交互控件
+const revit = await cua.apps.revit.attach();
+const st = await revit.win.state({ diffOnly: true, budgetMs: 800 });
+
+// 4. 事后查询完整自动消弹窗审计记录
+const audit = await cua.apps.revit.autoDismissHistory();
+cua.done();
+return { returnedNodes: st.returnedNodes, dismissedCount: audit.entries.length, audit };
 ```
 
-### 示例 1：双屏隔离 + 零鼠标 COM 直连 Excel & AutoCAD
+### 示例 2：双屏隔离 + 零鼠标 COM 直连 Excel & AutoCAD
 ```js
-// 1. 零鼠标 COM 读写 Excel（不切窗口、不动鼠标）
 const xl = await cua.com.excel.writeRange("A1", [["项目", "管径", "数量"], ["冷冻水主干管", "DN150", 48]]);
-
-// 2. 零鼠标向已打开 AutoCAD 发批处理命令并读取图纸信息
 const cad = await cua.apps.cad.attach();
 await cad.win.moveToMonitor(1, "center"); // 把 CAD 安静放到副屏
 const cadInfo = await cad.info();
 await cad.runCommands(["_ZOOM", "E", "_QSAVE"]);
-
 cua.done();
 return { xl, cadInfo };
 ```
 
-### 示例 2：离线中文 OCR + 纯图标模板找图 + 微信安全发文件
-```js
-// 自绘界面走 2x 离线中文 OCR 或 LockBits 模板找图
-const win = await cua.findWindow({ titleContains: "商业授权" });
-const hit = await win.clickText("同步云端列表");
-await win.waitVisualStable({ quietMs: 500 });
-
-// 微信发送文件（未传 confirm: true 时自动 dry-run 拦截防误发）
-const wx = await cua.apps.wechat.attach();
-const sent = await wx.sendFile("文件传输助手", "D:\\deliver\\package.zip", { confirm: true });
-
-cua.done();
-return { hit, sent };
-```
-
----
-
-## 🛡️ 默认策略配置（`state/policy.json`）
-
-```json
-{
-  "requireAuthForWrite": false,
-  "allowPhysicalFallback": true,
-  "stopOnLockScreen": false,
-  "humanYieldMode": "ultimate",
-  "humanResumeIdleMs": 2500,
-  "humanPauseMaxWaitMs": 60000,
-  "standbyAfterBatchMs": 4500,
-  "overlayEnabled": true,
-  "allowedProcesses": [],
-  "blockedProcesses": []
-}
+### 示例 3：全局 `wincua` CLI 一行直控
+```powershell
+wincua status                        # 查看共享总线状态、uia3Active、isElevated、AutoPilot 与排队数
+wincua monitors                      # 查看多屏分辨率与工作区坐标
+wincua mode ultimate                 # 开启终极模式（鼠标零干扰，仅点终止才停）
+wincua stop                          # 紧急终止当前及所有排队任务
+wincua run "return await cua.autopilot.status()"
 ```
 
 ---

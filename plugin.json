@@ -1,12 +1,12 @@
 {
   "name": "win-cua",
-  "displayName": "WinCUA v2.0 (Ultimate Desktop Bus)",
-  "version": "2.0.0",
-  "description": "Windows-native v2.0 Ultimate Multi-Agent Desktop Bus: Ultimate Mode default-on (zero mouse interruption until user clicks red HUD Stop or Ctrl+Alt+Pause), single-instance shared WinCuaDaemon (Named Pipe + auth HTTP + FIFO multi-agent queue), UIPI admin elevation scripts, zero-mouse COM lane (Excel/CAD/Word), offline 2x Chinese+English OCR, LockBits template image matching, dual-monitor isolation, 8 desktop app adapters, and global wincua CLI.",
+  "displayName": "WinCUA v3.0 (Event-Driven UIA 3.0 & AutoPilot Bus)",
+  "version": "3.0.0",
+  "description": "Windows-native v3.0 Event-Driven Multi-Agent Desktop Bus: kernel SetWinEventHook popup push (<1ms), O(1) GetLastActivePopup, zero-LLM DialogAutoPilot (<5ms auto-dismiss with audit log), native COM UIA 3.0 (CUIAutomation8 hard timeouts + FindAllBuildCache) + zero-UIA Win32 dialog bypass, single-call win.state({ diffOnly }), Ultimate Mode default-on, multi-agent FIFO daemon, zero-mouse COM lane (Excel/CAD/Word), offline OCR, image matching, and 8 bilingual desktop app adapters.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Check win-cua v2.0 daemon status, elevation, Ultimate Mode, and dual-monitor layout",
-    "Move an app window to my secondary monitor and run a zero-mouse COM or UIA+OCR workflow",
-    "Use cua.apps.cad / revit / wechat / excel / word / explorer / browser / fileDialog in one batch"
+    "Check win-cua v3.0 daemon status, UIA 3.0 engine, elevation, and DialogAutoPilot state",
+    "Arm Revit safe popup AutoPilot before running batch Revit tasks",
+    "Use win.state({ diffOnly: true }) or cua.apps.revit / cad / wechat / excel / word in one batch"
   ]
 }

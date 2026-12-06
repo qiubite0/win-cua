@@ -61,7 +61,7 @@ namespace WinCuaDriver
                 var guard = new SafetyGuard(policyPath);
                 using var hud = new OverlayHud(guard.OverlayEnabled);
                 guard.AttachHud(hud);
-                var uia = new UiaEngine(guard, hud);
+                using var uia = new UiaEngine(guard, hud);
 
                 using var daemon = new DaemonServer(stateDir, captureDir, guard, uia, (m, p, cid) => Dispatch(m, p, guard, uia, captureDir, cid));
                 _daemon = daemon;
@@ -75,7 +75,7 @@ namespace WinCuaDriver
             var stdioGuard = new SafetyGuard(policyPath);
             using var stdioHud = new OverlayHud(stdioGuard.OverlayEnabled);
             stdioGuard.AttachHud(stdioHud);
-            var stdioUia = new UiaEngine(stdioGuard, stdioHud);
+            using var stdioUia = new UiaEngine(stdioGuard, stdioHud);
 
             string? line;
             while ((line = Console.ReadLine()) != null)
@@ -135,10 +135,11 @@ namespace WinCuaDriver
                     return new
                     {
                         alive = true,
-                        version = "2.0.0",
+                        version = "3.0.0",
                         pid = Environment.ProcessId,
                         daemonMode = _daemon != null,
                         isElevated = SafetyGuard.IsElevated,
+                        uia3Active = uia.IsUia3Active,
                         busy = _daemon != null ? _daemon.IsBatchLocked : _holdsExecMutex,
                         queuedCount = _daemon?.QueuedCount ?? 0
                     };
@@ -146,17 +147,19 @@ namespace WinCuaDriver
                 case "status":
                     return new
                     {
-                        version = "2.0.0",
+                        version = "3.0.0",
                         driverPid = Environment.ProcessId,
                         daemonMode = _daemon != null,
                         pipeName = _daemon != null ? DaemonServer.PipeName : null,
                         httpPort = _daemon != null ? DaemonServer.HttpPort : (int?)null,
                         isElevated = SafetyGuard.IsElevated,
+                        uia3Active = uia.IsUia3Active,
                         batchLocked = _daemon != null ? _daemon.IsBatchLocked : _holdsExecMutex,
                         connectedClients = _daemon?.ConnectedClients ?? 1,
                         queuedCount = _daemon?.QueuedCount ?? 0,
                         activeAgent = _daemon?.ActiveAgentId,
                         apartment = Thread.CurrentThread.GetApartmentState().ToString(),
+                        autopilot = uia.Watcher.GetAutoPilotStatus(),
                         safety = guard.GetStatus()
                     };
 
@@ -287,9 +290,60 @@ namespace WinCuaDriver
                 case "get_tree":
                     return uia.GetTree(
                         GetHwnd(p, "hwnd", required: true),
-                        GetInt(p, "maxDepth", 8),
-                        GetInt(p, "maxNodes", 400),
-                        GetBool(p, "interactiveOnly", false));
+                        GetInt(p, "maxDepth", 6),
+                        GetInt(p, "maxNodes", 300),
+                        GetBool(p, "interactiveOnly", false),
+                        GetInt(p, "budgetMs", 1800));
+
+                case "get_window_state":
+                    return uia.GetWindowState(
+                        GetHwnd(p, "hwnd", required: true),
+                        captureDir,
+                        GetInt(p, "maxDepth", 6),
+                        GetInt(p, "maxNodes", 250),
+                        GetBool(p, "interactiveOnly", true),
+                        GetInt(p, "budgetMs", 1500),
+                        GetBool(p, "includeDialogs", true),
+                        GetBool(p, "includeScreenshot", false),
+                        GetBool(p, "diffOnly", false),
+                        GetBaseline());
+
+                case "inspect_dialog":
+                    return uia.InspectDialog(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetBool(p, "useCache", true));
+
+                case "click_dialog_button":
+                    return uia.ClickDialogButton(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetString(p, "buttonRegex"),
+                        GetBool(p, "fallbackFirst", false));
+
+                case "wait_dialog":
+                    return uia.WaitDialogEventDriven(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetBaseline(),
+                        GetInt(p, "timeoutMs", 5000),
+                        GetBool(p, "includeNewWindows", false),
+                        GetBool(p, "inspectDetected", true));
+
+                case "autopilot_arm":
+                {
+                    var rules = ParseAutoPilotRules(p);
+                    return uia.Watcher.ArmRules(
+                        rules,
+                        GetBool(p, "replace", false),
+                        GetBool(p, "sweepExisting", true));
+                }
+
+                case "autopilot_disarm":
+                    return uia.Watcher.DisarmRules(GetString(p, "ruleId"));
+
+                case "autopilot_status":
+                    return uia.Watcher.GetAutoPilotStatus();
+
+                case "autopilot_history":
+                    return new { ok = true, entries = uia.Watcher.GetHistory(GetBool(p, "clear", false)) };
 
                 case "find_nodes":
                     return uia.FindNodes(
@@ -557,6 +611,33 @@ namespace WinCuaDriver
                 }
             }
             return list.ToArray();
+        }
+
+        private static List<AutoPilotRule> ParseAutoPilotRules(JsonElement p)
+        {
+            var list = new List<AutoPilotRule>();
+            if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("rules", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                return list;
+            long now = Environment.TickCount64;
+            int defaultTtl = GetInt(p, "ttlMs", 300_000);
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                int ttl = GetInt(item, "ttlMs", defaultTtl);
+                list.Add(new AutoPilotRule
+                {
+                    Id = GetString(item, "id") ?? string.Empty,
+                    Process = GetString(item, "process"),
+                    TitleRegex = GetString(item, "titleRegex"),
+                    BodyRegex = GetString(item, "bodyRegex"),
+                    ButtonRegex = GetString(item, "buttonRegex"),
+                    Action = GetString(item, "action") ?? "clickButton",
+                    Keys = GetString(item, "keys"),
+                    MaxHits = GetInt(item, "maxHits", 50),
+                    ExpiresAtTick = now + Math.Clamp(ttl <= 0 ? 300_000 : ttl, 1000, 86_400_000)
+                });
+            }
+            return list;
         }
 
         private static IntPtr GetHwnd(JsonElement p, string prop, bool required)

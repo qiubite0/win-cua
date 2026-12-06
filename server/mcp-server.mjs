@@ -256,9 +256,46 @@ function createWindowHandle(hwnd, attachedImages) {
     tree(opts = {}) {
       return driver.call("get_tree", {
         hwnd: numHwnd,
-        maxDepth: opts.maxDepth ?? 8,
-        maxNodes: opts.maxNodes ?? 400,
-        interactiveOnly: Boolean(opts.interactiveOnly)
+        maxDepth: opts.maxDepth ?? 6,
+        maxNodes: opts.maxNodes ?? 300,
+        interactiveOnly: Boolean(opts.interactiveOnly),
+        budgetMs: opts.budgetMs ?? 1800
+      });
+    },
+
+    async state(opts = {}) {
+      const includeShot = Boolean(opts.includeScreenshot || opts.attachScreenshot);
+      const res = await driver.call("get_window_state", {
+        hwnd: numHwnd,
+        maxDepth: opts.maxDepth ?? 6,
+        maxNodes: opts.maxNodes ?? 250,
+        interactiveOnly: opts.interactiveOnly !== false,
+        budgetMs: opts.budgetMs ?? 1500,
+        includeDialogs: opts.includeDialogs !== false,
+        includeScreenshot: includeShot,
+        diffOnly: Boolean(opts.diffOnly)
+      });
+      if (includeShot && res?.screenshot?.base64) {
+        attachedImages.push({ mimeType: "image/png", data: res.screenshot.base64, path: res.screenshot.path });
+        const { base64, ...meta } = res.screenshot;
+        res.screenshot = meta;
+      }
+      return res;
+    },
+
+    inspectDialog(opts = {}) {
+      return driver.call("inspect_dialog", {
+        hwnd: numHwnd,
+        useCache: opts.useCache !== false
+      });
+    },
+
+    clickDialogButton(buttonRegex = null, opts = {}) {
+      const pattern = buttonRegex instanceof RegExp ? buttonRegex.source : (buttonRegex ? String(buttonRegex) : null);
+      return driver.call("click_dialog_button", {
+        hwnd: numHwnd,
+        buttonRegex: pattern,
+        fallbackFirst: Boolean(opts.fallbackFirst)
       });
     },
 
@@ -650,16 +687,17 @@ function createWindowHandle(hwnd, attachedImages) {
 
     dialogs: () => driver.call("find_dialogs", { hwnd: numHwnd }),
 
-    async waitDialog(timeoutMs = 5000, intervalMs = 80) {
-      const deadline = Date.now() + Math.max(200, timeoutMs);
-      while (true) {
-        const list = await driver.call("find_dialogs", { hwnd: numHwnd });
-        if (Array.isArray(list) && list.length > 0) return createWindowHandle(list[0].hwnd, attachedImages);
-        if (Date.now() >= deadline) {
-          throw new CuaError("DIALOG_TIMEOUT", `No modal/owned dialog appeared for window ${numHwnd} within ${timeoutMs}ms.`);
-        }
-        await new Promise((r) => setTimeout(r, Math.max(40, intervalMs)));
+    async waitDialog(timeoutMs = 5000) {
+      const res = await driver.call("wait_dialog", {
+        hwnd: numHwnd,
+        timeoutMs: Math.max(200, Number(timeoutMs) || 5000),
+        includeNewWindows: false,
+        inspectDetected: false
+      }, Math.max(25000, (Number(timeoutMs) || 5000) + 5000));
+      if (!res?.found || !res?.window?.hwnd) {
+        throw new CuaError("DIALOG_TIMEOUT", `No modal/owned dialog appeared for window ${numHwnd} within ${timeoutMs}ms.`);
       }
+      return createWindowHandle(res.window.hwnd, attachedImages);
     },
 
     async resolveActive() {
@@ -675,28 +713,27 @@ function createWindowHandle(hwnd, attachedImages) {
     async clickAndFollow(target, opts = {}) {
       await driver.call("snapshot_windows", {});
       const clicked = await handle.click(target, opts);
-      const waitMs = Math.max(200, Number(opts.waitMs) || 1800);
-      const intervalMs = Math.max(40, Number(opts.intervalMs) || 80);
-      const deadline = Date.now() + waitMs;
+      const waitMs = Math.max(150, Number(opts.waitMs) || 1800);
+      const res = await driver.call("wait_dialog", {
+        hwnd: numHwnd,
+        timeoutMs: waitMs,
+        includeNewWindows: true,
+        inspectDetected: opts.scanTree !== false
+      }, Math.max(25000, waitMs + 5000));
 
-      while (Date.now() < deadline) {
-        const dlgs = await driver.call("find_dialogs", { hwnd: numHwnd });
-        if (Array.isArray(dlgs) && dlgs.length > 0) {
-          await new Promise((r) => setTimeout(r, 45));
-          const nextWin = createWindowHandle(dlgs[0].hwnd, attachedImages);
-          const tree = opts.scanTree === false ? null : await nextWin.tree({ interactiveOnly: Boolean(opts.interactiveOnly) });
-          return { clicked, switched: true, activeWindow: nextWin, popupInfo: dlgs[0], tree };
-        }
-        const newly = await driver.call("diff_new_windows", { ownerHwnd: numHwnd });
-        if (Array.isArray(newly) && newly.length > 0) {
-          await new Promise((r) => setTimeout(r, 45));
-          const nextWin = createWindowHandle(newly[0].hwnd, attachedImages);
-          const tree = opts.scanTree === false ? null : await nextWin.tree({ interactiveOnly: Boolean(opts.interactiveOnly) });
-          return { clicked, switched: true, activeWindow: nextWin, popupInfo: newly[0], tree };
-        }
-        await new Promise((r) => setTimeout(r, intervalMs));
+      if (res?.found && res?.window?.hwnd) {
+        const nextWin = createWindowHandle(res.window.hwnd, attachedImages);
+        return {
+          clicked,
+          switched: true,
+          elapsedMs: res.elapsedMs,
+          activeWindow: nextWin,
+          popupInfo: res.window,
+          dialog: res.inspection ?? null,
+          tree: opts.fullTree ? await nextWin.tree({ interactiveOnly: Boolean(opts.interactiveOnly) }) : null
+        };
       }
-      return { clicked, switched: false, activeWindow: handle, popupInfo: null, tree: null };
+      return { clicked, switched: false, elapsedMs: res?.elapsedMs ?? waitMs, activeWindow: handle, popupInfo: null, dialog: null, tree: null };
     },
 
     progress: (text, ratio = null) =>
@@ -845,6 +882,31 @@ function buildCuaApi(attachedImages, controlFlags) {
       getText: () => driver.call("clipboard_get", {}),
       setText: (text) => driver.call("clipboard_set", { text: String(text ?? "") }),
       setFiles: (files) => driver.call("clipboard_set_files", { files: Array.isArray(files) ? files.map(String) : [String(files)] })
+    },
+
+    autopilot: {
+      arm(rules, opts = {}) {
+        const list = (Array.isArray(rules) ? rules : [rules]).filter(Boolean).map((r) => ({
+          id: r.id ?? undefined,
+          process: r.process ?? undefined,
+          titleRegex: r.titleRegex instanceof RegExp ? r.titleRegex.source : r.titleRegex,
+          bodyRegex: r.bodyRegex instanceof RegExp ? r.bodyRegex.source : r.bodyRegex,
+          buttonRegex: r.buttonRegex instanceof RegExp ? r.buttonRegex.source : r.buttonRegex,
+          action: r.action ?? "clickButton",
+          keys: r.keys ?? undefined,
+          maxHits: typeof r.maxHits === "number" ? r.maxHits : 50,
+          ttlMs: typeof r.ttlMs === "number" ? r.ttlMs : (opts.ttlMs ?? 300000)
+        }));
+        return driver.call("autopilot_arm", {
+          rules: list,
+          replace: Boolean(opts.replace),
+          sweepExisting: opts.sweepExisting !== false,
+          ttlMs: opts.ttlMs ?? 300000
+        });
+      },
+      disarm: (ruleId = null) => driver.call("autopilot_disarm", { ruleId }),
+      status: () => driver.call("autopilot_status", {}),
+      history: (clear = false) => driver.call("autopilot_history", { clear: Boolean(clear) })
     },
 
     async reloadDriver() {
