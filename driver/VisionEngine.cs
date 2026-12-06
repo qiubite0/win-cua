@@ -20,10 +20,42 @@ namespace WinCuaDriver
             if (!File.Exists(templatePath))
                 throw new CuaException("FILE_NOT_FOUND", $"Template image not found: {templatePath}");
 
+            var (hGray, hW, hH) = LoadGrayscale(haystackPath);
+            return FindImageTemplateInGrayscale(hGray, hW, hH, templatePath, threshold, maxMatches, scaleX, scaleY, offsetX, offsetY);
+        }
+
+        /// <summary>
+        /// Zero-disk template matching directly over an in-memory WGC GPU BGRA frame.
+        /// </summary>
+        public static object FindImageTemplateFromBgra(byte[] bgra, int fullW, int fullH, string templatePath, int cropX, int cropY, int cropW, int cropH, double threshold = 0.86, int maxMatches = 5)
+        {
+            if (!File.Exists(templatePath))
+                throw new CuaException("FILE_NOT_FOUND", $"Template image not found: {templatePath}");
+
+            int cx = Math.Clamp(cropX, 0, Math.Max(0, fullW - 1));
+            int cy = Math.Clamp(cropY, 0, Math.Max(0, fullH - 1));
+            int cw = Math.Clamp(cropW, 1, Math.Max(1, fullW - cx));
+            int ch = Math.Clamp(cropH, 1, Math.Max(1, fullH - cy));
+
+            var hGray = new byte[cw * ch];
+            int srcStride = fullW * 4;
+            for (int y = 0; y < ch; y++)
+            {
+                int srcRow = (cy + y) * srcStride + cx * 4;
+                int dstRow = y * cw;
+                for (int x = 0; x < cw; x++)
+                {
+                    int i = srcRow + x * 4;
+                    hGray[dstRow + x] = (byte)((bgra[i] * 29 + bgra[i + 1] * 150 + bgra[i + 2] * 77) >> 8);
+                }
+            }
+            return FindImageTemplateInGrayscale(hGray, cw, ch, templatePath, threshold, maxMatches, 1.0, 1.0, cx, cy);
+        }
+
+        private static object FindImageTemplateInGrayscale(byte[] hGray, int hW, int hH, string templatePath, double threshold, int maxMatches, double scaleX, double scaleY, int offsetX, int offsetY)
+        {
             threshold = Math.Clamp(threshold, 0.50, 0.999);
             maxMatches = Math.Clamp(maxMatches, 1, 20);
-
-            var (hGray, hW, hH) = LoadGrayscale(haystackPath);
             var (tGray, tW, tH) = LoadGrayscale(templatePath);
 
             if (tW > hW || tH > hH || tW < 4 || tH < 4)
@@ -179,6 +211,61 @@ namespace WinCuaDriver
                 threshold,
                 matches = finalHits
             };
+        }
+
+        /// <summary>
+        /// Sub-millisecond (<0.3ms) zero-disk 48x36 luminance grid diff directly on GPU BGRA memory frames.
+        /// </summary>
+        public static (double diffRatio, int changedCells, int totalCells) ComputeBgraGridDiff(GpuFrame a, GpuFrame b, Rectangle? region = null)
+        {
+            if (a.Width <= 0 || a.Height <= 0 || b.Width <= 0 || b.Height <= 0)
+                return (1.0, 1, 1);
+
+            const int cols = 48;
+            const int rows = 36;
+            int total = cols * rows;
+
+            int ax0 = region.HasValue ? Math.Clamp(region.Value.X, 0, a.Width - 1) : 0;
+            int ay0 = region.HasValue ? Math.Clamp(region.Value.Y, 0, a.Height - 1) : 0;
+            int aw = region.HasValue ? Math.Clamp(region.Value.Width, 1, a.Width - ax0) : a.Width;
+            int ah = region.HasValue ? Math.Clamp(region.Value.Height, 1, a.Height - ay0) : a.Height;
+
+            int bx0 = region.HasValue ? Math.Clamp(region.Value.X, 0, b.Width - 1) : 0;
+            int by0 = region.HasValue ? Math.Clamp(region.Value.Y, 0, b.Height - 1) : 0;
+            int bw = region.HasValue ? Math.Clamp(region.Value.Width, 1, b.Width - bx0) : b.Width;
+            int bh = region.HasValue ? Math.Clamp(region.Value.Height, 1, b.Height - by0) : b.Height;
+
+            int aStride = a.Width * 4;
+            int bStride = b.Width * 4;
+            double diffSum = 0;
+            int changed = 0;
+
+            for (int r = 0; r < rows; r++)
+            {
+                int ay = ay0 + (int)((r + 0.5) * ah / rows);
+                int by = by0 + (int)((r + 0.5) * bh / rows);
+                if (ay >= a.Height) ay = a.Height - 1;
+                if (by >= b.Height) by = b.Height - 1;
+                int aRow = ay * aStride;
+                int bRow = by * bStride;
+
+                for (int c = 0; c < cols; c++)
+                {
+                    int ax = ax0 + (int)((c + 0.5) * aw / cols);
+                    int bx = bx0 + (int)((c + 0.5) * bw / cols);
+                    if (ax >= a.Width) ax = a.Width - 1;
+                    if (bx >= b.Width) bx = b.Width - 1;
+
+                    int ai = aRow + ax * 4;
+                    int bi = bRow + bx * 4;
+                    int la = (a.Bgra[ai] * 29 + a.Bgra[ai + 1] * 150 + a.Bgra[ai + 2] * 77) >> 8;
+                    int lb = (b.Bgra[bi] * 29 + b.Bgra[bi + 1] * 150 + b.Bgra[bi + 2] * 77) >> 8;
+                    double d = Math.Abs(la - lb) / 255.0;
+                    diffSum += d;
+                    if (d > 0.04) changed++;
+                }
+            }
+            return (Math.Round(diffSum / total, 5), changed, total);
         }
 
         public static object CompareFrames(string pathA, string pathB)

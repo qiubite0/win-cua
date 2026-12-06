@@ -1,41 +1,34 @@
-export const CUA_API_REFERENCE = `# WinCUA v3.0.0 API Reference — Event-Driven UIA 3.0 & Zero-LLM AutoPilot Desktop Bus
+export const CUA_API_REFERENCE = `# WinCUA v4.0.0 API Reference — OS-Native Autonomous Desktop Kernel
 
-\`cua_run_code\` executes async JavaScript against the shared **WinCuaDaemon_v2** (Named Pipe \`\\\\.\\pipe\\WinCuaDaemon_v2\` + loopback HTTP \`127.0.0.1:17892\`). Multiple agents (Antigravity, Claude Code, Codex, Cursor, \`wincua\` CLI) connect simultaneously and queue smoothly in FIFO order.
+\`cua_run_code\` executes async JavaScript against the shared **WinCuaDaemon_v2** (Named Pipe + Loopback HTTP \`127.0.0.1:17892\` + Live Studio \`/studio\` + MJPEG GPU \`/stream\`). Zero npm / zero NuGet dependencies.
 
-## Core Pillars (v3.0 Breakthroughs)
-1. **Kernel \`SetWinEventHook\` Push Bus & O(1) \`GetLastActivePopup\`**: Zero-polling popup wake (<1ms), automatic offscreen/cloaked ghost window filtering (immune to Revit \`(10000,10000)\` ghost windows).
-2. **Zero-LLM-Roundtrip Dialog AutoPilot (\`cua.autopilot.*\`)**: Daemon-local rule engine dismisses known non-destructive popups in **<5ms** with **0 LLM calls**, full audit log, and zero cursor/focus theft.
-3. **Dual-Engine Native COM UIA 3.0 (\`CUIAutomation8\`) + Zero-UIA Win32 Bypass**:
-   - \`#32770\` / MFC / WinForms dialogs: pure Win32 \`EnumChildWindows\` (<1ms) + non-blocking \`PostMessage(WM_COMMAND, BN_CLICKED)\` (<0.1ms).
-   - Revit \`TaskDialog (DirectUIHWND)\` / WPF dialogs: single-packet UIA 3.0 \`FindAllBuildCache\` (~10-20ms).
-   - Giant windows (Revit/CAD): depth/budget-bounded UIA 3.0 BFS with hard COM timeouts (250ms/800ms).
-4. **Single-Call Aggregated State + Incremental Diff (\`win.state({ diffOnly })\`)**: Window info + active dialogs + interactive tree (+ optional screenshot) in 1 RPC.
-5. **Ultimate Mode (Default)**: \`humanYieldMode = "ultimate"\` — user mouse/keyboard NEVER interrupts execution until clicking red HUD **「⏹ 终止」** or \`Ctrl+Alt+Pause\`.
+## 8 Core Pillars (v4.0)
+1. **Native WGC + D3D11 GPU 60-120 FPS Zero-Occlusion Capture**: Per-HWND DWM GPU surface capture (works even when 100% covered or in Ghost Mode!), zero-disk in-memory \`waitVisualStable\` / \`waitVisualChange\` / \`findImage\`, fast JPEG screenshots, plus \`cua.captureMonitor(idx)\`.
+2. **Zero-VM Single-Screen Ghost Mode (\`win.enterGhostMode()\`)**: Makes target window invisible (\`alpha=1\`) & click-through while WGC GPU + UIA3/Win32 keep controlling it; auto-restored on exit or panic stop.
+3. **Kernel \`SetWinEventHook\` Push + Zero-LLM \`DialogAutoPilot\`**: \`0-16ms\` local popup dismissal with audit log + 4 presets (\`revitSafe\`, \`installerNext\`, \`officeSafe\`, \`browserNoise\`).
+4. **Control-Level \`DangerGuard\`**: Blocks destructive buttons (permanent delete, format, payment, shutdown) in \`<0.05ms\` unless \`{ force: true }\` is passed.
+5. **Four-Mode Self-Healing Actions (\`win.smartClick\` / \`win.smartFill\`)**: UIA3 → Chromium/Electron \`WM_GETOBJECT\` wake → 2x OCR → post-click WGC GPU visual verify + auto physical upgrade.
+6. **Desktop Event Triggers (\`cua.triggers\`)**: Window, native clipboard (\`AddClipboardFormatListener\`), and WGC visual region reactive watchers.
+7. **0-Token Deterministic Macros (\`cua.macro\`) + Element Picker (\`cua.elementAtPoint\` / \`wincua pick\`)**: Save validated workflows with \`{{var}}\` variables and replay with 0 LLM tokens.
+8. **Built-in Live Studio (\`wincua studio\` / \`cua.studioUrl()\`)**: Real-time WGC MJPEG stream, click-to-pick selectors, Ghost restore, and live AutoPilot audit view.
 
-## \`cua\` Top-Level Methods
-- \`await cua.status()\` / \`await cua.monitors()\` / \`await cua.listApps()\` / \`await cua.listWindows(filter?)\` / \`await cua.findWindow(filter)\` / \`cua.getWindow(hwnd)\`
-- **Dialog AutoPilot**:
-  - \`await cua.autopilot.arm(rules, { replace?, sweepExisting=true, ttlMs=300000 })\` — rule: \`{ id?, process?, titleRegex?, bodyRegex?, buttonRegex?, action: "clickButton"|"close"|"keys", keys?, maxHits=50, ttlMs? }\`
-  - \`await cua.autopilot.disarm(ruleId?)\` / \`await cua.autopilot.status()\` / \`await cua.autopilot.history(clear?)\`
-- \`await cua.setMode("ultimate" | "soft_pause" | "off" | "hard_stop", persist = true)\` / \`await cua.setPolicy({...})\` / \`await cua.emergencyStop(reason?)\`
-- \`await cua.process.launch(exe, args?, opts?)\` / \`launchOrFocus(...)\` / \`list(filter?)\` / \`kill(pidOrName)\`
-- \`await cua.clipboard.getText()\` / \`setText(text)\` / \`setFiles(paths)\`
-- \`await cua.snapshotWindows()\` / \`await cua.waitNewWindow(opts?)\` / \`await cua.authorize(proc, scope?, allow?)\`
-- \`await cua.reloadDriver()\` / \`cua.done()\` / \`await cua.progress(text, ratio?, hwnd?)\` / \`await cua.sleep(ms)\` / \`cua.attachImage(pathOrB64)\`
+## \`cua\` Top-Level API
+- **Global Observe**: \`desktopDigest()\`, \`status()\`, \`monitors()\`, \`listApps()\`, \`listWindows(filter?)\`, \`findWindow(filter)\`, \`getWindow(hwnd)\`, \`elementAtPoint(x?, y?)\`, \`captureMonitor(index, { format="jpeg", attach? })\`, \`studioUrl()\`
+- **AutoPilot & Triggers**:
+  - \`cua.autopilot.arm(rules, opts?)\` / \`armPreset("revitSafe"|"installerNext"|"officeSafe"|"browserNoise")\` / \`disarm(id?)\` / \`status()\` / \`history(clear?)\`
+  - \`cua.triggers.add({ kind: "window"|"clipboard"|"visual", ... })\` / \`remove(id?)\` / \`list()\` / \`events(clear?)\`
+- **Macros & Workspace**:
+  - \`cua.macro.save(name, steps, meta?)\` / \`list()\` / \`get(name)\` / \`delete(name)\` / \`run(name, vars?)\`
+  - \`cua.workspace.restoreAllGhostWindows()\`
+- **Policy / Process / Clipboard**: \`setMode(...)\`, \`setPolicy({ dangerGuardEnabled?, ... })\`, \`emergencyStop()\`, \`process.launch(exe, args?, { enableAccessibility? })\`, \`process.launchOrFocus(...)\`, \`clipboard.{getText,setText,setFiles}\`, \`reloadDriver()\`, \`done()\`
 
-## \`WinHandle\` Methods
-- **Fast Observe**: \`state({ maxDepth=6, maxNodes=250, interactiveOnly=true, budgetMs=1500, includeDialogs=true, includeScreenshot=false, diffOnly=false })\`, \`inspectDialog({ useCache=true })\`, \`info()\`, \`tree({ maxDepth=6, maxNodes=300, interactiveOnly=false, budgetMs=1800 })\`, \`find(query)\`, \`findOne(query)\`, \`waitFor(query, timeoutMs?)\`, \`dialogs()\`, \`waitDialog(timeoutMs?)\`, \`resolveActive()\`
-- **Fast Act**: \`clickDialogButton(buttonRegex?, { fallbackFirst=false })\`, \`click\`, \`rightClick\`, \`doubleClick\`, \`contextMenu\`, \`toggle\`, \`select\`, \`expand\`, \`collapse\`, \`setRange\`, \`setValue\`, \`type\`, \`pasteText\`, \`pasteFiles\`, \`drag\`, \`keys\`, \`scroll\`, \`clickAndFollow\`
-- **Window & Multi-Monitor**: \`windowAction("minimize"|"maximize"|"restore"|"focus"|"close")\`, \`move(x, y, w, h)\`, \`moveToMonitor(index, snap)\`
-- **Vision**: \`screenshot({ attach?, annotate? })\`, \`ocr(opts?)\`, \`findText(query)\`, \`clickText(query)\`, \`findImage(tplPng)\`, \`clickImage(tplPng)\`, \`waitVisualStable()\`, \`waitVisualChange()\`
+## \`WinHandle\` API
+- **Observe**: \`state({ diffOnly?, includeDialogs?, includeScreenshot?, budgetMs? })\`, \`inspectDialog()\`, \`info()\`, \`tree(opts?)\`, \`find(q)\`, \`findOne(q)\`, \`waitFor(q)\`, \`dialogs()\`, \`waitDialog(ms?)\`, \`resolveActive()\`, \`wakeAccessibility()\`
+- **Act & Self-Heal**: \`smartClick(intent, { expectChange=true, force=false })\`, \`smartFill(intent, val)\`, \`clickDialogButton(regex, { force? })\`, \`click(t, { force? })\`, \`toggle\`, \`select\`, \`expand\`, \`collapse\`, \`setRange\`, \`setValue\`, \`type\`, \`pasteText\`, \`pasteFiles\`, \`drag\`, \`keys\`, \`scroll\`, \`clickAndFollow\`
+- **Ghost & Layout**: \`enterGhostMode({ alpha=1, clickThrough=true })\`, \`exitGhostMode()\`, \`windowAction(...)\`, \`move(...)\`, \`moveToMonitor(idx, snap)\`
+- **GPU Vision**: \`screenshot({ format="png"|"jpeg", quality=82, useGpu=true, attach?, annotate? })\`, \`benchmarkCapture({ frames=30 })\`, \`waitVisualStable({ quietMs=500 })\`, \`waitVisualChange({ minDiff=0.012 })\`, \`ocr()\`, \`findText()\`, \`clickText()\`, \`findImage()\`, \`clickImage()\`
 
-## Zero-Mouse COM Lane (\`cua.com.*\`)
-- \`cua.com.excel\` / \`cua.com.cad\` / \`cua.com.word\`
-
-## 8 Built-In Desktop App Adapters (\`cua.apps.*\`)
-1. **\`cua.apps.fileDialog\`**: \`selectFile(path)\` / \`saveAs(path)\`
-2. **\`cua.apps.cad\`**: AutoCAD / GstarCAD / ZWCAD (\`info\`, \`sendCommand\`, \`runCommands\`, \`readHistory\`, \`openDwg\`, \`saveAs\`)
-3. **\`cua.apps.revit\`**: Revit 2018-2026 (\`armSafeAutoDismiss(opts?)\`, \`disarmAutoDismiss()\`, \`autoDismissHistory()\`, \`inspectDialog()\`, \`dismissWarning()\`, \`dismissAllWarnings()\`, \`getDialogs\`, \`openFile\`, \`clickRibbonTab\`)
-4. **\`cua.apps.wechat\`**: WeChat & WeCom (\`searchChat\`, \`readMessages\`, \`sendText(..., { confirm: true })\`, \`sendFile(..., { confirm: true })\`)
-5. **\`cua.apps.excel\`** / 6. **\`cua.apps.explorer\`** / 7. **\`cua.apps.browser\`** / 8. **\`cua.apps.word\`**
+## COM Lane & 8 App Adapters
+- \`cua.com.{excel, cad, word}\`
+- \`cua.apps.{revit, fileDialog, cad, wechat, excel, word, explorer, browser}\`
 `;

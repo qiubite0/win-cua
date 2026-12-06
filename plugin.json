@@ -1,12 +1,12 @@
 {
   "name": "win-cua",
-  "displayName": "WinCUA v3.0 (Event-Driven UIA 3.0 & AutoPilot Bus)",
-  "version": "3.0.0",
-  "description": "Windows-native v3.0 Event-Driven Multi-Agent Desktop Bus: kernel SetWinEventHook popup push (<1ms), O(1) GetLastActivePopup, zero-LLM DialogAutoPilot (<5ms auto-dismiss with audit log), native COM UIA 3.0 (CUIAutomation8 hard timeouts + FindAllBuildCache) + zero-UIA Win32 dialog bypass, single-call win.state({ diffOnly }), Ultimate Mode default-on, multi-agent FIFO daemon, zero-mouse COM lane (Excel/CAD/Word), offline OCR, image matching, and 8 bilingual desktop app adapters.",
+  "displayName": "WinCUA v4.0 (OS-Native Autonomous Desktop Kernel)",
+  "version": "4.0.0",
+  "description": "Windows-native v4.0 Autonomous Desktop Kernel: WGC + D3D11 60-120 FPS zero-occlusion GPU capture & zero-disk visual diff, zero-VM single-screen Ghost Mode, kernel SetWinEventHook push & zero-LLM DialogAutoPilot (4 universal presets), control-level DangerGuard, native COM UIA 3.0 + Chromium accessibility wake, four-mode self-healing smartClick, desktop event triggers, 0-Token macros, and built-in Live Studio.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Check win-cua v3.0 daemon status, UIA 3.0 engine, elevation, and DialogAutoPilot state",
-    "Arm Revit safe popup AutoPilot before running batch Revit tasks",
-    "Use win.state({ diffOnly: true }) or cua.apps.revit / cad / wechat / excel / word in one batch"
+    "Run cua.desktopDigest() and open WinCUA v4.0 Live Studio",
+    "Arm revitSafe or installerNext AutoPilot preset and benchmark WGC GPU vs PrintWindow",
+    "Use Ghost Mode, smartClick, or 0-Token macros across Revit / CAD / Excel / WeChat / Browser"
   ]
 }

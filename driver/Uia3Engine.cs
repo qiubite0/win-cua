@@ -523,6 +523,40 @@ namespace WinCuaDriver
             return result;
         }
 
+        public NodeSnapshot? ElementFromScreenPoint(int screenX, int screenY, out long rootHwnd, out string processName, out string windowTitle)
+        {
+            rootHwnd = 0;
+            processName = string.Empty;
+            windowTitle = string.Empty;
+            try
+            {
+                var pt = new tagPOINT { x = screenX, y = screenY };
+                var cr = BuildCacheRequest(TreeScope.TreeScope_Element, includeValueAndPatterns: true, fullMode: true);
+                var el = _uia.ElementFromPointBuildCache(pt, cr);
+                if (el == null) return null;
+
+                IntPtr nativeH = el.CachedNativeWindowHandle;
+                IntPtr root = nativeH != IntPtr.Zero ? SafetyGuard.GetRootWindow(nativeH) : IntPtr.Zero;
+                if (root == IntPtr.Zero)
+                {
+                    root = Win32Input.GetRootWindowAtPoint(screenX, screenY);
+                }
+                Win32Input.RECT winRect = default;
+                if (root != IntPtr.Zero && Win32Input.IsWindow(root))
+                {
+                    rootHwnd = root.ToInt64();
+                    processName = SafetyGuard.GetProcessNameForWindow(root);
+                    windowTitle = Win32Input.GetWindowTitleFast(root);
+                    Win32Input.GetWindowBounds(root, out winRect);
+                }
+                return ExtractCachedSnapshot(el, winRect, 1, 0, 1, includePatterns: true);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         public (List<NodeSnapshot> Nodes, Dictionary<int, IUIAutomationElement> Elements)? TryNativeFastFind(
             IntPtr hwnd,
             Win32Input.RECT winRect,

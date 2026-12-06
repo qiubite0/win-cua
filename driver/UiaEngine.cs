@@ -51,6 +51,7 @@ namespace WinCuaDriver
         private readonly SafetyGuard _guard;
         private readonly OverlayHud _hud;
         private readonly Uia3Engine _uia3;
+        private readonly GpuCaptureEngine _gpu;
         private readonly DialogWatcher _watcher;
         private readonly Dictionary<long, WindowCache> _windowCaches = new Dictionary<long, WindowCache>();
 
@@ -71,10 +72,14 @@ namespace WinCuaDriver
             _guard = guard;
             _hud = hud;
             _uia3 = new Uia3Engine();
-            _watcher = new DialogWatcher(guard, hud, _uia3);
+            _gpu = new GpuCaptureEngine();
+            _watcher = new DialogWatcher(guard, hud, _uia3, _gpu);
         }
 
         public bool IsUia3Active => _uia3.IsUia3;
+        public bool IsGpuCaptureActive => _gpu.IsAvailable;
+        public string GpuCaptureStatus => _gpu.StatusSummary;
+        public GpuCaptureEngine Gpu => _gpu;
         public DialogWatcher Watcher => _watcher;
 
         public void ClearCaches()
@@ -84,7 +89,9 @@ namespace WinCuaDriver
 
         public void Dispose()
         {
+            try { Win32Input.RestoreAllGhostWindows(); } catch { }
             _watcher.Dispose();
+            _gpu.Dispose();
         }
 
         public List<object> ListWindows(string? processFilter, string? titleContains, bool includeMinimized)
@@ -229,6 +236,15 @@ namespace WinCuaDriver
 
             // L1/L2 Native COM UIA 3.0 (CUIAutomation8): FindAllBuildCache or depth/budget-bounded BFS
             var res = _uia3.CaptureTree(hwnd, winRect, maxDepth, maxNodes, interactiveOnly, budgetMs);
+            // Auto-wake Chromium / Electron / WebView2 lazy Accessibility Tree if tree looks empty
+            if (res.Snapshots.Count <= 2 && (cls.StartsWith("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase) || cls.Contains("WebView", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (Win32Input.WakeChromiumAccessibility(hwnd))
+                {
+                    System.Threading.Thread.Sleep(65);
+                    res = _uia3.CaptureTree(hwnd, winRect, maxDepth, maxNodes, interactiveOnly, budgetMs);
+                }
+            }
             var uiaCache = new WindowCache
             {
                 WindowRect = winRect,
@@ -463,7 +479,7 @@ namespace WinCuaDriver
         /// <summary>
         /// Single-RPC dialog detect + non-blocking button click (<1-15ms, zero 500ms Revit modal stall).
         /// </summary>
-        public object ClickDialogButton(IntPtr hwnd, string? buttonRegex, bool fallbackFirst)
+        public object ClickDialogButton(IntPtr hwnd, string? buttonRegex, bool fallbackFirst, bool force = false)
         {
             var sw = Stopwatch.StartNew();
             _guard.EnsureAuthorized(hwnd, isWrite: true);
@@ -489,6 +505,8 @@ namespace WinCuaDriver
             {
                 throw new CuaException("BUTTON_NOT_FOUND", $"No matching clickable button found in dialog '{rec.Title}' (buttons: {string.Join(", ", rec.Buttons.Select(b => b.Name))}).");
             }
+
+            _guard.EnsureNotDangerousAction(target.Name, rec.Title, force);
 
             _hud.FlashAction(hwnd, new System.Drawing.Rectangle(target.Rect.X, target.Rect.Y, target.Rect.Width, target.Rect.Height), $"⚡ 点击 \"{TrimForDisplay(target.Name, 16)}\"", System.Drawing.Color.FromArgb(56, 189, 248));
             bool ok = _watcher.ExecuteFastDialogButtonClick(rec, target, out string method);
@@ -583,7 +601,7 @@ namespace WinCuaDriver
             return new { hwnd = hwnd.ToInt64(), count = matches.Count, fastPath = false, nodes = matches };
         }
 
-        public object Click(IntPtr hwnd, int? nodeId, int? x, int? y, string button, int clicks, string mode)
+        public object Click(IntPtr hwnd, int? nodeId, int? x, int? y, string button, int clicks, string mode, bool force = false)
         {
             _guard.EnsureAuthorized(hwnd, isWrite: true);
             _guard.CheckHumanIntervention(hwnd);
@@ -591,6 +609,7 @@ namespace WinCuaDriver
             if (nodeId.HasValue)
             {
                 var (el, snap) = ResolveCachedNode(hwnd, nodeId.Value);
+                _guard.EnsureNotDangerousAction(snap.Name, Win32Input.GetWindowTitleFast(hwnd), force);
                 var labelAction = string.Equals(snap.Role, "CheckBox", StringComparison.OrdinalIgnoreCase) ? "☑ 勾选" :
                                   string.Equals(snap.Role, "ListItem", StringComparison.OrdinalIgnoreCase) ? "☰ 选中" : "● 点击";
                 var labelText = string.IsNullOrEmpty(snap.Name) ? $"{labelAction} #{nodeId.Value}" : $"{labelAction} \"{TrimForDisplay(snap.Name, 16)}\"";
@@ -964,8 +983,107 @@ namespace WinCuaDriver
             return Win32Input.MoveWindowToMonitor(hwnd, monitorIndex, snap);
         }
 
-        public object LaunchProcess(string fileName, string? arguments, string? workingDir, bool stripElectron)
-            => Win32Input.LaunchProcess(fileName, arguments, workingDir, stripElectron);
+        public object LaunchProcess(string fileName, string? arguments, string? workingDir, bool stripElectron, bool enableAccessibility = false)
+            => Win32Input.LaunchProcess(fileName, arguments, workingDir, stripElectron, enableAccessibility);
+
+        public object EnterGhostMode(IntPtr hwnd, byte alpha = 1, bool clickThrough = true)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: true);
+            return Win32Input.EnterGhostMode(hwnd, alpha, clickThrough);
+        }
+
+        public object ExitGhostMode(IntPtr hwnd) => Win32Input.ExitGhostMode(hwnd);
+
+        public object RestoreAllGhostWindows()
+        {
+            int restored = Win32Input.RestoreAllGhostWindows();
+            return new { ok = true, restoredCount = restored };
+        }
+
+        public object WakeAccessibility(IntPtr hwnd)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: false);
+            bool woke = Win32Input.WakeChromiumAccessibility(hwnd);
+            return new { ok = true, hwnd = hwnd.ToInt64(), woke };
+        }
+
+        public object ElementAtPoint(int? screenX, int? screenY)
+        {
+            int x, y;
+            if (screenX.HasValue && screenY.HasValue)
+            {
+                x = screenX.Value;
+                y = screenY.Value;
+            }
+            else
+            {
+                (x, y, _) = Win32Input.GetCursorScreenAndWindow();
+            }
+
+            var snap = _uia3.ElementFromScreenPoint(x, y, out var rootHwnd, out var proc, out var title);
+            if (snap == null)
+                return new { ok = false, x, y, reason = "no_element_at_point" };
+
+            string selector;
+            if (!string.IsNullOrEmpty(snap.AutomationId))
+                selector = $"{{ role: \"{snap.Role}\", automationId: \"{snap.AutomationId}\" }}";
+            else if (!string.IsNullOrEmpty(snap.Name))
+                selector = $"{{ role: \"{snap.Role}\", name: \"{snap.Name.Replace("\"", "\\\"")}\" }}";
+            else
+                selector = $"{{ x: {snap.Rect.X + snap.Rect.Width / 2}, y: {snap.Rect.Y + snap.Rect.Height / 2} }}";
+
+            string snippet = $"const win = await cua.findWindow({{ process: \"{proc.Replace(".exe", "")}\" }});\nawait win.click({selector});";
+            return new
+            {
+                ok = true,
+                screenPoint = new { x, y },
+                window = new { hwnd = rootHwnd, processName = proc, title },
+                element = snap,
+                selector,
+                snippet
+            };
+        }
+
+        /// <summary>
+        /// Compact (<200 tokens) global desktop digest: monitors, real visible windows, ghost windows,
+        /// cursor window, active AutoPilot status, and clipboard summary.
+        /// </summary>
+        public object DesktopDigest()
+        {
+            var monitors = Win32Input.ListMonitors();
+            var wins = ListWindows(null, null, includeMinimized: false);
+            var (cx, cy, cursorHwnd) = Win32Input.GetCursorScreenAndWindow();
+            string clipPreview = "";
+            try
+            {
+                var ctxt = Win32Input.ClipboardGetText();
+                if (!string.IsNullOrEmpty(ctxt))
+                    clipPreview = ctxt.Length <= 80 ? ctxt : ctxt.Substring(0, 80) + "...";
+            }
+            catch { }
+
+            return new
+            {
+                ok = true,
+                gpuCapture = _gpu.StatusSummary,
+                uia3Active = _uia3.IsUia3,
+                monitorCount = monitors.Count,
+                monitors,
+                cursor = new
+                {
+                    x = cx,
+                    y = cy,
+                    hwnd = cursorHwnd.ToInt64(),
+                    title = cursorHwnd != IntPtr.Zero ? Win32Input.GetWindowTitleFast(cursorHwnd) : ""
+                },
+                ghostWindows = Win32Input.ListGhostWindows(),
+                autopilot = _watcher.GetAutoPilotStatus(),
+                triggers = _watcher.ListTriggers(),
+                clipboardPreview = clipPreview,
+                windowCount = wins.Count,
+                windows = wins.Take(20).ToList()
+            };
+        }
 
         public List<object> ListProcesses(string? filter) => Win32Input.ListProcesses(filter);
 
@@ -974,6 +1092,20 @@ namespace WinCuaDriver
         public object FindImageInWindow(IntPtr hwnd, string captureDir, string templatePath, double threshold, int maxMatches, int? rx, int? ry, int? rw, int? rh)
         {
             _guard.EnsureAuthorized(hwnd, isWrite: false);
+            var sw = Stopwatch.StartNew();
+
+            // L0 Zero-Disk GPU Memory Fast-Path!
+            var gpuFrame = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 24);
+            if (gpuFrame != null && gpuFrame.Width > 0 && gpuFrame.Height > 0)
+            {
+                int cx = rx ?? 0;
+                int cy = ry ?? 0;
+                int cw = rw ?? (gpuFrame.Width - cx);
+                int ch = rh ?? (gpuFrame.Height - cy);
+                var hit = VisionEngine.FindImageTemplateFromBgra(gpuFrame.Bgra, gpuFrame.Width, gpuFrame.Height, templatePath, cx, cy, cw, ch, threshold, maxMatches);
+                return new { source = gpuFrame.Engine, elapsedMs = sw.ElapsedMilliseconds, result = hit, ((dynamic)hit).ok, ((dynamic)hit).found, ((dynamic)hit).count, ((dynamic)hit).matches };
+            }
+
             dynamic shot = Win32Input.CaptureWindowOnly(hwnd, captureDir, rx, ry, rw, rh, maxWidth: 0, includeBase64: false, annotateNodes: null);
             string shotPath = (string)shot.path;
             int cropX = (int)shot.crop.x;
@@ -985,8 +1117,159 @@ namespace WinCuaDriver
 
         public object CompareWindowFrames(string pathA, string pathB) => VisionEngine.CompareFrames(pathA, pathB);
 
-        public object Screenshot(IntPtr hwnd, string captureDir, int? rx, int? ry, int? rw, int? rh, int maxWidth, bool includeBase64, bool annotate)
+        /// <summary>
+        /// Zero-disk in-memory GPU visual stability wait (<0.3ms diff per frame, 0 PNG writes!).
+        /// </summary>
+        public object WaitVisualStable(IntPtr hwnd, int quietMs, int timeoutMs, int intervalMs, double maxDiff, int? rx, int? ry, int? rw, int? rh)
         {
+            _guard.EnsureAuthorized(hwnd, isWrite: false);
+            quietMs = Math.Clamp(quietMs <= 0 ? 500 : quietMs, 100, 15000);
+            timeoutMs = Math.Clamp(timeoutMs <= 0 ? 8000 : timeoutMs, 300, 60000);
+            intervalMs = Math.Clamp(intervalMs <= 0 ? 40 : intervalMs, 16, 1000);
+            System.Drawing.Rectangle? region = (rx.HasValue && ry.HasValue && rw.HasValue && rh.HasValue)
+                ? new System.Drawing.Rectangle(rx.Value, ry.Value, rw.Value, rh.Value)
+                : null;
+
+            var sw = Stopwatch.StartNew();
+            var prev = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 40);
+            if (prev == null)
+                return new { ok = false, stable = false, reason = "gpu_capture_unavailable", elapsedMs = sw.ElapsedMilliseconds };
+
+            long stableSince = sw.ElapsedMilliseconds;
+            int framesChecked = 1;
+            double lastDiff = 0;
+
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                System.Threading.Thread.Sleep(intervalMs);
+                var cur = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 12);
+                if (cur == null) break;
+                framesChecked++;
+                var (diff, _, _) = VisionEngine.ComputeBgraGridDiff(prev, cur, region);
+                lastDiff = diff;
+                prev = cur;
+
+                if (diff <= maxDiff)
+                {
+                    if (sw.ElapsedMilliseconds - stableSince >= quietMs)
+                    {
+                        return new { ok = true, stable = true, zeroDisk = true, engine = cur.Engine, framesChecked, diffRatio = diff, elapsedMs = sw.ElapsedMilliseconds };
+                    }
+                }
+                else
+                {
+                    stableSince = sw.ElapsedMilliseconds;
+                }
+            }
+            return new { ok = false, stable = false, zeroDisk = true, framesChecked, diffRatio = lastDiff, reason = "timeout", elapsedMs = sw.ElapsedMilliseconds };
+        }
+
+        /// <summary>
+        /// Zero-disk in-memory GPU visual change wait (reacts in 1 frame ~16ms, 0 PNG writes!).
+        /// </summary>
+        public object WaitVisualChange(IntPtr hwnd, int timeoutMs, int intervalMs, double minDiff, int? rx, int? ry, int? rw, int? rh)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: false);
+            timeoutMs = Math.Clamp(timeoutMs <= 0 ? 8000 : timeoutMs, 200, 60000);
+            intervalMs = Math.Clamp(intervalMs <= 0 ? 20 : intervalMs, 10, 1000);
+            System.Drawing.Rectangle? region = (rx.HasValue && ry.HasValue && rw.HasValue && rh.HasValue)
+                ? new System.Drawing.Rectangle(rx.Value, ry.Value, rw.Value, rh.Value)
+                : null;
+
+            var sw = Stopwatch.StartNew();
+            var baseline = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 40);
+            if (baseline == null)
+                return new { ok = false, changed = false, reason = "gpu_capture_unavailable", elapsedMs = sw.ElapsedMilliseconds };
+
+            int framesChecked = 1;
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                System.Threading.Thread.Sleep(intervalMs);
+                var cur = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 12);
+                if (cur == null) break;
+                framesChecked++;
+                var (diff, cells, _) = VisionEngine.ComputeBgraGridDiff(baseline, cur, region);
+                if (diff >= minDiff)
+                {
+                    return new { ok = true, changed = true, zeroDisk = true, engine = cur.Engine, framesChecked, diffRatio = diff, changedCells = cells, elapsedMs = sw.ElapsedMilliseconds };
+                }
+            }
+            return new { ok = false, changed = false, zeroDisk = true, framesChecked, reason = "timeout", elapsedMs = sw.ElapsedMilliseconds };
+        }
+
+        public object BenchmarkCapture(IntPtr hwnd, string captureDir, int frames = 30)
+        {
+            _guard.EnsureAuthorized(hwnd, isWrite: false);
+            frames = Math.Clamp(frames <= 0 ? 30 : frames, 5, 120);
+
+            // Warm up WGC once
+            var warm = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 180);
+            var swWgc = Stopwatch.StartNew();
+            int wgcOk = 0;
+            int wgcFresh = 0;
+            int w = 0, h = 0;
+            for (int i = 0; i < frames; i++)
+            {
+                var f = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 2);
+                if (f != null)
+                {
+                    wgcOk++;
+                    if (f.IsFreshGpuFrame) wgcFresh++;
+                    w = f.Width;
+                    h = f.Height;
+                }
+            }
+            swWgc.Stop();
+
+            // Benchmark legacy PrintWindow (5 frames so we don't stall Revit UI too long)
+            int pwFrames = Math.Min(5, frames);
+            var swPw = Stopwatch.StartNew();
+            for (int i = 0; i < pwFrames; i++)
+            {
+                Win32Input.CaptureWindowOnly(hwnd, captureDir, null, null, null, null, maxWidth: 1280, includeBase64: false, annotateNodes: null);
+            }
+            swPw.Stop();
+
+            double wgcAvg = wgcOk > 0 ? swWgc.Elapsed.TotalMilliseconds / wgcOk : 0;
+            double pwAvg = swPw.Elapsed.TotalMilliseconds / pwFrames;
+            return new
+            {
+                ok = true,
+                hwnd = hwnd.ToInt64(),
+                title = Win32Input.GetWindowTitleFast(hwnd),
+                resolution = $"{w}x{h}",
+                gpuAvailable = _gpu.IsAvailable,
+                wgc = new
+                {
+                    frames = wgcOk,
+                    freshGpuFrames = wgcFresh,
+                    totalMs = Math.Round(swWgc.Elapsed.TotalMilliseconds, 2),
+                    avgMs = Math.Round(wgcAvg, 2),
+                    effectiveFps = wgcAvg > 0 ? Math.Round(1000.0 / wgcAvg, 1) : 0
+                },
+                printWindow = new
+                {
+                    frames = pwFrames,
+                    totalMs = Math.Round(swPw.Elapsed.TotalMilliseconds, 2),
+                    avgMs = Math.Round(pwAvg, 2),
+                    effectiveFps = pwAvg > 0 ? Math.Round(1000.0 / pwAvg, 1) : 0
+                },
+                speedupFactor = (wgcAvg > 0 && pwAvg > 0) ? Math.Round(pwAvg / wgcAvg, 1) : 0
+            };
+        }
+
+        public object CaptureMonitor(int monitorIndex, string captureDir, int maxWidth, string format, int quality, bool includeBase64)
+        {
+            var sw = Stopwatch.StartNew();
+            var frame = _gpu.TryCaptureMonitor(monitorIndex, waitNewFrameMs: 120);
+            if (frame == null)
+                throw new CuaException("CAPTURE_FAILED", $"WGC monitor capture failed for monitor #{monitorIndex}.");
+            return SaveGpuFrameToOutput(frame, IntPtr.Zero, captureDir, null, null, null, null, maxWidth, format, quality, includeBase64, null, sw);
+        }
+
+        public object Screenshot(IntPtr hwnd, string captureDir, int? rx, int? ry, int? rw, int? rh, int maxWidth, bool includeBase64, bool annotate, string format = "png", int quality = 82, bool useGpu = true)
+        {
+            var sw = Stopwatch.StartNew();
             _guard.EnsureAuthorized(hwnd, isWrite: false);
             _guard.UpdateActiveTarget(hwnd);
             List<NodeSnapshot>? nodesToMark = null;
@@ -1004,8 +1287,114 @@ namespace WinCuaDriver
                         .ToList();
                 }
             }
-            _hud.ShowRunning(hwnd, Win32Input.GetWindowTitleFast(hwnd), annotate ? "单窗编号标注截图" : "单窗裁剪截图");
+            _hud.ShowRunning(hwnd, Win32Input.GetWindowTitleFast(hwnd), annotate ? "GPU 单窗标注截图" : "GPU 单窗极速截图");
+
+            if (useGpu)
+            {
+                var frame = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 30);
+                if (frame != null && frame.Width > 0 && frame.Height > 0)
+                {
+                    return SaveGpuFrameToOutput(frame, hwnd, captureDir, rx, ry, rw, rh, maxWidth, format, quality, includeBase64, nodesToMark, sw);
+                }
+            }
             return Win32Input.CaptureWindowOnly(hwnd, captureDir, rx, ry, rw, rh, maxWidth, includeBase64, nodesToMark);
+        }
+
+        private static object SaveGpuFrameToOutput(
+            GpuFrame frame, IntPtr hwnd, string captureDir,
+            int? rx, int? ry, int? rw, int? rh, int maxWidth,
+            string format, int quality, bool includeBase64,
+            List<NodeSnapshot>? annotateNodes, Stopwatch sw)
+        {
+            int cropX = Math.Clamp(rx ?? 0, 0, Math.Max(0, frame.Width - 1));
+            int cropY = Math.Clamp(ry ?? 0, 0, Math.Max(0, frame.Height - 1));
+            int cropW = Math.Clamp(rw ?? (frame.Width - cropX), 1, Math.Max(1, frame.Width - cropX));
+            int cropH = Math.Clamp(rh ?? (frame.Height - cropY), 1, Math.Max(1, frame.Height - cropY));
+            var cropRect = new System.Drawing.Rectangle(cropX, cropY, cropW, cropH);
+
+            using var finalBmp = GpuCaptureEngine.CreateBitmapFromFrame(frame, cropRect, maxWidth);
+            double scale = cropW > 0 ? finalBmp.Width / (double)cropW : 1.0;
+
+            var annotatedList = new List<object>();
+            if (annotateNodes != null && annotateNodes.Count > 0)
+            {
+                using var g = System.Drawing.Graphics.FromImage(finalBmp);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using var font = new System.Drawing.Font("Segoe UI", 8.5f, System.Drawing.FontStyle.Bold);
+                var palette = new[]
+                {
+                    System.Drawing.Color.FromArgb(235, 14, 165, 233),
+                    System.Drawing.Color.FromArgb(235, 16, 185, 129),
+                    System.Drawing.Color.FromArgb(235, 168, 85, 247),
+                    System.Drawing.Color.FromArgb(235, 249, 115, 22)
+                };
+                int idx = 0;
+                foreach (var n in annotateNodes)
+                {
+                    if (n.IsOffscreen || n.Rect.Width < 8 || n.Rect.Height < 8) continue;
+                    int nx = (int)Math.Round((n.Rect.X - cropX) * scale);
+                    int ny = (int)Math.Round((n.Rect.Y - cropY) * scale);
+                    int nw = (int)Math.Round(n.Rect.Width * scale);
+                    int nh = (int)Math.Round(n.Rect.Height * scale);
+                    if (nx + nw < 0 || ny + nh < 0 || nx > finalBmp.Width || ny > finalBmp.Height) continue;
+
+                    var col = palette[idx++ % palette.Length];
+                    using var pen = new System.Drawing.Pen(col, 1.8f);
+                    g.DrawRectangle(pen, nx, ny, nw, nh);
+                    string tag = $"#{n.Id}";
+                    var sz = g.MeasureString(tag, font);
+                    int tw = (int)Math.Ceiling(sz.Width) + 6;
+                    int th = (int)Math.Ceiling(sz.Height) + 2;
+                    int tx = Math.Clamp(nx, 0, Math.Max(0, finalBmp.Width - tw));
+                    int ty = Math.Clamp(ny - th, 0, Math.Max(0, finalBmp.Height - th));
+                    using var bg = new System.Drawing.SolidBrush(col);
+                    using var fg = new System.Drawing.SolidBrush(System.Drawing.Color.White);
+                    g.FillRectangle(bg, tx, ty, tw, th);
+                    g.DrawString(tag, font, fg, tx + 3, ty + 1);
+                    annotatedList.Add(new { id = n.Id, role = n.Role, name = n.Name, automationId = n.AutomationId });
+                    if (annotatedList.Count >= 60) break;
+                }
+            }
+
+            bool isJpeg = string.Equals(format, "jpeg", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(format, "jpg", StringComparison.OrdinalIgnoreCase);
+            string ext = isJpeg ? "jpg" : "png";
+            string mime = isJpeg ? "image/jpeg" : "image/png";
+
+            byte[] bytes;
+            if (isJpeg)
+            {
+                bytes = GpuCaptureEngine.EncodeJpegBytes(finalBmp, quality);
+            }
+            else
+            {
+                using var ms = new System.IO.MemoryStream();
+                finalBmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                bytes = ms.ToArray();
+            }
+
+            System.IO.Directory.CreateDirectory(captureDir);
+            var tagId = hwnd != IntPtr.Zero ? hwnd.ToInt64().ToString() : "mon";
+            var filePath = System.IO.Path.Combine(captureDir, $"win_{tagId}_{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}.{ext}");
+            System.IO.File.WriteAllBytes(filePath, bytes);
+
+            return new
+            {
+                path = filePath,
+                mimeType = mime,
+                format = ext,
+                width = finalBmp.Width,
+                height = finalBmp.Height,
+                windowWidth = frame.Width,
+                windowHeight = frame.Height,
+                crop = new { x = cropX, y = cropY, width = cropW, height = cropH },
+                method = frame.Engine,
+                elapsedMs = sw.ElapsedMilliseconds,
+                annotated = annotateNodes != null,
+                annotatedNodes = annotateNodes != null ? annotatedList : null,
+                bytes = bytes.Length,
+                base64 = includeBase64 ? Convert.ToBase64String(bytes) : null
+            };
         }
 
         public HashSet<long> CaptureVisibleWindowSet()

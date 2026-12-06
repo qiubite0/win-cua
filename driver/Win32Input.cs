@@ -992,14 +992,21 @@ namespace WinCuaDriver
             };
         }
 
-        public static object LaunchProcess(string fileName, string? arguments, string? workingDir, bool stripElectronRunAsNode = true)
+        public static object LaunchProcess(string fileName, string? arguments, string? workingDir, bool stripElectronRunAsNode = true, bool enableAccessibility = false)
         {
             if (string.IsNullOrWhiteSpace(fileName))
                 throw new CuaException("INVALID_ARGUMENT", "fileName is required.");
+            var finalArgs = arguments ?? string.Empty;
+            if (enableAccessibility && !finalArgs.Contains("--force-renderer-accessibility", StringComparison.OrdinalIgnoreCase))
+            {
+                finalArgs = string.IsNullOrWhiteSpace(finalArgs)
+                    ? "--force-renderer-accessibility"
+                    : finalArgs + " --force-renderer-accessibility";
+            }
             var psi = new System.Diagnostics.ProcessStartInfo
             {
                 FileName = fileName.Trim(),
-                Arguments = arguments ?? string.Empty,
+                Arguments = finalArgs,
                 WorkingDirectory = string.IsNullOrWhiteSpace(workingDir) ? Environment.CurrentDirectory : workingDir.Trim(),
                 UseShellExecute = !stripElectronRunAsNode
             };
@@ -1010,7 +1017,156 @@ namespace WinCuaDriver
             var proc = System.Diagnostics.Process.Start(psi);
             if (proc == null)
                 throw new CuaException("LAUNCH_FAILED", $"Failed to launch '{fileName}'.");
-            return new { ok = true, pid = proc.Id, processName = SafetyGuard.NormalizeProcessName(proc.ProcessName), fileName };
+            return new { ok = true, pid = proc.Id, processName = SafetyGuard.NormalizeProcessName(proc.ProcessName), fileName, enableAccessibility };
+        }
+
+        // --- Single-Screen Zero-VM Invisible Parallel Workspace (Ghost Mode) ---
+
+        private sealed class GhostWindowBackup
+        {
+            public long Hwnd { get; init; }
+            public int OriginalExStyle { get; init; }
+            public string Title { get; init; } = string.Empty;
+            public string ProcessName { get; init; } = string.Empty;
+            public long EnteredAtTick { get; init; }
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, GhostWindowBackup> _ghostWindows = new();
+
+        /// <summary>
+        /// Zero-VM single-screen invisible parallel workspace:
+        /// Applies WS_EX_LAYERED (alpha=1, 0.4% opacity = invisible) + WS_EX_TRANSPARENT (mouse click-through) + WS_EX_NOACTIVATE
+        /// while DWM keeps compositing at 60 FPS so WGC GPU capture & UIA3/Win32 background automation keep working!
+        /// </summary>
+        public static object EnterGhostMode(IntPtr hwnd, byte alpha = 1, bool clickThrough = true)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd))
+                throw new CuaException("WINDOW_NOT_FOUND", $"Window {hwnd.ToInt64()} does not exist.");
+            if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+
+            long key = hwnd.ToInt64();
+            int origEx = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            _ghostWindows.TryAdd(key, new GhostWindowBackup
+            {
+                Hwnd = key,
+                OriginalExStyle = origEx,
+                Title = GetWindowTitleFast(hwnd),
+                ProcessName = SafetyGuard.GetProcessNameForWindow(hwnd),
+                EnteredAtTick = Environment.TickCount64
+            });
+
+            int newEx = origEx | WS_EX_LAYERED | WS_EX_NOACTIVATE | (clickThrough ? WS_EX_TRANSPARENT : 0);
+            SetWindowLongW(hwnd, GWL_EXSTYLE, newEx);
+            byte clampedAlpha = Math.Clamp(alpha, (byte)1, (byte)255);
+            SetLayeredWindowAttributes(hwnd, 0, clampedAlpha, LWA_ALPHA);
+            SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
+            return new
+            {
+                ok = true,
+                hwnd = key,
+                ghostMode = true,
+                alpha = clampedAlpha,
+                clickThrough,
+                title = GetWindowTitleFast(hwnd),
+                activeGhostCount = _ghostWindows.Count
+            };
+        }
+
+        public static object ExitGhostMode(IntPtr hwnd)
+        {
+            long key = hwnd.ToInt64();
+            if (!_ghostWindows.TryRemove(key, out var bak))
+            {
+                return new { ok = true, hwnd = key, restored = false, reason = "not_in_ghost_mode" };
+            }
+            if (IsWindow(hwnd))
+            {
+                SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                SetWindowLongW(hwnd, GWL_EXSTYLE, bak.OriginalExStyle);
+                SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+            return new { ok = true, hwnd = key, restored = true, title = bak.Title, activeGhostCount = _ghostWindows.Count };
+        }
+
+        public static int RestoreAllGhostWindows()
+        {
+            int count = 0;
+            foreach (var key in _ghostWindows.Keys.ToArray())
+            {
+                if (_ghostWindows.TryRemove(key, out var bak))
+                {
+                    var h = new IntPtr(key);
+                    if (IsWindow(h))
+                    {
+                        try
+                        {
+                            SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
+                            SetWindowLongW(h, GWL_EXSTYLE, bak.OriginalExStyle);
+                            SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                            count++;
+                        }
+                        catch { }
+                    }
+                }
+            }
+            return count;
+        }
+
+        public static List<object> ListGhostWindows()
+        {
+            var list = new List<object>();
+            foreach (var kv in _ghostWindows)
+            {
+                var h = new IntPtr(kv.Key);
+                if (!IsWindow(h)) { _ghostWindows.TryRemove(kv.Key, out _); continue; }
+                list.Add(new { hwnd = kv.Key, title = kv.Value.Title, processName = kv.Value.ProcessName });
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Wakes Chromium / Electron / WebView2 lazy Accessibility Tree by sending WM_GETOBJECT(OBJID_CLIENT)
+        /// to Chrome_RenderWidgetHostHWND children. Solves empty UIA trees on Chrome, Edge, VS Code, Feishu, DingTalk, Notion.
+        /// </summary>
+        public static bool WakeChromiumAccessibility(IntPtr rootHwnd)
+        {
+            if (rootHwnd == IntPtr.Zero || !IsWindow(rootHwnd)) return false;
+            var cls = GetWindowClassFast(rootHwnd);
+            bool looksChromium = cls.StartsWith("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase) ||
+                                 cls.Contains("WebView", StringComparison.OrdinalIgnoreCase);
+            bool woke = false;
+            EnumChildWindows(rootHwnd, (child, _) =>
+            {
+                var cCls = GetWindowClassFast(child);
+                if (cCls.StartsWith("Chrome_RenderWidgetHost", StringComparison.OrdinalIgnoreCase) ||
+                    cCls.Contains("WebView", StringComparison.OrdinalIgnoreCase))
+                {
+                    SendMessageTimeout(child, WM_GETOBJECT, IntPtr.Zero, new IntPtr(OBJID_CLIENT), SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 120, out _);
+                    woke = true;
+                }
+                return true;
+            }, IntPtr.Zero);
+            if (!woke && looksChromium)
+            {
+                SendMessageTimeout(rootHwnd, WM_GETOBJECT, IntPtr.Zero, new IntPtr(OBJID_CLIENT), SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 120, out _);
+                woke = true;
+            }
+            return woke;
+        }
+
+        public static IntPtr GetRootWindowAtPoint(int x, int y)
+        {
+            var under = WindowFromPoint(new POINT { X = x, Y = y });
+            return under != IntPtr.Zero ? SafetyGuard.GetRootWindow(under) : IntPtr.Zero;
+        }
+
+        public static (int x, int y, IntPtr rootHwnd) GetCursorScreenAndWindow()
+        {
+            if (!GetCursorPos(out var pt)) return (0, 0, IntPtr.Zero);
+            var under = WindowFromPoint(pt);
+            var root = under != IntPtr.Zero ? SafetyGuard.GetRootWindow(under) : IntPtr.Zero;
+            return (pt.X, pt.Y, root);
         }
 
         public static List<object> ListProcesses(string? filter)
@@ -1773,8 +1929,28 @@ namespace WinCuaDriver
         [DllImport("user32.dll")]
         private static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
 
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_FRAMECHANGED = 0x0020;
+        private static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
+        private const int GWL_EXSTYLE = -20;
+        private const int WS_EX_TRANSPARENT = 0x00000020;
+        private const int WS_EX_LAYERED = 0x00080000;
+        private const int WS_EX_NOACTIVATE = 0x08000000;
+        private const uint LWA_ALPHA = 0x00000002;
+        private const uint WM_GETOBJECT = 0x003D;
+        private const int OBJID_CLIENT = -4;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowLongW(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(POINT point);
 
         [DllImport("user32.dll")]
         private static extern bool BlockInput(bool fBlockIt);

@@ -51,6 +51,44 @@ namespace WinCuaDriver
         public long ElapsedMs { get; set; }
     }
 
+    public sealed class DesktopTriggerRule
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Kind { get; set; } = "window"; // "window" | "clipboard" | "visual"
+        public string? Process { get; set; }
+        public string? Pattern { get; set; } // title/body regex for window, text regex for clipboard
+        public long Hwnd { get; set; }       // target hwnd for visual trigger
+        public int? RegionX { get; set; }
+        public int? RegionY { get; set; }
+        public int? RegionW { get; set; }
+        public int? RegionH { get; set; }
+        public double MinDiff { get; set; } = 0.015;
+        public int IntervalMs { get; set; } = 150;
+        public int MaxHits { get; set; } = 50;
+        public long ExpiresAtTick { get; set; }
+        public int Hits;
+        internal Regex? CompiledPattern;
+        internal GpuFrame? LastVisualFrame;
+        internal long LastPollTick;
+
+        public void Compile()
+        {
+            const RegexOptions opts = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
+            CompiledPattern = string.IsNullOrWhiteSpace(Pattern) ? null : new Regex(Pattern, opts, TimeSpan.FromMilliseconds(80));
+        }
+    }
+
+    public sealed class DesktopTriggerEvent
+    {
+        public string TimestampUtc { get; set; } = string.Empty;
+        public string TriggerId { get; set; } = string.Empty;
+        public string Kind { get; set; } = string.Empty;
+        public long Hwnd { get; set; }
+        public string ProcessName { get; set; } = string.Empty;
+        public string Summary { get; set; } = string.Empty;
+        public double? DiffRatio { get; set; }
+    }
+
     public sealed class HotDialogRecord
     {
         public long Hwnd { get; set; }
@@ -78,6 +116,7 @@ namespace WinCuaDriver
         private readonly SafetyGuard _guard;
         private readonly OverlayHud _hud;
         private readonly Uia3Engine _uia3;
+        private readonly GpuCaptureEngine? _gpu;
 
         private readonly ConcurrentDictionary<long, HotDialogRecord> _hotDialogs = new();
         private readonly ConcurrentDictionary<long, long> _handledCooldown = new();
@@ -87,6 +126,12 @@ namespace WinCuaDriver
         private readonly List<AutoPilotRule> _rules = new();
         private readonly object _historyLock = new();
         private readonly List<AutoPilotLogEntry> _history = new();
+
+        private readonly object _triggersLock = new();
+        private readonly List<DesktopTriggerRule> _triggers = new();
+        private readonly List<DesktopTriggerEvent> _triggerEvents = new();
+        private ClipboardListenerForm? _clipForm;
+        private Thread? _visualTriggerThread;
 
         private readonly object _waitLock = new();
         private long _eventGeneration;
@@ -102,11 +147,12 @@ namespace WinCuaDriver
         private IntPtr _hookObjectShow;
         private IntPtr _hookObjectDestroy;
 
-        public DialogWatcher(SafetyGuard guard, OverlayHud hud, Uia3Engine uia3)
+        public DialogWatcher(SafetyGuard guard, OverlayHud hud, Uia3Engine uia3, GpuCaptureEngine? gpu = null)
         {
             _guard = guard;
             _hud = hud;
             _uia3 = uia3;
+            _gpu = gpu;
             Start();
         }
 
@@ -141,11 +187,15 @@ namespace WinCuaDriver
                 _hookObjectShow = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, IntPtr.Zero, _winEventProc, 0, 0, flags);
                 _hookObjectDestroy = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, IntPtr.Zero, _winEventProc, 0, 0, flags);
 
+                _clipForm = new ClipboardListenerForm(OnClipboardChanged);
+                _ = _clipForm.Handle;
+
                 Application.Run();
             }
             catch { }
             finally
             {
+                try { _clipForm?.Dispose(); _clipForm = null; } catch { }
                 if (_hookDialogStart != IntPtr.Zero) { UnhookWinEvent(_hookDialogStart); _hookDialogStart = IntPtr.Zero; }
                 if (_hookObjectShow != IntPtr.Zero) { UnhookWinEvent(_hookObjectShow); _hookObjectShow = IntPtr.Zero; }
                 if (_hookObjectDestroy != IntPtr.Zero) { UnhookWinEvent(_hookObjectDestroy); _hookObjectDestroy = IntPtr.Zero; }
@@ -243,6 +293,7 @@ namespace WinCuaDriver
 
             _hotDialogs[rec.Hwnd] = rec;
             SignalDialogArrived();
+            EvaluateWindowTriggers(rec);
 
             if (hasActiveRules)
             {
@@ -580,6 +631,8 @@ namespace WinCuaDriver
 
                 if (btn != null)
                 {
+                    // DangerGuard rail: AutoPilot NEVER auto-clicks destructive buttons!
+                    if (_guard.IsDangerousSemantic(btn.Name)) return false;
                     ok = ExecuteFastDialogButtonClick(rec, btn, out method);
                     clickedButton = btn.Name;
                 }
@@ -663,6 +716,248 @@ namespace WinCuaDriver
 
             method = "None";
             return false;
+        }
+
+        // --- Desktop Event Triggers (window / clipboard / visual WGC region) ---
+
+        public object AddTrigger(DesktopTriggerRule rule)
+        {
+            long now = Environment.TickCount64;
+            if (string.IsNullOrWhiteSpace(rule.Id))
+                rule.Id = "trg-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            if (rule.ExpiresAtTick <= now)
+                rule.ExpiresAtTick = now + 600_000;
+            rule.IntervalMs = Math.Clamp(rule.IntervalMs <= 0 ? 150 : rule.IntervalMs, 40, 5000);
+            rule.Compile();
+
+            bool needVisualLoop = string.Equals(rule.Kind, "visual", StringComparison.OrdinalIgnoreCase);
+            lock (_triggersLock)
+            {
+                _triggers.RemoveAll(t => string.Equals(t.Id, rule.Id, StringComparison.OrdinalIgnoreCase));
+                _triggers.Add(rule);
+            }
+            if (needVisualLoop) EnsureVisualTriggerThread();
+            return ListTriggers();
+        }
+
+        public object RemoveTrigger(string? id = null)
+        {
+            lock (_triggersLock)
+            {
+                if (string.IsNullOrWhiteSpace(id)) _triggers.Clear();
+                else _triggers.RemoveAll(t => string.Equals(t.Id, id.Trim(), StringComparison.OrdinalIgnoreCase));
+            }
+            return ListTriggers();
+        }
+
+        public object ListTriggers()
+        {
+            long now = Environment.TickCount64;
+            lock (_triggersLock)
+            {
+                _triggers.RemoveAll(t => t.ExpiresAtTick <= now || (t.MaxHits > 0 && t.Hits >= t.MaxHits));
+                var items = _triggers.Select(t => (object)new
+                {
+                    id = t.Id,
+                    kind = t.Kind,
+                    process = t.Process,
+                    pattern = t.Pattern,
+                    hwnd = t.Hwnd,
+                    minDiff = t.MinDiff,
+                    hits = t.Hits,
+                    maxHits = t.MaxHits,
+                    remainingMs = Math.Max(0, t.ExpiresAtTick - now)
+                }).ToList();
+                return new { ok = true, count = items.Count, triggers = items, eventCount = _triggerEvents.Count };
+            }
+        }
+
+        public List<DesktopTriggerEvent> GetTriggerEvents(bool clear = false)
+        {
+            lock (_triggersLock)
+            {
+                var copy = new List<DesktopTriggerEvent>(_triggerEvents);
+                if (clear) _triggerEvents.Clear();
+                return copy;
+            }
+        }
+
+        private void RecordTriggerEvent(DesktopTriggerEvent ev)
+        {
+            lock (_triggersLock)
+            {
+                if (_triggerEvents.Count >= 120) _triggerEvents.RemoveAt(0);
+                _triggerEvents.Add(ev);
+            }
+        }
+
+        private void EvaluateWindowTriggers(HotDialogRecord rec)
+        {
+            long now = Environment.TickCount64;
+            string combined = rec.Title + "\n" + string.Join("\n", rec.Texts);
+            List<DesktopTriggerRule> matched;
+            lock (_triggersLock)
+            {
+                matched = _triggers.Where(t =>
+                    string.Equals(t.Kind, "window", StringComparison.OrdinalIgnoreCase) &&
+                    t.ExpiresAtTick > now && (t.MaxHits <= 0 || t.Hits < t.MaxHits) &&
+                    (string.IsNullOrWhiteSpace(t.Process) || rec.ProcessName.Contains(t.Process.Trim(), StringComparison.OrdinalIgnoreCase)) &&
+                    (t.CompiledPattern == null || t.CompiledPattern.IsMatch(combined))).ToList();
+            }
+            foreach (var t in matched)
+            {
+                Interlocked.Increment(ref t.Hits);
+                RecordTriggerEvent(new DesktopTriggerEvent
+                {
+                    TimestampUtc = DateTime.UtcNow.ToString("o"),
+                    TriggerId = t.Id,
+                    Kind = "window",
+                    Hwnd = rec.Hwnd,
+                    ProcessName = rec.ProcessName,
+                    Summary = $"{rec.Title}: {(combined.Length > 120 ? combined.Substring(0, 120) + "..." : combined)}"
+                });
+            }
+        }
+
+        private void OnClipboardChanged()
+        {
+            long now = Environment.TickCount64;
+            bool anyClip;
+            lock (_triggersLock)
+            {
+                anyClip = _triggers.Any(t => string.Equals(t.Kind, "clipboard", StringComparison.OrdinalIgnoreCase) &&
+                                             t.ExpiresAtTick > now && (t.MaxHits <= 0 || t.Hits < t.MaxHits));
+            }
+            if (!anyClip) return;
+
+            string text;
+            try { text = Win32Input.ClipboardGetText(); } catch { return; }
+            if (string.IsNullOrEmpty(text)) return;
+
+            List<DesktopTriggerRule> matched;
+            lock (_triggersLock)
+            {
+                matched = _triggers.Where(t =>
+                    string.Equals(t.Kind, "clipboard", StringComparison.OrdinalIgnoreCase) &&
+                    t.ExpiresAtTick > now && (t.MaxHits <= 0 || t.Hits < t.MaxHits) &&
+                    (t.CompiledPattern == null || t.CompiledPattern.IsMatch(text))).ToList();
+            }
+            foreach (var t in matched)
+            {
+                Interlocked.Increment(ref t.Hits);
+                RecordTriggerEvent(new DesktopTriggerEvent
+                {
+                    TimestampUtc = DateTime.UtcNow.ToString("o"),
+                    TriggerId = t.Id,
+                    Kind = "clipboard",
+                    Summary = text.Length <= 160 ? text : text.Substring(0, 160) + "..."
+                });
+            }
+        }
+
+        private void EnsureVisualTriggerThread()
+        {
+            if (_visualTriggerThread != null || _gpu == null) return;
+            _visualTriggerThread = new Thread(VisualTriggerLoop)
+            {
+                IsBackground = true,
+                Name = "WinCuaVisualTriggers"
+            };
+            _visualTriggerThread.SetApartmentState(ApartmentState.MTA);
+            _visualTriggerThread.Start();
+        }
+
+        private void VisualTriggerLoop()
+        {
+            while (!_disposed)
+            {
+                long now = Environment.TickCount64;
+                List<DesktopTriggerRule> active;
+                lock (_triggersLock)
+                {
+                    _triggers.RemoveAll(t => t.ExpiresAtTick <= now || (t.MaxHits > 0 && t.Hits >= t.MaxHits));
+                    active = _triggers.Where(t => string.Equals(t.Kind, "visual", StringComparison.OrdinalIgnoreCase) && t.Hwnd != 0).ToList();
+                }
+
+                if (active.Count == 0)
+                {
+                    Thread.Sleep(150);
+                    continue;
+                }
+
+                foreach (var t in active)
+                {
+                    if (now - t.LastPollTick < t.IntervalMs) continue;
+                    t.LastPollTick = now;
+                    var frame = _gpu?.TryCaptureWindow(new IntPtr(t.Hwnd), waitNewFrameMs: 8);
+                    if (frame == null) continue;
+                    if (t.LastVisualFrame != null)
+                    {
+                        System.Drawing.Rectangle? reg = (t.RegionX.HasValue && t.RegionY.HasValue && t.RegionW.HasValue && t.RegionH.HasValue)
+                            ? new System.Drawing.Rectangle(t.RegionX.Value, t.RegionY.Value, t.RegionW.Value, t.RegionH.Value)
+                            : null;
+                        var (diff, _, _) = VisionEngine.ComputeBgraGridDiff(t.LastVisualFrame, frame, reg);
+                        if (diff >= t.MinDiff)
+                        {
+                            Interlocked.Increment(ref t.Hits);
+                            RecordTriggerEvent(new DesktopTriggerEvent
+                            {
+                                TimestampUtc = DateTime.UtcNow.ToString("o"),
+                                TriggerId = t.Id,
+                                Kind = "visual",
+                                Hwnd = t.Hwnd,
+                                ProcessName = SafetyGuard.GetProcessNameForWindow(new IntPtr(t.Hwnd)),
+                                Summary = $"Visual change detected (diffRatio={diff})",
+                                DiffRatio = diff
+                            });
+                        }
+                    }
+                    t.LastVisualFrame = frame;
+                }
+                Thread.Sleep(40);
+            }
+        }
+
+        private sealed class ClipboardListenerForm : Form
+        {
+            private readonly Action _onChanged;
+            private const int WM_CLIPBOARDUPDATE = 0x031D;
+
+            public ClipboardListenerForm(Action onChanged)
+            {
+                _onChanged = onChanged;
+                ShowInTaskbar = false;
+                FormBorderStyle = FormBorderStyle.None;
+                Opacity = 0;
+                Size = new System.Drawing.Size(1, 1);
+            }
+
+            protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                try { AddClipboardFormatListener(Handle); } catch { }
+            }
+
+            protected override void OnHandleDestroyed(EventArgs e)
+            {
+                try { RemoveClipboardFormatListener(Handle); } catch { }
+                base.OnHandleDestroyed(e);
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WM_CLIPBOARDUPDATE)
+                {
+                    try { _onChanged(); } catch { }
+                }
+                base.WndProc(ref m);
+            }
+
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern bool AddClipboardFormatListener(IntPtr hwnd);
+
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
         }
 
         public void Dispose()

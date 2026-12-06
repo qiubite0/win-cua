@@ -122,6 +122,54 @@ async function main() {
     case "stop":
       console.log(JSON.stringify(await rpc("emergency_stop", { reason: "CLI wincua stop" }, false), null, 2));
       break;
+    case "digest":
+      console.log(JSON.stringify(await rpc("desktop_digest"), null, 2));
+      break;
+    case "pick": {
+      const delay = Number(rest[0]) || 0;
+      if (delay > 0) {
+        console.error(`Move mouse onto target element... picking in ${delay}ms`);
+        await new Promise((r) => setTimeout(r, delay));
+      }
+      const res = await rpc("element_at_point", {});
+      console.log(JSON.stringify(res, null, 2));
+      break;
+    }
+    case "bench": {
+      const hwnd = Number(rest[0]);
+      if (!hwnd) throw new Error("Usage: wincua bench <hwnd> [frames=30]");
+      console.log(JSON.stringify(await rpc("benchmark_capture", { hwnd, frames: Number(rest[1]) || 30 }), null, 2));
+      break;
+    }
+    case "ghost-restore":
+      console.log(JSON.stringify(await rpc("ghost_restore_all"), null, 2));
+      break;
+    case "studio": {
+      await rpc("ping", {}, true);
+      const info = JSON.parse(fs.readFileSync(path.join(STATE_DIR, "daemon.json"), "utf8"));
+      if (!info.studioUrl) throw new Error("Live Studio URL unavailable (HTTP listener not active).");
+      console.log("Opening WinCUA v4.0 Live Studio:", info.studioUrl);
+      spawn("cmd", ["/c", "start", "", info.studioUrl], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+      break;
+    }
+    case "macro": {
+      const sub = (rest[0] || "list").toLowerCase();
+      if (sub === "list") {
+        console.log(await runViaMcp("return cua.macro.list()", "wincua-macro"));
+      } else if (sub === "run") {
+        const name = rest[1];
+        if (!name) throw new Error("Usage: wincua macro run <name> [k=v ...]");
+        const vars = {};
+        for (const pair of rest.slice(2)) {
+          const eq = pair.indexOf("=");
+          if (eq > 0) vars[pair.slice(0, eq)] = pair.slice(eq + 1);
+        }
+        console.log(await runViaMcp(`return await cua.macro.run(${JSON.stringify(name)}, ${JSON.stringify(vars)})`, "wincua-macro"));
+      } else {
+        throw new Error("Usage: wincua macro <list|run <name> [k=v ...]>");
+      }
+      break;
+    }
     case "run": {
       const code = rest.join(" ");
       if (!code.trim()) throw new Error("Usage: wincua run \"return await cua.monitors()\"");
@@ -145,15 +193,21 @@ async function main() {
       break;
     }
     default:
-      console.log(`WinCUA v2.0 CLI — Multi-Agent Windows Desktop Automation Bus
+      console.log(`WinCUA v4.0 CLI — OS-Native Autonomous Windows Desktop Kernel
 
 Usage:
-  wincua status                    Show shared daemon health, elevation, mode & queue
+  wincua status                    Show daemon health, UIA3, WGC GPU, elevation & queue
+  wincua digest                    Compact (<200 token) global desktop digest
+  wincua studio                    Open WinCUA Live Studio (WGC GPU stream + visual picker)
+  wincua pick [delayMs]            Inspect UI element under mouse cursor & print selector
+  wincua bench <hwnd> [frames]     Benchmark WGC GPU vs PrintWindow FPS on a live window
+  wincua ghost-restore             Restore all Ghost Mode invisible windows immediately
+  wincua macro <list|run <name>>   List or replay 0-Token deterministic UI macros
   wincua windows [--all]           List visible desktop windows
   wincua monitors                  List all monitors & working areas
-  wincua mode <ultimate|soft_pause|off>  Switch human-yield mode (persisted)
-  wincua stop                      Emergency-stop active task & clear queued agents
-  wincua run "<async JS>"          Execute cua_run_code batch from any terminal/agent
+  wincua mode <ultimate|soft_pause|off>  Switch human-yield mode
+  wincua stop                      Emergency-stop & restore ghost windows
+  wincua run "<async JS>"          Execute cua_run_code batch from any terminal
   wincua daemon <start|stop|restart|status>  Manage shared WinCuaDaemon_v2
 `);
   }

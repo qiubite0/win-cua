@@ -295,9 +295,25 @@ function createWindowHandle(hwnd, attachedImages) {
       return driver.call("click_dialog_button", {
         hwnd: numHwnd,
         buttonRegex: pattern,
-        fallbackFirst: Boolean(opts.fallbackFirst)
+        fallbackFirst: Boolean(opts.fallbackFirst),
+        force: Boolean(opts.force)
       });
     },
+
+    enterGhostMode(opts = {}) {
+      return driver.call("ghost_enter", {
+        hwnd: numHwnd,
+        alpha: typeof opts.alpha === "number" ? opts.alpha : 1,
+        clickThrough: opts.clickThrough !== false
+      });
+    },
+
+    exitGhostMode: () => driver.call("ghost_exit", { hwnd: numHwnd }),
+
+    wakeAccessibility: () => driver.call("wake_accessibility", { hwnd: numHwnd }),
+
+    benchmarkCapture: (opts = {}) =>
+      driver.call("benchmark_capture", { hwnd: numHwnd, frames: Number(opts.frames) || 30 }, 45000),
 
     async find(query = {}) {
       const res = await driver.call("find_nodes", {
@@ -338,7 +354,8 @@ function createWindowHandle(hwnd, attachedImages) {
         hwnd: numHwnd,
         button: opts.button ?? "left",
         clicks: opts.clicks ?? 1,
-        mode: opts.mode ?? "auto"
+        mode: opts.mode ?? "auto",
+        force: Boolean(opts.force)
       };
       if (target && typeof target === "object" && typeof target.x === "number" && typeof target.y === "number" && target.id === undefined) {
         params.x = Math.round(target.x);
@@ -347,6 +364,82 @@ function createWindowHandle(hwnd, attachedImages) {
         params.nodeId = await resolveTargetNodeId(target);
       }
       return driver.call("click", params);
+    },
+
+    /**
+     * Four-mode self-healing intent click:
+     * L0 UIA3 semantic match -> L1 Chromium/Electron accessibility wake -> L2 2x offline OCR ->
+     * L3 post-click WGC GPU zero-disk diff verify (auto-upgrades swallowed background click to physical click!).
+     */
+    async smartClick(intent, opts = {}) {
+      const text = typeof intent === "string" ? intent.trim() : "";
+      const selector = typeof intent === "object" && intent !== null ? intent : null;
+      const expectChange = opts.expectChange !== false;
+      const force = Boolean(opts.force);
+
+      async function findViaUia() {
+        if (selector) {
+          const hits = await handle.find({ ...selector, refresh: true });
+          return hits[0] || null;
+        }
+        let hits = await handle.find({ name: text, refresh: true });
+        if (!hits.length) hits = await handle.find({ nameContains: text, refresh: false });
+        if (!hits.length) {
+          await handle.tree({ maxDepth: 6, maxNodes: 260, interactiveOnly: true, budgetMs: 1400 });
+          hits = await handle.find({ nameContains: text, refresh: false });
+        }
+        return hits[0] || null;
+      }
+
+      let targetNode = await findViaUia();
+      let woke = false;
+      if (!targetNode) {
+        const w = await handle.wakeAccessibility().catch(() => ({ woke: false }));
+        if (w?.woke) {
+          woke = true;
+          await new Promise((r) => setTimeout(r, 80));
+          targetNode = await findViaUia();
+        }
+      }
+
+      if (targetNode) {
+        const res = await handle.click(targetNode.id, { mode: opts.mode ?? "auto", force });
+        if (expectChange && (opts.mode ?? "auto") === "auto") {
+          const vis = await handle.waitVisualChange({ timeoutMs: 260, intervalMs: 25, minDiff: 0.004 }).catch(() => null);
+          const dlgs = await handle.dialogs().catch(() => []);
+          if (!vis?.changed && (!dlgs || !dlgs.length) && opts.autoUpgradePhysical !== false) {
+            const up = await handle.click(targetNode.id, { mode: "physical", force });
+            return { ok: true, strategy: "UIA3+SelfHealPhysical", woke, node: targetNode, click: up };
+          }
+          return { ok: true, strategy: "UIA3.Verified", woke, visualChanged: Boolean(vis?.changed), popupCount: dlgs?.length || 0, node: targetNode, click: res };
+        }
+        return { ok: true, strategy: "UIA3", woke, node: targetNode, click: res };
+      }
+
+      if (text && opts.allowOcrFallback !== false) {
+        const hit = await handle.clickText(text, { mode: "physical" });
+        return { ok: true, strategy: "OCR.Fallback", woke, hit };
+      }
+      throw new CuaError("SMART_CLICK_NOT_FOUND", `smartClick could not locate '${text || JSON.stringify(selector)}' via UIA3 or OCR.`);
+    },
+
+    async smartFill(intent, value, opts = {}) {
+      const text = typeof intent === "string" ? intent.trim() : "";
+      const selector = typeof intent === "object" && intent !== null ? intent : { role: "Edit", nameContains: text };
+      let hits = await handle.find({ ...selector, refresh: true });
+      if (!hits.length) {
+        await handle.tree({ maxDepth: 6, maxNodes: 260, interactiveOnly: true, budgetMs: 1400 });
+        hits = await handle.find({ ...selector, refresh: false });
+      }
+      if (!hits.length) throw new CuaError("NODE_NOT_FOUND", `smartFill could not locate input '${text || JSON.stringify(selector)}'.`);
+      const node = hits[0];
+      try {
+        const res = await handle.setValue(node.id, String(value ?? ""), { verify: opts.verify !== false });
+        return { ok: true, strategy: "setValue", node, res };
+      } catch {
+        const res = await handle.pasteText(node.id, String(value ?? ""), { clearFirst: opts.clearFirst !== false, restoreClipboard: true });
+        return { ok: true, strategy: "pasteText", node, res };
+      }
     },
 
     async toggle(node, desiredBool = null) {
@@ -522,10 +615,13 @@ function createWindowHandle(hwnd, attachedImages) {
         height: opts.height ?? null,
         maxWidth: opts.maxWidth ?? 1280,
         includeBase64: attach,
-        annotate
+        annotate,
+        format: opts.format ?? "png",
+        quality: typeof opts.quality === "number" ? opts.quality : 82,
+        useGpu: opts.useGpu !== false
       });
       if (attach && res.base64) {
-        attachedImages.push({ mimeType: "image/png", data: res.base64, path: res.path });
+        attachedImages.push({ mimeType: res.mimeType || "image/png", data: res.base64, path: res.path });
         const { base64, ...meta } = res;
         return meta;
       }
@@ -642,47 +738,34 @@ function createWindowHandle(hwnd, attachedImages) {
     },
 
     async waitVisualStable(opts = {}) {
-      const quietMs = Math.max(150, Number(opts.quietMs) || 600);
-      const timeoutMs = Math.max(500, Number(opts.timeoutMs) || 8000);
-      const intervalMs = Math.max(80, Number(opts.intervalMs) || 200);
-      const maxDiff = typeof opts.maxDiff === "number" ? opts.maxDiff : 0.008;
-
-      const deadline = Date.now() + timeoutMs;
-      let prev = await handle.screenshot({ maxWidth: 640 });
-      let stableSince = Date.now();
-
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, intervalMs));
-        const cur = await handle.screenshot({ maxWidth: 640 });
-        const diff = await driver.call("compare_frames", { pathA: prev.path, pathB: cur.path });
-        prev = cur;
-        if (diff.diffRatio <= maxDiff) {
-          if (Date.now() - stableSince >= quietMs) {
-            return { ok: true, stable: true, diffRatio: diff.diffRatio, elapsedMs: Date.now() - (deadline - timeoutMs) };
-          }
-        } else {
-          stableSince = Date.now();
-        }
-      }
-      return { ok: false, stable: false, reason: "timeout" };
+      const region = opts.region || opts;
+      const timeoutMs = Math.max(300, Number(opts.timeoutMs) || 8000);
+      return driver.call("wait_visual_stable", {
+        hwnd: numHwnd,
+        quietMs: Math.max(100, Number(opts.quietMs) || 500),
+        timeoutMs,
+        intervalMs: Math.max(16, Number(opts.intervalMs) || 40),
+        maxDiff: typeof opts.maxDiff === "number" ? opts.maxDiff : 0.008,
+        x: region.x ?? null,
+        y: region.y ?? null,
+        width: region.width ?? null,
+        height: region.height ?? null
+      }, timeoutMs + 5000);
     },
 
     async waitVisualChange(opts = {}) {
-      const timeoutMs = Math.max(400, Number(opts.timeoutMs) || 8000);
-      const intervalMs = Math.max(80, Number(opts.intervalMs) || 180);
-      const minDiff = typeof opts.minDiff === "number" ? opts.minDiff : 0.012;
-
-      const baseline = await handle.screenshot({ maxWidth: 640 });
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, intervalMs));
-        const cur = await handle.screenshot({ maxWidth: 640 });
-        const diff = await driver.call("compare_frames", { pathA: baseline.path, pathB: cur.path });
-        if (diff.diffRatio >= minDiff) {
-          return { ok: true, changed: true, diffRatio: diff.diffRatio, changedCells: diff.changedCells };
-        }
-      }
-      return { ok: false, changed: false, reason: "timeout" };
+      const region = opts.region || opts;
+      const timeoutMs = Math.max(200, Number(opts.timeoutMs) || 8000);
+      return driver.call("wait_visual_change", {
+        hwnd: numHwnd,
+        timeoutMs,
+        intervalMs: Math.max(10, Number(opts.intervalMs) || 20),
+        minDiff: typeof opts.minDiff === "number" ? opts.minDiff : 0.012,
+        x: region.x ?? null,
+        y: region.y ?? null,
+        width: region.width ?? null,
+        height: region.height ?? null
+      }, timeoutMs + 5000);
     },
 
     dialogs: () => driver.call("find_dialogs", { hwnd: numHwnd }),
@@ -786,8 +869,40 @@ function buildCuaApi(attachedImages, controlFlags) {
         humanResumeIdleMs: opts.humanResumeIdleMs ?? null,
         standbyAfterBatchMs: opts.standbyAfterBatchMs ?? null,
         overlayEnabled: opts.overlayEnabled ?? null,
+        dangerGuardEnabled: opts.dangerGuardEnabled ?? null,
         persist: opts.persist !== false
       }),
+
+    desktopDigest: () => driver.call("desktop_digest", {}),
+    elementAtPoint: (x = null, y = null) => driver.call("element_at_point", { x, y }),
+
+    async captureMonitor(monitorIndex = 0, opts = {}) {
+      const attach = Boolean(opts.attach);
+      const res = await driver.call("capture_monitor", {
+        monitorIndex: Number(monitorIndex) || 0,
+        maxWidth: opts.maxWidth ?? 1920,
+        format: opts.format ?? "jpeg",
+        quality: typeof opts.quality === "number" ? opts.quality : 82,
+        includeBase64: attach
+      });
+      if (attach && res.base64) {
+        attachedImages.push({ mimeType: res.mimeType || "image/jpeg", data: res.base64, path: res.path });
+        const { base64, ...meta } = res;
+        return meta;
+      }
+      return res;
+    },
+
+    studioUrl() {
+      try {
+        const info = JSON.parse(fs.readFileSync(path.join(STATE_DIR, "daemon.json"), "utf8"));
+        return info.studioUrl || null;
+      } catch { return null; }
+    },
+
+    workspace: {
+      restoreAllGhostWindows: () => driver.call("ghost_restore_all", {})
+    },
 
     setMode: (mode = "ultimate", persist = true) =>
       driver.call("set_policy", { humanYieldMode: String(mode), persist: persist !== false }),
@@ -818,7 +933,8 @@ function buildCuaApi(attachedImages, controlFlags) {
           fileName: String(fileName || ""),
           arguments: String(args || ""),
           workingDir: opts.workingDir ?? null,
-          stripElectron: opts.stripElectron !== false
+          stripElectron: opts.stripElectron !== false,
+          enableAccessibility: Boolean(opts.enableAccessibility)
         });
         if (opts.waitWindowMs && opts.waitWindowMs > 0) {
           const deadline = Date.now() + opts.waitWindowMs;
@@ -904,9 +1020,126 @@ function buildCuaApi(attachedImages, controlFlags) {
           ttlMs: opts.ttlMs ?? 300000
         });
       },
+      armPreset(presetName, opts = {}) {
+        const ttlMs = typeof opts.ttlMs === "number" ? opts.ttlMs : 600000;
+        const name = String(presetName || "").trim();
+        if (name === "revitSafe") return api.apps.revit.armSafeAutoDismiss(opts);
+        const presets = {
+          installerNext: [
+            { id: "preset-inst-next", titleRegex: "安装|向导|Setup|Install|Wizard", buttonRegex: "^(下一步|继续|我同意|同意|安装|完成|Next|I Agree|Install|Finish|OK)$", action: "clickButton", ttlMs }
+          ],
+          officeSafe: [
+            { id: "preset-office-safe", process: "excel|winword|wps|et", bodyRegex: "兼容模式|受保护的视图|只读|更新链接|Protected View|Compatibility|Read-Only", buttonRegex: "^(确定|是|启用编辑|不更新|继续|OK|Yes|Enable Editing|Continue)$", action: "clickButton", ttlMs }
+          ],
+          browserNoise: [
+            { id: "preset-browser-noise", process: "msedge|chrome", bodyRegex: "恢复页面|默认浏览器|Restore pages|Default browser", buttonRegex: "^(关闭|取消|暂不|以后再说|Close|Cancel|Not now)$", action: "clickButton", ttlMs }
+          ]
+        };
+        const rules = presets[name];
+        if (!rules) throw new CuaError("UNKNOWN_PRESET", `Unknown autopilot preset '${name}'. Available: revitSafe, installerNext, officeSafe, browserNoise.`);
+        return api.autopilot.arm(rules, opts);
+      },
       disarm: (ruleId = null) => driver.call("autopilot_disarm", { ruleId }),
       status: () => driver.call("autopilot_status", {}),
       history: (clear = false) => driver.call("autopilot_history", { clear: Boolean(clear) })
+    },
+
+    triggers: {
+      add(rule = {}) {
+        return driver.call("trigger_add", {
+          id: rule.id ?? undefined,
+          kind: rule.kind ?? "window",
+          process: rule.process ?? undefined,
+          pattern: rule.pattern instanceof RegExp ? rule.pattern.source : rule.pattern,
+          hwnd: Number(rule.hwnd) || 0,
+          x: rule.x ?? null,
+          y: rule.y ?? null,
+          width: rule.width ?? null,
+          height: rule.height ?? null,
+          minDiff: typeof rule.minDiff === "number" ? rule.minDiff : 0.015,
+          intervalMs: Number(rule.intervalMs) || 150,
+          maxHits: Number(rule.maxHits) || 50,
+          ttlMs: Number(rule.ttlMs) || 600000
+        });
+      },
+      remove: (id = null) => driver.call("trigger_remove", { id }),
+      list: () => driver.call("trigger_list", {}),
+      events: (clear = false) => driver.call("trigger_events", { clear: Boolean(clear) })
+    },
+
+    macro: {
+      _dir() {
+        const dir = path.join(STATE_DIR, "macros");
+        fs.mkdirSync(dir, { recursive: true });
+        return dir;
+      },
+      _path(name) {
+        const safe = String(name || "").trim().replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, "_");
+        if (!safe) throw new CuaError("INVALID_ARGUMENT", "Macro name is required.");
+        return path.join(api.macro._dir(), `${safe}.json`);
+      },
+      save(name, steps, meta = {}) {
+        if (!Array.isArray(steps) || !steps.length) throw new CuaError("INVALID_ARGUMENT", "Macro steps must be a non-empty array.");
+        const file = api.macro._path(name);
+        const doc = { name: String(name).trim(), savedAtUtc: new Date().toISOString(), description: meta.description || "", steps };
+        fs.writeFileSync(file, JSON.stringify(doc, null, 2), "utf8");
+        return { ok: true, name: doc.name, stepCount: steps.length, path: file };
+      },
+      list() {
+        const dir = api.macro._dir();
+        const items = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => {
+          try {
+            const d = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+            return { name: d.name || f.replace(/\.json$/, ""), stepCount: d.steps?.length || 0, description: d.description || "", savedAtUtc: d.savedAtUtc || null };
+          } catch { return { name: f.replace(/\.json$/, ""), stepCount: 0 }; }
+        });
+        return { ok: true, count: items.length, macros: items };
+      },
+      get(name) {
+        const file = api.macro._path(name);
+        if (!fs.existsSync(file)) throw new CuaError("MACRO_NOT_FOUND", `Macro '${name}' not found.`);
+        return JSON.parse(fs.readFileSync(file, "utf8"));
+      },
+      delete(name) {
+        const file = api.macro._path(name);
+        if (fs.existsSync(file)) fs.unlinkSync(file);
+        return { ok: true, deleted: name };
+      },
+      async run(name, vars = {}) {
+        const doc = api.macro.get(name);
+        const sub = (v) => (typeof v === "string" ? v.replace(/\{\{(\w+)\}\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : "")) : v);
+        const results = [];
+        let curWin = null;
+        for (let i = 0; i < doc.steps.length; i++) {
+          const st = doc.steps[i];
+          const op = String(st.op || "");
+          if (op === "findWindow") {
+            curWin = await api.findWindow(typeof st.filter === "string" ? sub(st.filter) : { process: sub(st.process), titleContains: sub(st.titleContains) });
+            results.push({ step: i, op, hwnd: curWin.hwnd });
+          } else if (op === "sleep") {
+            await api.sleep(Number(st.ms) || 100);
+            results.push({ step: i, op, ms: Number(st.ms) || 100 });
+          } else if (op === "smartClick") {
+            if (!curWin) throw new CuaError("MACRO_ERROR", "No active window before smartClick.");
+            results.push({ step: i, op, res: await curWin.smartClick(sub(st.target), st.opts || {}) });
+          } else if (op === "smartFill") {
+            if (!curWin) throw new CuaError("MACRO_ERROR", "No active window before smartFill.");
+            results.push({ step: i, op, res: await curWin.smartFill(sub(st.target), sub(st.value), st.opts || {}) });
+          } else if (op === "keys") {
+            if (!curWin) throw new CuaError("MACRO_ERROR", "No active window before keys.");
+            results.push({ step: i, op, res: await curWin.keys(sub(st.keys)) });
+          } else if (op === "waitVisualStable") {
+            if (!curWin) throw new CuaError("MACRO_ERROR", "No active window before waitVisualStable.");
+            results.push({ step: i, op, res: await curWin.waitVisualStable(st.opts || {}) });
+          } else if (op === "clickDialogButton") {
+            if (!curWin) throw new CuaError("MACRO_ERROR", "No active window before clickDialogButton.");
+            results.push({ step: i, op, res: await curWin.clickDialogButton(sub(st.buttonRegex), st.opts || {}) });
+          } else {
+            throw new CuaError("MACRO_ERROR", `Unsupported macro op '${op}' at step ${i}.`);
+          }
+        }
+        return { ok: true, name: doc.name, stepsExecuted: results.length, results };
+      }
     },
 
     async reloadDriver() {

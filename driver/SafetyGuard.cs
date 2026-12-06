@@ -21,6 +21,7 @@ namespace WinCuaDriver
         public int HumanPauseMaxWaitMs { get; set; } = 60000;
         public int StandbyAfterBatchMs { get; set; } = 4500;
         public bool OverlayEnabled { get; set; } = true;
+        public bool DangerGuardEnabled { get; set; } = true;
         public List<string> AllowedProcesses { get; set; } = new List<string>();
         public List<string> BlockedProcesses { get; set; } = new List<string>();
     }
@@ -129,6 +130,7 @@ namespace WinCuaDriver
             _userStopRequested = true;
             _manualPaused = false;
             _humanInterruptReason = reason;
+            try { Win32Input.RestoreAllGhostWindows(); } catch { }
             _hud?.DismissOnComplete(stoppedByUser: true);
             try { EmergencyStopTriggered?.Invoke(); } catch { }
         }
@@ -204,13 +206,15 @@ namespace WinCuaDriver
             int? humanResumeIdleMs,
             int? standbyAfterBatchMs,
             bool? overlayEnabled,
-            bool persist)
+            bool persist,
+            bool? dangerGuardEnabled = null)
         {
             lock (_lock)
             {
                 if (requireAuthForWrite.HasValue) _policy.RequireAuthForWrite = requireAuthForWrite.Value;
                 if (allowPhysicalFallback.HasValue) _policy.AllowPhysicalFallback = allowPhysicalFallback.Value;
                 if (stopOnLockScreen.HasValue) _policy.StopOnLockScreen = stopOnLockScreen.Value;
+                if (dangerGuardEnabled.HasValue) _policy.DangerGuardEnabled = dangerGuardEnabled.Value;
                 if (!string.IsNullOrWhiteSpace(humanYieldMode))
                 {
                     _policy.HumanYieldMode = NormalizeYieldMode(humanYieldMode);
@@ -258,6 +262,8 @@ namespace WinCuaDriver
                 humanResumeIdleMs = _policy.HumanResumeIdleMs,
                 standbyAfterBatchMs = _policy.StandbyAfterBatchMs,
                 overlayEnabled = _policy.OverlayEnabled,
+                dangerGuardEnabled = _policy.DangerGuardEnabled,
+                ghostWindowCount = Win32Input.ListGhostWindows().Count,
                 screenLocked = locked,
                 screenLockReason = lockReason,
                 humanInterrupted = _humanInterrupted,
@@ -337,8 +343,36 @@ namespace WinCuaDriver
 
         public bool AllowPhysicalFallback { get { lock (_lock) { return _policy.AllowPhysicalFallback; } } }
         public bool OverlayEnabled { get { lock (_lock) { return _policy.OverlayEnabled; } } }
+        public bool DangerGuardEnabled { get { lock (_lock) { return _policy.DangerGuardEnabled; } } }
         public bool IsUltimateMode { get { lock (_lock) { return string.Equals(_policy.HumanYieldMode, "ultimate", StringComparison.OrdinalIgnoreCase); } } }
         public bool IsUserStopRequested => _userStopRequested;
+
+        private static readonly System.Text.RegularExpressions.Regex DangerSemanticRegex = new(
+            @"^(永久删除|彻底删除|清空回收站|全部清空|格式化|立即格式化|卸载|确认卸载|立即转账|确认转账|立即支付|确认付款|立即关机|重启电脑|注销登录|恢复出厂|Delete Permanently|Empty Recycle Bin|Format Disk|Uninstall|Transfer Now|Pay Now|Confirm Payment|Shut down|Factory Reset)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// Control-level semantic DangerGuard (<0.05ms): blocks destructive buttons (permanent delete, format, payment, shutdown)
+        /// unless the caller explicitly passes force=true or disables dangerGuardEnabled in policy.json.
+        /// </summary>
+        public void EnsureNotDangerousAction(string? controlName, string? windowTitle, bool force)
+        {
+            if (force || !DangerGuardEnabled || string.IsNullOrWhiteSpace(controlName)) return;
+            var cleaned = controlName.Trim();
+            if (DangerSemanticRegex.IsMatch(cleaned))
+            {
+                throw new CuaException(
+                    "DANGER_ACTION_BLOCKED",
+                    $"DangerGuard blocked destructive button '{cleaned}' in window '{windowTitle ?? ""}'. Re-invoke with {{ force: true }} after explicit user confirmation.",
+                    new { button = cleaned, windowTitle = windowTitle ?? "", hint = "Pass { force: true } to confirm this high-risk action." });
+            }
+        }
+
+        public bool IsDangerousSemantic(string? controlName)
+        {
+            if (!DangerGuardEnabled || string.IsNullOrWhiteSpace(controlName)) return false;
+            return DangerSemanticRegex.IsMatch(controlName.Trim());
+        }
 
         public void EnsureScreenUnlockedIfConfigured()
         {

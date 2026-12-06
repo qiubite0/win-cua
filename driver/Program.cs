@@ -135,11 +135,12 @@ namespace WinCuaDriver
                     return new
                     {
                         alive = true,
-                        version = "3.0.0",
+                        version = "4.0.0",
                         pid = Environment.ProcessId,
                         daemonMode = _daemon != null,
                         isElevated = SafetyGuard.IsElevated,
                         uia3Active = uia.IsUia3Active,
+                        gpuCapture = uia.GpuCaptureStatus,
                         busy = _daemon != null ? _daemon.IsBatchLocked : _holdsExecMutex,
                         queuedCount = _daemon?.QueuedCount ?? 0
                     };
@@ -147,19 +148,22 @@ namespace WinCuaDriver
                 case "status":
                     return new
                     {
-                        version = "3.0.0",
+                        version = "4.0.0",
                         driverPid = Environment.ProcessId,
                         daemonMode = _daemon != null,
                         pipeName = _daemon != null ? DaemonServer.PipeName : null,
                         httpPort = _daemon != null ? DaemonServer.HttpPort : (int?)null,
                         isElevated = SafetyGuard.IsElevated,
                         uia3Active = uia.IsUia3Active,
+                        gpuCapture = uia.GpuCaptureStatus,
                         batchLocked = _daemon != null ? _daemon.IsBatchLocked : _holdsExecMutex,
                         connectedClients = _daemon?.ConnectedClients ?? 1,
                         queuedCount = _daemon?.QueuedCount ?? 0,
                         activeAgent = _daemon?.ActiveAgentId,
                         apartment = Thread.CurrentThread.GetApartmentState().ToString(),
                         autopilot = uia.Watcher.GetAutoPilotStatus(),
+                        triggers = uia.Watcher.ListTriggers(),
+                        ghostWindows = Win32Input.ListGhostWindows(),
                         safety = guard.GetStatus()
                     };
 
@@ -172,7 +176,8 @@ namespace WinCuaDriver
                         GetNullableInt(p, "humanResumeIdleMs"),
                         GetNullableInt(p, "standbyAfterBatchMs"),
                         GetNullableBool(p, "overlayEnabled"),
-                        GetBool(p, "persist", true));
+                        GetBool(p, "persist", true),
+                        GetNullableBool(p, "dangerGuardEnabled"));
 
                 case "authorize":
                     return guard.Authorize(
@@ -317,7 +322,8 @@ namespace WinCuaDriver
                     return uia.ClickDialogButton(
                         GetHwnd(p, "hwnd", required: true),
                         GetString(p, "buttonRegex"),
-                        GetBool(p, "fallbackFirst", false));
+                        GetBool(p, "fallbackFirst", false),
+                        GetBool(p, "force", false));
 
                 case "wait_dialog":
                     return uia.WaitDialogEventDriven(
@@ -364,7 +370,8 @@ namespace WinCuaDriver
                         GetNullableInt(p, "y"),
                         GetString(p, "button") ?? "left",
                         GetInt(p, "clicks", 1),
-                        GetString(p, "mode") ?? "auto");
+                        GetString(p, "mode") ?? "auto",
+                        GetBool(p, "force", false));
 
                 case "set_value":
                     return uia.SetValue(
@@ -414,7 +421,96 @@ namespace WinCuaDriver
                         GetNullableInt(p, "height"),
                         GetInt(p, "maxWidth", 1280),
                         GetBool(p, "includeBase64", false),
-                        GetBool(p, "annotate", false));
+                        GetBool(p, "annotate", false),
+                        GetString(p, "format") ?? "png",
+                        GetInt(p, "quality", 82),
+                        GetBool(p, "useGpu", true));
+
+                case "capture_monitor":
+                    return uia.CaptureMonitor(
+                        GetInt(p, "monitorIndex", 0),
+                        captureDir,
+                        GetInt(p, "maxWidth", 1920),
+                        GetString(p, "format") ?? "jpeg",
+                        GetInt(p, "quality", 82),
+                        GetBool(p, "includeBase64", false));
+
+                case "wait_visual_stable":
+                    return uia.WaitVisualStable(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetInt(p, "quietMs", 500),
+                        GetInt(p, "timeoutMs", 8000),
+                        GetInt(p, "intervalMs", 40),
+                        GetNullableDouble(p, "maxDiff") ?? 0.008,
+                        GetNullableInt(p, "x"),
+                        GetNullableInt(p, "y"),
+                        GetNullableInt(p, "width"),
+                        GetNullableInt(p, "height"));
+
+                case "wait_visual_change":
+                    return uia.WaitVisualChange(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetInt(p, "timeoutMs", 8000),
+                        GetInt(p, "intervalMs", 20),
+                        GetNullableDouble(p, "minDiff") ?? 0.012,
+                        GetNullableInt(p, "x"),
+                        GetNullableInt(p, "y"),
+                        GetNullableInt(p, "width"),
+                        GetNullableInt(p, "height"));
+
+                case "benchmark_capture":
+                    return uia.BenchmarkCapture(
+                        GetHwnd(p, "hwnd", required: true),
+                        captureDir,
+                        GetInt(p, "frames", 30));
+
+                case "ghost_enter":
+                    return uia.EnterGhostMode(
+                        GetHwnd(p, "hwnd", required: true),
+                        (byte)Math.Clamp(GetInt(p, "alpha", 1), 1, 255),
+                        GetBool(p, "clickThrough", true));
+
+                case "ghost_exit":
+                    return uia.ExitGhostMode(GetHwnd(p, "hwnd", required: true));
+
+                case "ghost_restore_all":
+                    return uia.RestoreAllGhostWindows();
+
+                case "wake_accessibility":
+                    return uia.WakeAccessibility(GetHwnd(p, "hwnd", required: true));
+
+                case "element_at_point":
+                    return uia.ElementAtPoint(GetNullableInt(p, "x"), GetNullableInt(p, "y"));
+
+                case "desktop_digest":
+                    return uia.DesktopDigest();
+
+                case "trigger_add":
+                    return uia.Watcher.AddTrigger(new DesktopTriggerRule
+                    {
+                        Id = GetString(p, "id") ?? string.Empty,
+                        Kind = GetString(p, "kind") ?? "window",
+                        Process = GetString(p, "process"),
+                        Pattern = GetString(p, "pattern"),
+                        Hwnd = GetHwnd(p, "hwnd", required: false).ToInt64(),
+                        RegionX = GetNullableInt(p, "x"),
+                        RegionY = GetNullableInt(p, "y"),
+                        RegionW = GetNullableInt(p, "width"),
+                        RegionH = GetNullableInt(p, "height"),
+                        MinDiff = GetNullableDouble(p, "minDiff") ?? 0.015,
+                        IntervalMs = GetInt(p, "intervalMs", 150),
+                        MaxHits = GetInt(p, "maxHits", 50),
+                        ExpiresAtTick = Environment.TickCount64 + Math.Clamp(GetInt(p, "ttlMs", 600_000), 1000, 86_400_000)
+                    });
+
+                case "trigger_remove":
+                    return uia.Watcher.RemoveTrigger(GetString(p, "id"));
+
+                case "trigger_list":
+                    return uia.Watcher.ListTriggers();
+
+                case "trigger_events":
+                    return new { ok = true, events = uia.Watcher.GetTriggerEvents(GetBool(p, "clear", false)) };
 
                 case "find_dialogs":
                     return uia.FindDialogs(GetHwnd(p, "hwnd", required: true), GetBaseline());
@@ -490,7 +586,8 @@ namespace WinCuaDriver
                         GetString(p, "fileName") ?? "",
                         GetString(p, "arguments"),
                         GetString(p, "workingDir"),
-                        GetBool(p, "stripElectron", true));
+                        GetBool(p, "stripElectron", true),
+                        GetBool(p, "enableAccessibility", false));
 
                 case "process_list":
                     return uia.ListProcesses(GetString(p, "filter"));

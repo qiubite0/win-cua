@@ -3,19 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinCUA v3.0 — 事件驱动 UIA 3.0 与零 LLM 弹窗自治 Windows 桌面总线</title>
-  <meta name="description" content="WinCUA v3.0：内核 SetWinEventHook 弹窗推送、DialogAutoPilot 0–16ms 零 LLM 自动消弹窗、原生 COM UIA 3.0 硬超时防死锁、win.state(diffOnly) 增量观测与 8 大桌面软件适配器。" />
-  <meta property="og:title" content="WinCUA v3.0 — 事件驱动 UIA 3.0 与零 LLM 弹窗自治桌面总线" />
-  <meta property="og:description" content="内核事件推送 · 0–16ms 零 LLM 弹窗自动驾驶 · 原生 COM UIA 3.0 + Win32 2ms 旁路 · 0 npm/NuGet 依赖跨机直跑" />
-  <meta property="og:image" content="https://qiubite0.github.io/win-cua/assets/hero-v3.0.png" />
+  <title>WinCUA v4.0 — OS 级自治 Windows 桌面内核（WGC GPU · 幽灵窗 · 护栏 · Live Studio）</title>
+  <meta name="description" content="WinCUA v4.0：WGC+D3D11 63.5 FPS 零遮挡 GPU 截帧、零落盘内存视觉、Ghost Mode 幽灵隐身窗口、DangerGuard 中英高危硬拦截、三源桌面事件触发器、内嵌 Live Studio 与 0 npm/NuGet 零依赖。" />
+  <meta property="og:title" content="WinCUA v4.0 — OS 级自治 Windows 桌面内核" />
+  <meta property="og:description" content="WGC+D3D11 63.5 FPS（7.7× PrintWindow）· Ghost 隐身窗 35ms GPU 捕获 · 0–16ms 零 LLM 弹窗自治 · DangerGuard 硬拦截" />
+  <meta property="og:image" content="https://qiubite0.github.io/win-cua/assets/hero-v4.0.png" />
   <meta property="og:type" content="website" />
   <style>
     :root {
       --bg: #050812;
-      --panel: rgba(15, 23, 42, 0.76);
-      --panel-strong: rgba(18, 28, 52, 0.90);
-      --border: rgba(148, 163, 184, 0.16);
-      --border-glow: rgba(56, 189, 248, 0.42);
+      --panel: rgba(15, 23, 42, 0.78);
+      --border: rgba(148, 163, 184, 0.17);
+      --border-glow: rgba(56, 189, 248, 0.45);
       --text: #e2e8f0;
       --muted: #94a3b8;
       --primary: #38bdf8;
@@ -30,9 +29,9 @@
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
       background:
-        radial-gradient(1200px 620px at 50% -12%, rgba(16, 185, 129, 0.20), transparent 60%),
+        radial-gradient(1200px 620px at 50% -12%, rgba(16, 185, 129, 0.22), transparent 60%),
         radial-gradient(960px 540px at 85% 18%, rgba(56, 189, 248, 0.18), transparent 55%),
-        radial-gradient(820px 480px at 14% 38%, rgba(168, 85, 247, 0.14), transparent 55%),
+        radial-gradient(820px 480px at 14% 38%, rgba(168, 85, 247, 0.15), transparent 55%),
         var(--bg);
       color: var(--text);
       line-height: 1.65;
@@ -40,148 +39,133 @@
     }
     a { color: var(--primary); text-decoration: none; }
     a:hover { text-decoration: underline; }
-    .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+    .container { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
 
-    /* Nav */
     nav {
       position: sticky; top: 0; z-index: 30;
       backdrop-filter: blur(16px);
-      background: rgba(5, 8, 18, 0.84);
+      background: rgba(5, 8, 18, 0.86);
       border-bottom: 1px solid var(--border);
     }
     .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 64px; }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; color: #fff; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 850; font-size: 18px; color: #fff; }
     .brand:hover { text-decoration: none; }
     .ver-badge {
       font-size: 11px; font-weight: 800; padding: 2px 9px; border-radius: 999px;
-      background: linear-gradient(135deg, rgba(16, 185, 129, 0.25), rgba(14, 165, 233, 0.28));
-      border: 1px solid rgba(52, 211, 153, 0.48); color: #a7f3d0;
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(14, 165, 233, 0.30));
+      border: 1px solid rgba(52, 211, 153, 0.50); color: #a7f3d0;
     }
     .nav-links { display: flex; gap: 22px; font-size: 14px; }
     .nav-links a { color: var(--muted); transition: color .2s; }
     .nav-links a:hover { color: #fff; text-decoration: none; }
 
-    /* Hero */
-    .hero { padding: 72px 0 42px; text-align: center; }
+    .hero { padding: 68px 0 40px; text-align: center; }
     .pill {
       display: inline-flex; align-items: center; gap: 8px;
       padding: 6px 16px; border-radius: 999px;
-      background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(56, 189, 248, 0.16));
-      border: 1px solid rgba(52, 211, 153, 0.42);
-      color: #d1fae5; font-size: 13px; font-weight: 600;
-      margin-bottom: 22px;
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(56, 189, 248, 0.18));
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #d1fae5; font-size: 13px; font-weight: 650;
+      margin-bottom: 20px;
     }
     .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
     h1 {
       font-size: clamp(34px, 5.2vw, 58px);
-      line-height: 1.12; font-weight: 850; letter-spacing: -0.025em;
+      line-height: 1.12; font-weight: 900; letter-spacing: -0.025em;
       background: linear-gradient(135deg, #ffffff 18%, #7dd3fc 52%, #c084fc 78%, #34d399 100%);
       -webkit-background-clip: text; -webkit-text-fill-color: transparent;
       margin-bottom: 18px;
     }
-    .hero-sub { max-width: 800px; margin: 0 auto 30px; font-size: 17px; color: var(--muted); }
+    .hero-sub { max-width: 840px; margin: 0 auto 28px; font-size: 17px; color: var(--muted); }
     .hero-sub strong { color: #f8fafc; }
-    .cta-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin-bottom: 42px; }
+    .cta-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin-bottom: 40px; }
     .btn {
       display: inline-flex; align-items: center; gap: 8px;
-      padding: 13px 24px; border-radius: 12px; font-weight: 650; font-size: 15px;
+      padding: 13px 24px; border-radius: 12px; font-weight: 700; font-size: 15px;
       transition: transform .15s, box-shadow .15s, background .15s;
       cursor: pointer; border: 1px solid transparent;
     }
     .btn:hover { text-decoration: none; transform: translateY(-1px); }
     .btn-primary {
       background: linear-gradient(135deg, #059669, #0284c7);
-      color: #fff; box-shadow: 0 10px 32px rgba(16, 185, 129, 0.30);
+      color: #fff; box-shadow: 0 10px 32px rgba(16, 185, 129, 0.32);
     }
-    .btn-ghost { background: rgba(30, 41, 59, 0.72); border-color: var(--border); color: #f8fafc; }
-    .btn-ghost:hover { background: rgba(51, 65, 85, 0.9); }
+    .btn-ghost { background: rgba(30, 41, 59, 0.75); border-color: var(--border); color: #f8fafc; }
+    .btn-ghost:hover { background: rgba(51, 65, 85, 0.92); }
 
-    /* Showcase Image Frame */
     .visual-frame {
-      margin: 0 auto 48px;
+      margin: 0 auto 44px;
       border-radius: 20px;
       overflow: hidden;
       border: 1px solid rgba(125, 211, 252, 0.28);
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
       background: #070c18;
     }
-    .visual-frame img {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
+    .visual-frame img { display: block; width: 100%; height: auto; }
     .visual-caption {
-      padding: 10px 18px;
-      font-size: 12.5px;
-      color: var(--muted);
-      background: rgba(15, 23, 42, 0.9);
-      border-top: 1px solid var(--border);
-      text-align: center;
+      padding: 10px 18px; font-size: 12.5px; color: var(--muted);
+      background: rgba(15, 23, 42, 0.92); border-top: 1px solid var(--border); text-align: center;
     }
 
-    /* Stats */
-    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 48px; }
+    .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 44px; }
     .stat-card {
       background: var(--panel); border: 1px solid var(--border);
-      border-radius: 16px; padding: 22px 16px; text-align: center;
+      border-radius: 16px; padding: 20px 14px; text-align: center;
       backdrop-filter: blur(12px);
     }
-    .stat-num { font-size: 32px; font-weight: 850; color: #fff; letter-spacing: -0.02em; }
-    .stat-num span { color: var(--accent); }
-    .stat-label { font-size: 13px; color: var(--muted); margin-top: 4px; }
+    .stat-num { font-size: 30px; font-weight: 900; color: #fff; letter-spacing: -0.02em; }
+    .stat-num span { color: var(--accent); font-size: 18px; }
+    .stat-label { font-size: 12.6px; color: var(--muted); margin-top: 4px; }
 
-    /* Sections */
-    section { padding: 52px 0; }
-    .sec-title { font-size: 30px; font-weight: 800; color: #fff; margin-bottom: 10px; text-align: center; }
-    .sec-desc { color: var(--muted); text-align: center; max-width: 720px; margin: 0 auto 34px; font-size: 15px; }
+    section { padding: 50px 0; }
+    .sec-title { font-size: 30px; font-weight: 850; color: #fff; margin-bottom: 10px; text-align: center; }
+    .sec-desc { color: var(--muted); text-align: center; max-width: 760px; margin: 0 auto 32px; font-size: 15px; }
 
-    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
-    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; }
     .card {
       background: var(--panel); border: 1px solid var(--border);
-      border-radius: 16px; padding: 22px;
+      border-radius: 16px; padding: 20px;
       transition: border-color .2s, transform .2s;
     }
     .card:hover { border-color: var(--border-glow); transform: translateY(-2px); }
     .card-highlight {
-      background: linear-gradient(155deg, rgba(16, 42, 52, 0.84), rgba(20, 30, 62, 0.72));
-      border-color: rgba(52, 211, 153, 0.42);
+      background: linear-gradient(155deg, rgba(16, 42, 52, 0.86), rgba(20, 30, 62, 0.76));
+      border-color: rgba(52, 211, 153, 0.44);
     }
-    .card h3 { font-size: 16.5px; color: #fff; margin-bottom: 8px; }
-    .card p { font-size: 13.8px; color: var(--muted); }
+    .card h3 { font-size: 16px; color: #fff; margin-bottom: 8px; }
+    .card p { font-size: 13.4px; color: var(--muted); }
     .chip {
-      display: inline-block; font-size: 11px; font-weight: 700;
+      display: inline-block; font-size: 11px; font-weight: 800;
       padding: 2px 9px; border-radius: 999px; margin-bottom: 10px;
     }
     .chip-red { background: rgba(244, 63, 94, 0.18); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35); }
     .chip-green { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.38); }
     .chip-blue { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
     .chip-purple { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.38); }
+    .chip-amber { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.38); }
 
-    /* Benchmark Table */
     .table-wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; margin-top: 24px; }
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
     th, td { padding: 14px 18px; text-align: left; border-bottom: 1px solid var(--border); }
-    th { background: rgba(15, 23, 42, 0.92); color: #cbd5e1; font-weight: 650; }
+    th { background: rgba(15, 23, 42, 0.94); color: #cbd5e1; font-weight: 700; }
     tr:last-child td { border-bottom: none; }
     .tag-fast {
       display: inline-block; padding: 2px 10px; border-radius: 999px;
-      background: rgba(16, 185, 129, 0.16); color: #34d399; font-weight: 700; font-size: 13px;
+      background: rgba(16, 185, 129, 0.16); color: #34d399; font-weight: 750; font-size: 12.8px;
     }
     .num-old { color: #94a3b8; text-decoration: line-through; }
-    .num-new { color: #fff; font-weight: 700; }
+    .num-new { color: #fff; font-weight: 750; }
 
-    /* Code Tabs */
     .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; justify-content: center; }
     .tab-btn {
       background: rgba(30, 41, 59, 0.65); color: var(--muted);
       border: 1px solid var(--border); border-radius: 10px;
-      padding: 8px 16px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+      padding: 8px 16px; font-size: 13.5px; font-weight: 650; cursor: pointer;
       transition: all .15s;
     }
     .tab-btn.active {
-      background: linear-gradient(135deg, rgba(16, 185, 129, 0.30), rgba(14, 165, 233, 0.32));
-      color: #fff; border-color: rgba(52, 211, 153, 0.55);
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.32), rgba(14, 165, 233, 0.34));
+      color: #fff; border-color: rgba(52, 211, 153, 0.58);
     }
     .code-box { background: var(--code-bg); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
     .code-header {
@@ -192,7 +176,7 @@
     .copy-btn {
       background: rgba(56, 189, 248, 0.14); color: #7dd3fc;
       border: 1px solid rgba(56, 189, 248, 0.32);
-      padding: 4px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 600;
+      padding: 4px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 650;
     }
     .copy-btn:hover { background: rgba(56, 189, 248, 0.26); }
     pre {
@@ -207,30 +191,27 @@
     .str { color: #34d399; }
     .cmt { color: #64748b; }
 
-    /* Install steps */
     .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-bottom: 24px; }
     .step { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 22px; }
     .step-num {
       display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center;
       border-radius: 8px; background: linear-gradient(135deg, #059669, #0284c7);
-      color: #fff; font-weight: 700; font-size: 13px; margin-bottom: 12px;
+      color: #fff; font-weight: 800; font-size: 13px; margin-bottom: 12px;
     }
     .step h4 { color: #fff; margin-bottom: 6px; font-size: 16px; }
     .step p { color: var(--muted); font-size: 13.5px; }
     code.inline {
       background: rgba(148, 163, 184, 0.15); padding: 2px 6px; border-radius: 6px;
-      font-family: Consolas, monospace; font-size: 12.5px; color: #7dd3fc;
+      font-family: Consolas, monospace; font-size: 12.4px; color: #7dd3fc;
     }
-
     footer {
       border-top: 1px solid var(--border);
-      padding: 36px 0; text-align: center; color: var(--muted); font-size: 13.5px;
-      margin-top: 40px;
+      padding: 36px 0; text-align: center; color: var(--muted); font-size: 13.5px; margin-top: 40px;
     }
 
-    @media (max-width: 900px) {
+    @media (max-width: 960px) {
       .stats, .grid-4 { grid-template-columns: repeat(2, 1fr); }
-      .grid-3, .steps { grid-template-columns: 1fr; }
+      .steps { grid-template-columns: 1fr; }
       .nav-links { display: none; }
     }
     @media (max-width: 560px) {
@@ -251,13 +232,13 @@
           <circle cx="96" cy="86" r="14" fill="#10B981" stroke="#FFFFFF" stroke-width="3"/>
           <path d="M90 86 L94 90 L102 82" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
-        WinCUA <span class="ver-badge">v3.0 Event-Driven</span>
+        WinCUA <span class="ver-badge">v4.0 OS-Kernel</span>
       </a>
       <div class="nav-links">
-        <a href="#breakthroughs">v3.0 突破</a>
-        <a href="#benchmark">实测性能</a>
-        <a href="#adapters">8 大适配器</a>
-        <a href="#examples">代码示例</a>
+        <a href="#breakthroughs">八大突破</a>
+        <a href="#benchmark">真机实测</a>
+        <a href="#compare">全景对比</a>
+        <a href="#examples">代码范例</a>
         <a href="#install">一键安装</a>
         <a href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">GitHub</a>
       </div>
@@ -266,206 +247,161 @@
 
   <main class="container">
     <section class="hero">
-      <div class="pill"><span class="pill-dot"></span> v3.0.0 跨代发布 · 内核 SetWinEventHook 推送 · 原生 COM UIA 3.0 · 0–16ms 零 LLM 弹窗自动驾驶</div>
-      <h1>事件驱动 UIA 3.0<br/>零 LLM 弹窗自治桌面总线</h1>
+      <div class="pill"><span class="pill-dot"></span> v4.0.0 全量发布 · WGC+D3D11 63.5 FPS · Ghost 隐身窗 · 零落盘视觉 · DangerGuard · Live Studio 实时流</div>
+      <h1>OS 级自治 Windows 桌面内核<br/>零遮挡 GPU · 隐身运行 · 安全护航</h1>
       <p class="hero-sub">
-        彻底解决传统 CUA 处理 Revit / CAD / 办公软件弹窗慢如蜗牛的痛点。
-        <strong>内核事件推送 + DialogAutoPilot 规则引擎</strong>让常规弹窗在 <strong>0–16 ms</strong> 内本地静默秒杀（<strong>0 次 LLM 往返</strong>）；
-        <strong>原生 COM UIA 3.0 (<code>CUIAutomation8</code>) + Win32 2ms 旁路</strong>配合单次增量 <code>win.state({ diffOnly })</code>，兼顾极速、零依赖与全生态跨机兼容。
+        用纯 COM vtable 直调 <strong>Windows Graphics Capture + D3D11</strong>，在被遮挡的活体 Revit 2018 上实测跑出 <strong>63.5 FPS（比 PrintWindow 快 7.7×）</strong>；
+        叠加 <strong>Ghost Mode 隐身捕获（35ms）</strong>、<strong>0 落盘内存视觉差分</strong>、<strong>DangerGuard 中英高危硬拦截</strong> 与内嵌 <strong>Live Studio 实时视频流</strong>，全程保持 <strong>0 npm / 0 NuGet</strong> 跨机即用。
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/qiubite0/win-cua/releases/latest">⬇ 下载 v3.0.0 一键安装包</a>
+        <a class="btn btn-primary" href="https://github.com/qiubite0/win-cua/releases/latest">⬇ 下载 v4.0.0 一键安装包</a>
         <a class="btn btn-ghost" href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">★ 查看 GitHub 源码</a>
       </div>
 
       <div class="visual-frame">
-        <img src="assets/hero-v3.0.png" alt="WinCUA v3.0 旗舰架构总览" />
-        <div class="visual-caption">WinCUA v3.0 架构总览：多 Agent FIFO 共享守护总线 · 内核 SetWinEventHook + DialogAutoPilot · 原生 COM UIA 3.0 双引擎 · 四级执行栈</div>
+        <img src="assets/hero-v4.0.png" alt="WinCUA v4.0 OS 级自治桌面内核架构总览" />
+        <div class="visual-caption">WinCUA v4.0 架构总览：WGC+D3D11 零遮挡 GPU 63.5 FPS · 零落盘视觉 · Ghost 幽灵窗 · DangerGuard · 三源事件触发器 · Live Studio 实时流</div>
       </div>
 
       <div class="stats">
         <div class="stat-card">
-          <div class="stat-num">0–16<span>ms</span></div>
-          <div class="stat-label">弹窗自动驾驶秒杀 · 0 次 LLM 往返</div>
+          <div class="stat-num">63.5<span> FPS</span></div>
+          <div class="stat-label">被遮挡 Revit WGC GPU 实测（7.7× 提速）</div>
         </div>
         <div class="stat-card">
-          <div class="stat-num">2<span>ms</span></div>
-          <div class="stat-label">Win32 零 UIA 弹窗直读 + 异步直点</div>
+          <div class="stat-num">35<span> ms</span></div>
+          <div class="stat-label">Ghost Mode (alpha=1) 隐身 GPU 捕获</div>
         </div>
         <div class="stat-card">
-          <div class="stat-num">529<span>×</span></div>
-          <div class="stat-label">核心 6 步后台交互提速（12.1s → 23ms）</div>
+          <div class="stat-num">0<span> 落盘</span></div>
+          <div class="stat-label">GPU BGRA 内存帧差分 · 0 临时 PNG</div>
         </div>
         <div class="stat-card">
-          <div class="stat-num">0<span>deps</span></div>
+          <div class="stat-num">0–16<span> ms</span></div>
+          <div class="stat-label">DialogAutoPilot 弹窗秒杀 · 0 LLM</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">0<span> deps</span></div>
           <div class="stat-label">0 npm 包 · 0 NuGet 包 · 跨机即用</div>
         </div>
       </div>
     </section>
 
     <section id="breakthroughs">
-      <h2 class="sec-title">v3.0 六大核心架构突破</h2>
-      <p class="sec-desc">从内核事件总线、UIA 3.0 协议到智能体自治层全面重构，面向所有 Windows 10/11 用户与多 Agent 生态开箱即用。</p>
-      <div class="grid-3">
+      <h2 class="sec-title">WinCUA v4.0 八大核心能力突破</h2>
+      <p class="sec-desc">每一项能力均已在 Windows 11 + 活体 Autodesk Revit 2018 真机端到端实测验收，面向全球 Windows 开发者与多 Agent 生态开源。</p>
+      <div class="grid-4">
         <div class="card card-highlight">
-          <span class="chip chip-green">v3.0 核心突破 · &lt;0.5ms 推送</span>
-          <h3>⚡ 内核 SetWinEventHook + O(1) 锁弹窗</h3>
-          <p>常驻 Windows 内核窗口事件监听，<code class="inline">waitDialog()</code> 与 <code class="inline">clickAndFollow()</code> 告别 80ms 轮询；<code class="inline">GetLastActivePopup</code> 叠加虚拟桌面与 Cloaked 过滤，100% 免疫 Revit 离屏「族」幽灵窗。</p>
-        </div>
-        <div class="card card-highlight">
-          <span class="chip chip-green">v3.0 核心突破 · 0 LLM 往返</span>
-          <h3>🤖 DialogAutoPilot 弹窗自动驾驶仪</h3>
-          <p>通用规则引擎 <code class="inline">cua.autopilot.arm(rules)</code> 适用所有软件，内置中英双语 <code class="inline">revit.armSafeAutoDismiss()</code> 安全预设，常规弹窗 <strong>0–16ms</strong> 本地静默消解并记审计日志，绝不误点保存/删除。</p>
+          <span class="chip chip-green">突破 1 · 7.7× 提速</span>
+          <h3>🚀 WGC + D3D11 逐窗 GPU 捕获</h3>
+          <p>纯 COM vtable 直调 Windows Graphics Capture，无黄框无光标，被遮挡窗实测 <strong>63.5 FPS</strong>，全面反超仅限前台屏的 DXGI。</p>
         </div>
         <div class="card card-highlight">
-          <span class="chip chip-blue">v3.0 核心突破 · 原生 COM</span>
-          <h3>🚀 原生 UIA 3.0 + Win32 2ms 旁路</h3>
-          <p>直连 <code class="inline">UIAutomationCore.dll</code>（<code class="inline">CUIAutomation8</code>）启用硬超时（250/1000ms）+ 剪枝 <code class="inline">FindAllBuildCache</code>；<code class="inline">#32770</code> 弹窗直走 Win32 旁路（2ms 读 + 2ms 异步 <code class="inline">WM_COMMAND</code> 点）。</p>
+          <span class="chip chip-blue">突破 2 · 0 磁盘 I/O</span>
+          <h3>🧠 零落盘内存视觉引擎</h3>
+          <p><code class="inline">waitVisualStable</code> / <code class="inline">waitVisualChange</code> 与模板匹配直算 GPU BGRA 内存块，0 PNG 写盘。</p>
+        </div>
+        <div class="card card-highlight">
+          <span class="chip chip-purple">突破 3 · 单屏福音</span>
+          <h3>👻 Ghost Mode 幽灵隐身窗口</h3>
+          <p><code class="inline">alpha=1</code> + 鼠标穿透让人眼 0 干扰，WGC 仍 <strong>35ms</strong> 清晰截帧；退出或急停自动 100% 还原窗口。</p>
+        </div>
+        <div class="card card-highlight">
+          <span class="chip chip-red">突破 4 · 防 AI 误删</span>
+          <h3>🛡️ DangerGuard 中英语义锁</h3>
+          <p>默认硬拦截「永久删除 / 格式化 / 确认支付 / Delete Permanently」等破坏性按钮，无 <code class="inline">force:true</code> 秒拦。</p>
         </div>
         <div class="card">
-          <span class="chip chip-purple">省 70–85% Token</span>
-          <h3>📊 单次聚合 win.state({ diffOnly })</h3>
-          <p>借鉴并超越 <code class="inline">trycua/cua</code>：一次 RPC 同步拿窗口信息 + 热弹窗 + 仅变化/新增控件（未变帧返 0 节点）+ 可选截图，告别多轮重复读树。</p>
+          <span class="chip chip-amber">突破 5 · &lt;1ms 触发</span>
+          <h3>🔔 三源桌面事件触发器</h3>
+          <p>原生常驻 <code class="inline">window</code>（内核 Hook）、<code class="inline">clipboard</code>（<code class="inline">AddClipboardFormatListener</code>）与 <code class="inline">visual</code>（GPU 差分）监听。</p>
         </div>
         <div class="card">
-          <span class="chip chip-red">默认开启 · 鼠标零干扰</span>
-          <h3>🛡️ 终极模式 + 多 Agent FIFO 共享总线</h3>
-          <p>Antigravity / Claude Code / Codex / Cursor / CLI 共享 <code class="inline">WinCuaDaemon_v2</code> 自动排队 0 互撞；您甩鼠标或主屏办公绝不打断，仅点底部红色 <strong>⏹ 终止</strong> 或 <code class="inline">Ctrl+Alt+Pause</code> 才停。</p>
+          <span class="chip chip-blue">突破 6 · 自动降级</span>
+          <h3>🩹 Smart 语义操作 + 唤醒</h3>
+          <p><code class="inline">smartClick / smartFill</code> 走 UIA3 → <code class="inline">WM_GETOBJECT</code> 无障碍唤醒 → 2x 离线 OCR 自愈链路，攻克 Electron/微信。</p>
         </div>
         <div class="card">
-          <span class="chip chip-blue">COM + 2x OCR + 找图 + 双屏</span>
-          <h3>👁️ 四级零干扰全栈能力</h3>
-          <p>L0 COM 零鼠标直连 Excel/CAD/Word；L1 8 大实战适配器；L2 无损剪贴板与副屏调度；L3 原生 2x 离线中文 OCR + 纯 C# LockBits 找图 + 帧稳定等待。</p>
+          <span class="chip chip-green">突破 7 · 零 LLM 复跑</span>
+          <h3>📼 参数化宏 + 4 大双语预设</h3>
+          <p><code class="inline">cua.macro</code> 支持 <code class="inline">{{var}}</code> 模板复跑；内置 <code class="inline">revitSafe / installerNext / officeSafe / browserNoise</code> 一键布防。</p>
+        </div>
+        <div class="card">
+          <span class="chip chip-purple">突破 8 · 可视化监工</span>
+          <h3>🎬 Live Studio &amp; 元素拾取器</h3>
+          <p>内嵌 <code class="inline">/studio</code> 暗黑网页控制台与 <code class="inline">/stream</code> GPU 实时 MJPEG 流；<code class="inline">wincua pick</code> 一秒生成选择器代码。</p>
         </div>
       </div>
     </section>
 
     <section id="benchmark">
-      <h2 class="sec-title">实测性能与 Revit 弹窗专项突破</h2>
-      <p class="sec-desc">所有数据均来自 Windows 11 实机 + 活体 Autodesk Revit 2018（三维全专业模型）+ 真实 #32770 连续模态弹窗实测。</p>
-
+      <h2 class="sec-title">真机实测基准（Windows 11 + 活体 Revit 2018）</h2>
+      <p class="sec-desc">所有数据均由真机非前台被遮挡 Autodesk Revit 2018（1780×1190）与真实弹窗端到端跑分得出。</p>
       <div class="visual-frame">
-        <img src="assets/benchmark-v3.0.png" alt="WinCUA v3.0 实测性能与 Revit 弹窗突破对比图" />
-        <div class="visual-caption">实测链路拆解与量化对比：5 连模态弹窗 316ms 零 LLM 清场 · 单弹窗 2ms 读 + 2ms 点 · Revit 主窗 15.1s → 2.8s</div>
-      </div>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>实测项目</th>
-              <th>v2.0 / 传统轮询方案</th>
-              <th>WinCUA v3.0 实测</th>
-              <th>核心机制</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>5 个连续真实 #32770 模态弹窗消解</strong></td>
-              <td class="num-old">~100,000 ms（多轮 LLM）</td>
-              <td class="num-new">316 ms 总计（0–16 ms/个）</td>
-              <td><span class="tag-fast">0 LLM 往返</span> SetWinEventHook + AutoPilot</td>
-            </tr>
-            <tr>
-              <td><strong>单弹窗读取 + 非阻塞点击</strong></td>
-              <td class="num-old">500–3,000+ ms</td>
-              <td class="num-new">2 ms 读 + 2 ms 点</td>
-              <td><span class="tag-fast">零阻塞</span> Win32 旁路 + 异步 WM_COMMAND</td>
-            </tr>
-            <tr>
-              <td><strong>活体 Revit 2018 主窗交互控件扫描</strong></td>
-              <td class="num-old">15,115 ms（UIA 2.0）</td>
-              <td class="num-new">2,837 ms</td>
-              <td><span class="tag-fast">5.3× 提速</span> UIA 3.0 剪枝 + budgetMs 控时</td>
-            </tr>
-            <tr>
-              <td><strong>Revit 离屏幽灵窗「族」(10000,10000)</strong></td>
-              <td class="num-old">100% 劫持误报</td>
-              <td class="num-new">0 误报（4 ms）</td>
-              <td><span class="tag-fast">根治</span> 虚拟桌面边界 + DWMWA_CLOAKED</td>
-            </tr>
-            <tr>
-              <td><strong>核心 6 步写/勾/选/点合计</strong></td>
-              <td class="num-old">12,172 ms</td>
-              <td class="num-new">23 ms</td>
-              <td><span class="tag-fast">529× 提速</span> 后台消息直达 · 光标 0px</td>
-            </tr>
-          </tbody>
-        </table>
+        <img src="assets/benchmark-v4.0.png" alt="WinCUA v4.0 真机实测基准对比图" />
+        <div class="visual-caption">实机跑分：WGC GPU 63.5 FPS vs PrintWindow 8.3 FPS（7.7×）· Ghost 35ms · 零落盘 0 PNG · 5 连弹窗 316ms · DangerGuard 100% 拦截</div>
       </div>
     </section>
 
-    <section id="adapters">
-      <h2 class="sec-title">8 大高频桌面软件实战适配器（<code class="inline">cua.apps.*</code>）</h2>
-      <p class="sec-desc">中英文界面通用，微信对外发送严格保留 <code class="inline">confirm: true</code> 安全护栏。</p>
-      <div class="grid-4">
-        <div class="card card-highlight">
-          <h3>🏗️ revit（v3.0 重磅）</h3>
-          <p><code class="inline">armSafeAutoDismiss()</code> 双语安全护航、<code class="inline">inspectDialog()</code> 2ms 读框、<code class="inline">dismissAllWarnings()</code> 级联清场。</p>
-        </div>
-        <div class="card">
-          <h3>📁 fileDialog</h3>
-          <p>全软件通用 <code class="inline">#32770</code> 打开/另存为框，直填完整路径并自动处理覆盖确认。</p>
-        </div>
-        <div class="card">
-          <h3>📐 cad</h3>
-          <p>AutoCAD / 浩辰 / 中望：COM 优先直发命令、批执行、读图层与命令行回显、打开/另存 DWG。</p>
-        </div>
-        <div class="card">
-          <h3>💬 wechat</h3>
-          <p>微信 3.x/4.x &amp; 企业微信：搜人、读消息、中文粘贴发消息与 <code class="inline">CF_HDROP</code> 发文件（强制 <code class="inline">confirm: true</code>）。</p>
-        </div>
-        <div class="card">
-          <h3>📊 excel</h3>
-          <p>Excel / WPS 表格：COM 直读直写任意区域公式、TSV 整块秒填、一键导出 PDF。</p>
-        </div>
-        <div class="card">
-          <h3>📝 word</h3>
-          <p>Word / WPS 文字：COM 直连读取全文、追加正文、一键另存导出 PDF。</p>
-        </div>
-        <div class="card">
-          <h3>🗂️ explorer</h3>
-          <p>Windows 资源管理器：地址栏直跳目录、读取当前路径、快捷新建文件夹。</p>
-        </div>
-        <div class="card">
-          <h3>🌐 browser</h3>
-          <p>直控已登录的本机 Edge / Chrome：地址栏跳转、切标签、下载保存框与页面 OCR。</p>
-        </div>
+    <section id="compare">
+      <h2 class="sec-title">六大 Windows AI 桌面控制方案 16:9 全景横向评测</h2>
+      <p class="sec-desc">客观透明对比 WinCUA v4.0、Windows-MCP、CLI-Anything、trycua/cua、Codex/Orca CUA 与进程内专有 MCP。</p>
+      <div class="visual-frame">
+        <img src="assets/comparison-v4.0-16x9.png" alt="Windows AI 桌面控制工具全景横向评测 16:9 v4.0 突破版" />
+        <div class="visual-caption">16:9 全景对比：DXGI 帧率短板已被 WGC+D3D11 逐窗零遮挡引擎全面反超，附本机四层黄金调度矩阵与真实边界说明</div>
       </div>
     </section>
 
     <section id="examples">
-      <h2 class="sec-title">多场景实战代码范例</h2>
-      <p class="sec-desc">单次 <code class="inline">cua_run_code</code> 批处理或终端 <code class="inline">wincua</code> CLI，一套语法通吃全桌面。</p>
+      <h2 class="sec-title">v4.0 实战代码范例</h2>
+      <p class="sec-desc">单次 <code class="inline">cua_run_code</code> 沙箱批处理或终端 <code class="inline">wincua</code> CLI，零依赖通吃全桌面。</p>
       <div class="tabs">
-        <button class="tab-btn active" onclick="switchTab('tab-v3', this)">⚡ v3.0 弹窗自动驾驶 + Diff</button>
+        <button class="tab-btn active" onclick="switchTab('tab-gpu', this)">🚀 WGC GPU + Ghost 隐身</button>
+        <button class="tab-btn" onclick="switchTab('tab-guard', this)">🛡️ 预设 + 宏 + 触发器</button>
         <button class="tab-btn" onclick="switchTab('tab-com', this)">COM 零鼠标 Excel &amp; CAD</button>
-        <button class="tab-btn" onclick="switchTab('tab-vision', this)">离线 OCR + 找图 + 双屏</button>
         <button class="tab-btn" onclick="switchTab('tab-cli', this)">全局 wincua CLI</button>
       </div>
 
-      <div id="tab-v3" class="tab-panel active">
+      <div id="tab-gpu" class="tab-panel active">
         <div class="code-box">
           <div class="code-header">
-            <span>v3.0 杀手级 — Revit 零 LLM 弹窗护航 + 通用 AutoPilot + 增量状态 Diff</span>
-            <button class="copy-btn" onclick="copyText('code-v3', this)">复制代码</button>
+            <span>v4.0 王牌 — WGC 63.5 FPS 零遮挡截帧 + 零落盘等待 + Ghost 隐身窗</span>
+            <button class="copy-btn" onclick="copyText('code-gpu', this)">复制代码</button>
           </div>
-          <pre id="code-v3"><span class="cmt">// 1. 一键布防 Revit 中英双语安全弹窗护航（&lt;5ms 本地静默消解，不碰保存/删除）</span>
-<span class="kw">await</span> cua.apps.revit.<span class="fn">armSafeAutoDismiss</span>({ ttlMs: 600000 });
+          <pre id="code-gpu"><span class="kw">const</span> revit = <span class="kw">await</span> cua.<span class="fn">findWindow</span>({ process: <span class="str">"revit"</span> });
+<span class="kw">const</span> bench = <span class="kw">await</span> revit.<span class="fn">benchmarkCapture</span>(30);                  <span class="cmt">// WGC 63.5 FPS vs PrintWindow 8.3 FPS</span>
+<span class="kw">const</span> stable = <span class="kw">await</span> revit.<span class="fn">waitVisualStable</span>({ stableMs: 400 });  <span class="cmt">// 0 磁盘文件写入</span>
 
-<span class="cmt">// 2. 任意桌面软件自定义弹窗规则（AutoCAD / 安装器 / ERP 均适用）</span>
-<span class="kw">await</span> cua.autopilot.<span class="fn">arm</span>([
-  { id: <span class="str">"cad-ok"</span>, process: <span class="str">"acad"</span>, bodyRegex: <span class="str">"继续|Continue"</span>, buttonRegex: <span class="str">"^(确定|OK)$"</span> }
-]);
-
-<span class="cmt">// 3. 单次增量聚合观测（窗口元信息 + 实时弹窗 + 仅变化的交互控件）</span>
-<span class="kw">const</span> revit = <span class="kw">await</span> cua.apps.revit.<span class="fn">attach</span>();
-<span class="kw">const</span> st = <span class="kw">await</span> revit.win.<span class="fn">state</span>({ diffOnly: <span class="kw">true</span>, budgetMs: 800 });
-
-<span class="cmt">// 4. 事后获取所有被自动消解弹窗的完整审计记录</span>
-<span class="kw">const</span> audit = <span class="kw">await</span> cua.apps.revit.<span class="fn">autoDismissHistory</span>();
+<span class="cmt">// Ghost Mode：窗口对人眼完全透明且鼠标穿透，但 WGC GPU 照常 35ms 清晰截屏</span>
+<span class="kw">const</span> note = <span class="kw">await</span> cua.<span class="fn">findWindow</span>({ process: <span class="str">"notepad"</span> });
+<span class="kw">await</span> note.<span class="fn">enterGhostMode</span>({ alpha: 1, clickThrough: <span class="kw">true</span> });
+<span class="kw">const</span> shot = <span class="kw">await</span> note.<span class="fn">screenshot</span>({ format: <span class="str">"jpeg"</span>, quality: 85, useGpu: <span class="kw">true</span> });
+<span class="kw">await</span> note.<span class="fn">exitGhostMode</span>();
 cua.<span class="fn">done</span>();
-<span class="kw">return</span> { returnedNodes: st.returnedNodes, dismissed: audit.entries };</pre>
+<span class="kw">return</span> { speedup: bench.speedupFactor, zeroDisk: stable.zeroDisk, shot: shot.method };</pre>
+        </div>
+      </div>
+
+      <div id="tab-guard" class="tab-panel">
+        <div class="code-box">
+          <div class="code-header">
+            <span>自治护航 — 4 大双语弹窗预设 + 零 LLM 参数化宏 + 三源事件触发器</span>
+            <button class="copy-btn" onclick="copyText('code-guard', this)">复制代码</button>
+          </div>
+          <pre id="code-guard"><span class="cmt">// 1. 一键布防双语安全预设（revitSafe / installerNext / officeSafe / browserNoise）</span>
+<span class="kw">await</span> cua.autopilot.<span class="fn">armPreset</span>(<span class="str">"revitSafe"</span>);
+
+<span class="cmt">// 2. 保存并复跑零 LLM 参数化宏（支持 {{var}} 变量）</span>
+cua.macro.<span class="fn">save</span>(<span class="str">"revit_wait"</span>, [
+  { op: <span class="str">"findWindow"</span>, process: <span class="str">"{{proc}}"</span> },
+  { op: <span class="str">"waitVisualStable"</span>, opts: { stableMs: 300, intervalMs: 60 } }
+]);
+<span class="kw">const</span> macroRes = <span class="kw">await</span> cua.macro.<span class="fn">run</span>(<span class="str">"revit_wait"</span>, { proc: <span class="str">"revit"</span> });
+
+<span class="cmt">// 3. 监听剪贴板事件并获取内嵌 Live Studio 实时视频控制台地址</span>
+<span class="kw">await</span> cua.triggers.<span class="fn">add</span>({ id: <span class="str">"clip-url"</span>, kind: <span class="str">"clipboard"</span>, pattern: <span class="str">"https://"</span> });
+cua.<span class="fn">done</span>();
+<span class="kw">return</span> { macroRes, studioUrl: cua.<span class="fn">studioUrl</span>() };</pre>
         </div>
       </div>
 
@@ -475,82 +411,53 @@ cua.<span class="fn">done</span>();
             <span>L0 零鼠标 COM 直连 — 不切窗口、不动光标操控 Excel 与 AutoCAD</span>
             <button class="copy-btn" onclick="copyText('code-com', this)">复制代码</button>
           </div>
-          <pre id="code-com"><span class="cmt">// 1. 零鼠标 COM 直接写入 Excel 表格</span>
-<span class="kw">const</span> xl = <span class="kw">await</span> cua.com.excel.<span class="fn">writeRange</span>(<span class="str">"A1"</span>, [
+          <pre id="code-com"><span class="kw">const</span> xl = <span class="kw">await</span> cua.com.excel.<span class="fn">writeRange</span>(<span class="str">"A1"</span>, [
   [<span class="str">"系统名称"</span>, <span class="str">"管径"</span>, <span class="str">"工程量(m)"</span>],
-  [<span class="str">"冷冻水供水"</span>, <span class="str">"DN150"</span>, 128.5],
-  [<span class="str">"消火栓主干"</span>, <span class="str">"DN100"</span>, 96.0]
+  [<span class="str">"冷冻水供水"</span>, <span class="str">"DN150"</span>, 128.5]
 ]);
-
-<span class="cmt">// 2. 连接已打开 AutoCAD：移至副屏 + 读图层 + COM 批处理保存</span>
 <span class="kw">const</span> cad = <span class="kw">await</span> cua.apps.cad.<span class="fn">attach</span>();
 <span class="kw">await</span> cad.win.<span class="fn">moveToMonitor</span>(1, <span class="str">"center"</span>);
-<span class="kw">const</span> info = <span class="kw">await</span> cad.<span class="fn">info</span>();
 <span class="kw">await</span> cad.<span class="fn">runCommands</span>([<span class="str">"_ZOOM"</span>, <span class="str">"E"</span>, <span class="str">"_QSAVE"</span>]);
-
 cua.<span class="fn">done</span>();
-<span class="kw">return</span> { xl, doc: info.docName, layers: info.layerCount };</pre>
-        </div>
-      </div>
-
-      <div id="tab-vision" class="tab-panel">
-        <div class="code-box">
-          <div class="code-header">
-            <span>L3 视觉兜底 — 2x 离线中文 OCR + 模板找图 + 画面稳定等待</span>
-            <button class="copy-btn" onclick="copyText('code-vision', this)">复制代码</button>
-          </div>
-          <pre id="code-vision"><span class="kw">const</span> { window: win } = <span class="kw">await</span> cua.process.<span class="fn">launchOrFocus</span>(<span class="str">"AppTitle"</span>, <span class="str">"D:\\Tools\\App.exe"</span>);
-<span class="kw">await</span> win.<span class="fn">moveToMonitor</span>(1, <span class="str">"center"</span>);
-
-<span class="cmt">// 自绘按钮按中文文字直接点击（Windows 原生 2x 离线 OCR）</span>
-<span class="kw">await</span> win.<span class="fn">clickText</span>(<span class="str">"同步云端列表"</span>);
-<span class="kw">await</span> win.<span class="fn">waitVisualStable</span>({ quietMs: 500, timeoutMs: 6000 });
-
-<span class="cmt">// 纯图形小图标用纯 C# LockBits 模板匹配精准点击</span>
-<span class="kw">const</span> iconHit = <span class="kw">await</span> win.<span class="fn">clickImage</span>(<span class="str">"D:\\templates\\export_icon.png"</span>, { threshold: 0.88 });
-cua.<span class="fn">done</span>();
-<span class="kw">return</span> { iconHit };</pre>
+<span class="kw">return</span> { xl };</pre>
         </div>
       </div>
 
       <div id="tab-cli" class="tab-panel">
         <div class="code-box">
           <div class="code-header">
-            <span>全局 wincua CLI — 任意终端、Python、n8n 或外部 Agent 一行直调</span>
+            <span>全局 wincua v4.0 CLI — 任意终端、Python、n8n 或外部 Agent 一行直调</span>
             <button class="copy-btn" onclick="copyText('code-cli', this)">复制命令</button>
           </div>
-          <pre id="code-cli"><span class="cmt"># 查看共享守护总线状态（uia3Active / isElevated / AutoPilot / 多 Agent 排队数）</span>
-wincua status
-
-<span class="cmt"># 切换终极模式 / 柔和软暂停，或一键紧急停止当前与全部排队任务</span>
-wincua mode ultimate
-wincua mode soft_pause
-wincua stop
-
-<span class="cmt"># 一行调用 v3.0 弹窗自动驾驶或列出全部真实窗口</span>
-wincua run <span class="str">"return await cua.autopilot.status()"</span></pre>
+          <pre id="code-cli">wincua status                 <span class="cmt"># 查看 WGC GPU 引擎、UIA 3.0、UIPI 提权与队列</span>
+wincua digest                 <span class="cmt"># &lt;200 Token 全局桌面摘要</span>
+wincua pick 2000              <span class="cmt"># 2 秒后拾取鼠标下控件并输出定位代码</span>
+wincua bench 459944 30        <span class="cmt"># 跑 WGC GPU vs PrintWindow 30 帧基准</span>
+wincua studio                 <span class="cmt"># 在浏览器打开内嵌 Live Studio 实时监控台</span>
+wincua ghost-restore          <span class="cmt"># 一键还原全部幽灵隐身窗口</span>
+wincua stop                   <span class="cmt"># 紧急终止全部任务（同步还原幽灵窗）</span></pre>
         </div>
       </div>
     </section>
 
     <section id="install">
       <h2 class="sec-title">30 秒全生态一键安装（跨机开箱即用）</h2>
-      <p class="sec-desc">支持所有 Windows 10/11 (x64) 用户，内置原生 UIA 3.0 互操作库，零本机路径依赖，需要 Node.js 18+ 与 .NET 9 Desktop Runtime（或任意 .NET 6/8/9/10 SDK 自动编译）。</p>
+      <p class="sec-desc">支持 Windows 10 (1903+) / 11 (x64)，0 npm + 0 NuGet 依赖，需要 Node.js 18+ 与 .NET 9 Desktop Runtime（或任意 .NET 6/8/9/10 SDK 自动编译）。</p>
       <div class="steps">
         <div class="step">
           <div class="step-num">1</div>
-          <h4>下载 v3.0 便携包</h4>
-          <p>从 <a href="https://github.com/qiubite0/win-cua/releases/latest">GitHub Releases</a> 下载 <code class="inline">win-cua-v3.0.0.zip</code> 并解压。</p>
+          <h4>下载 v4.0 便携包</h4>
+          <p>从 <a href="https://github.com/qiubite0/win-cua/releases/latest">GitHub Releases</a> 下载 <code class="inline">win-cua-v4.0.0.zip</code> 并解压。</p>
         </div>
         <div class="step">
           <div class="step-num">2</div>
           <h4>双击全生态接入</h4>
-          <p>双击 <code class="inline">一键安装.bat</code>，自动接入 <strong>Antigravity + Claude Code + Codex + 全局 wincua CLI</strong>，生成 Cursor 配置模板。</p>
+          <p>双击 <code class="inline">一键安装.bat</code>，自动接入 <strong>Antigravity + Claude Code + Codex + 全局 wincua CLI</strong> 并完成 WGC GPU 自检。</p>
         </div>
         <div class="step">
           <div class="step-num">3</div>
-          <h4>按需开启 UIPI 提权</h4>
-          <p>如需操控管理员版 Revit / AutoCAD / 安装器，运行一次 <code class="inline">scripts\Enable-AdminDaemon.ps1</code> 即可。</p>
+          <h4>打开 Live Studio 监工</h4>
+          <p>运行 <code class="inline">wincua studio</code> 在浏览器实时观看 AI 后台操作，或运行 <code class="inline">scripts\Enable-AdminDaemon.ps1</code> 穿透管理员版软件。</p>
         </div>
       </div>
 
@@ -568,7 +475,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1</pre>
 
   <footer>
     <div class="container">
-      WinCUA v3.0.0 · Open-sourced under <a href="https://github.com/qiubite0/win-cua/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> by <a href="https://github.com/qiubite0" target="_blank" rel="noopener">qiubite0</a>
+      WinCUA v4.0.0 · Open-sourced under <a href="https://github.com/qiubite0/win-cua/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> by <a href="https://github.com/qiubite0" target="_blank" rel="noopener">qiubite0</a>
     </div>
   </footer>
 

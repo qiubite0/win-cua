@@ -189,11 +189,14 @@ namespace WinCuaDriver
             {
                 var info = new
                 {
-                    version = "2.0.0",
+                    version = "4.0.0",
                     pid = Environment.ProcessId,
                     isElevated = SafetyGuard.IsElevated,
+                    uia3Active = _uia.IsUia3Active,
+                    gpuCapture = _uia.GpuCaptureStatus,
                     pipeName = PipeName,
                     httpUrl = httpReady ? $"http://127.0.0.1:{HttpPort}" : null,
+                    studioUrl = httpReady ? $"http://127.0.0.1:{HttpPort}/studio?token={_authToken}" : null,
                     tokenPath = _tokenPath,
                     startedAtUtc = DateTime.UtcNow.ToString("o")
                 };
@@ -337,9 +340,11 @@ namespace WinCuaDriver
                     {
                         ok = true,
                         name = "WinCuaDaemon",
-                        version = "2.0.0",
+                        version = "4.0.0",
                         pid = Environment.ProcessId,
                         isElevated = SafetyGuard.IsElevated,
+                        uia3Active = _uia.IsUia3Active,
+                        gpuCapture = _uia.GpuCaptureStatus,
                         pipeName = PipeName,
                         connectedClients = ConnectedClients,
                         queuedCount = QueuedCount,
@@ -353,13 +358,32 @@ namespace WinCuaDriver
                 }
 
                 var auth = req.Headers["Authorization"] ?? string.Empty;
+                var queryToken = req.QueryString["token"] ?? string.Empty;
                 var expected = "Bearer " + _authToken;
-                if (!FixedTimeEquals(auth, expected))
+                bool authed = FixedTimeEquals(auth, expected) || (!string.IsNullOrEmpty(queryToken) && FixedTimeEquals(queryToken, _authToken));
+                if (!authed)
                 {
                     resp.StatusCode = 401;
                     var bytes = Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Invalid or missing Bearer token.\"}}");
                     await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
                     resp.Close();
+                    return;
+                }
+
+                if (req.HttpMethod == "GET" && req.Url?.AbsolutePath == "/studio")
+                {
+                    resp.ContentType = "text/html; charset=utf-8";
+                    var html = BuildLiveStudioHtml(_authToken);
+                    var bytes = Encoding.UTF8.GetBytes(html);
+                    resp.StatusCode = 200;
+                    await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+                    resp.Close();
+                    return;
+                }
+
+                if (req.HttpMethod == "GET" && req.Url?.AbsolutePath == "/stream")
+                {
+                    await HandleMjpegStreamAsync(req, resp).ConfigureAwait(false);
                     return;
                 }
 
@@ -418,6 +442,143 @@ namespace WinCuaDriver
                 }, JsonOpts);
             }
         }
+
+        private async Task HandleMjpegStreamAsync(HttpListenerRequest req, HttpListenerResponse resp)
+        {
+            long hwndVal = 0;
+            long.TryParse(req.QueryString["hwnd"], out hwndVal);
+            int fps = int.TryParse(req.QueryString["fps"], out var f) ? Math.Clamp(f, 1, 30) : 15;
+            int maxWidth = int.TryParse(req.QueryString["maxWidth"], out var mw) ? Math.Clamp(mw, 320, 1920) : 1120;
+            int quality = int.TryParse(req.QueryString["quality"], out var q) ? Math.Clamp(q, 40, 92) : 76;
+            int delayMs = Math.Max(30, 1000 / fps);
+
+            var hwnd = new IntPtr(hwndVal);
+            if (hwnd == IntPtr.Zero || !Win32Input.IsWindow(hwnd))
+            {
+                resp.StatusCode = 400;
+                var err = Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Invalid hwnd\"}");
+                await resp.OutputStream.WriteAsync(err, 0, err.Length).ConfigureAwait(false);
+                resp.Close();
+                return;
+            }
+
+            resp.StatusCode = 200;
+            resp.ContentType = "multipart/x-mixed-replace; boundary=wincuaframe";
+            resp.SendChunked = true;
+            resp.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+
+            var ct = _shutdownCts.Token;
+            try
+            {
+                while (!ct.IsCancellationRequested && Win32Input.IsWindow(hwnd))
+                {
+                    var frame = _uia.Gpu.TryCaptureWindow(hwnd, waitNewFrameMs: Math.Min(delayMs, 24));
+                    if (frame != null && frame.Width > 0 && frame.Height > 0)
+                    {
+                        var jpeg = GpuCaptureEngine.EncodeFrameToJpeg(frame, maxWidth, quality);
+                        var hdr = Encoding.ASCII.GetBytes($"--wincuaframe\r\nContent-Type: image/jpeg\r\nContent-Length: {jpeg.Length}\r\n\r\n");
+                        await resp.OutputStream.WriteAsync(hdr, 0, hdr.Length, ct).ConfigureAwait(false);
+                        await resp.OutputStream.WriteAsync(jpeg, 0, jpeg.Length, ct).ConfigureAwait(false);
+                        await resp.OutputStream.WriteAsync(new byte[] { 13, 10 }, 0, 2, ct).ConfigureAwait(false);
+                        await resp.OutputStream.FlushAsync(ct).ConfigureAwait(false);
+                    }
+                    await Task.Delay(delayMs, ct).ConfigureAwait(false);
+                }
+            }
+            catch { }
+            finally
+            {
+                try { resp.Close(); } catch { }
+            }
+        }
+
+        private static string BuildLiveStudioHtml(string token) => $@"<!DOCTYPE html>
+<html lang=""zh-CN""><head><meta charset=""utf-8""/><title>WinCUA v4.0 Live Studio</title>
+<style>
+*{{box-sizing:border-box;margin:0;padding:0}}body{{background:#050812;color:#e2e8f0;font-family:'Microsoft YaHei UI',Segoe UI,sans-serif;height:100vh;display:flex;flex-direction:column}}
+header{{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;background:#0a1020;border-bottom:1px solid #1e293b}}
+h1{{font-size:16px;font-weight:800;color:#7dd3fc}} .btns{{display:flex;gap:8px}}
+button{{background:#1e293b;color:#e2e8f0;border:1px solid #334155;padding:6px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:700}}
+button:hover{{border-color:#38bdf8}} .btn-red{{background:#be123c;border-color:#fb7185;color:#fff}} .btn-green{{background:#047857;border-color:#34d399;color:#fff}}
+main{{flex:1;display:grid;grid-template-columns:280px 1fr 320px;min-height:0}}
+.col{{border-right:1px solid #1e293b;padding:12px;overflow:auto}} .col:last-child{{border-right:none}}
+.witem{{padding:8px 10px;border-radius:8px;border:1px solid #1e293b;margin-bottom:8px;cursor:pointer;background:#0f172a}}
+.witem.active,.witem:hover{{border-color:#38bdf8;background:#13203a}} .wtitle{{font-size:12.5px;font-weight:700;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.wmeta{{font-size:11px;color:#94a3b8;display:flex;justify-content:space-between;margin-top:4px}}
+.stage{{display:flex;flex-direction:column;align-items:center;justify-content:center;background:#03060e;padding:12px;position:relative;overflow:hidden}}
+#streamImg{{max-width:100%;max-height:100%;border:1px solid #334155;border-radius:10px;cursor:crosshair}}
+pre{{background:#090f1e;border:1px solid #1e293b;border-radius:8px;padding:10px;font-size:11.5px;color:#6ee7b7;white-space:pre-wrap;word-break:break-all;margin-top:8px}}
+h3{{font-size:13px;color:#38bdf8;margin:10px 0 6px}} .log{{font-size:11.5px;color:#cbd5e1;padding:6px 8px;border-radius:6px;background:#0f172a;margin-bottom:6px;border-left:3px solid #34d399}}
+</style></head><body>
+<header>
+  <h1>⚡ WinCUA v4.0 Live Studio · WGC GPU 实时透视控制台</h1>
+  <div class=""btns"">
+    <button onclick=""refreshAll()"">🔄 刷新窗口</button>
+    <button class=""btn-green"" onclick=""restoreGhosts()"">👻 还原全部隐身窗</button>
+    <button class=""btn-red"" onclick=""panicStop()"">⏹ 紧急终止</button>
+  </div>
+</header>
+<main>
+  <div class=""col""><h3 style=""margin-top:0"">活动窗口（点选透视）</h3><div id=""winList""></div></div>
+  <div class=""stage"">
+    <div id=""stageHint"" style=""color:#64748b;font-size:13px"">← 请在左侧选择一个窗口开启 WGC GPU 实时透视流（点击画面可拾取元素选择器）</div>
+    <img id=""streamImg"" style=""display:none"" onclick=""pickOnStream(event)"" />
+  </div>
+  <div class=""col"">
+    <h3 style=""margin-top:0"">🎯 元素拾取器（点击中间画面）</h3>
+    <pre id=""pickOut"">等待拾取...</pre>
+    <h3>🤖 AutoPilot 审计日志</h3>
+    <div id=""apLog""></div>
+    <h3>🔔 桌面事件反应堆</h3>
+    <div id=""trgLog""></div>
+  </div>
+</main>
+<script>
+const TOK = {JsonSerializer.Serialize(token)};
+let curWin = null;
+async function rpc(method, params={{}}){{
+  const r = await fetch('/rpc', {{method:'POST',headers:{{'Content-Type':'application/json','Authorization':'Bearer '+TOK}},body:JSON.stringify({{id:'s',method,params}})}});
+  return (await r.json()).result;
+}}
+async function refreshAll(){{
+  const wins = await rpc('list_windows', {{includeMinimized:false}}) || [];
+  const el = document.getElementById('winList'); el.innerHTML='';
+  for(const w of wins){{
+    const d = document.createElement('div');
+    d.className = 'witem' + (curWin && curWin.hwnd===w.hwnd ? ' active':'');
+    d.innerHTML = `<div class=""wtitle"">${{w.title}}</div><div class=""wmeta""><span>${{w.processName}}</span><button onclick=""event.stopPropagation();toggleGhost(${{w.hwnd}})"">👻隐身</button></div>`;
+    d.onclick = () => selectWin(w);
+    el.appendChild(d);
+  }}
+  const hist = (await rpc('autopilot_history', {{clear:false}}))?.entries || [];
+  document.getElementById('apLog').innerHTML = hist.slice(-8).reverse().map(e=>`<div class=""log""><b>${{e.title}}</b> → ${{e.clickedButton||e.action}} (${{e.elapsedMs}}ms)</div>`).join('') || '<div style=""color:#64748b;font-size:12px"">暂无记录</div>';
+  const tev = (await rpc('trigger_events', {{clear:false}}))?.events || [];
+  document.getElementById('trgLog').innerHTML = tev.slice(-8).reverse().map(e=>`<div class=""log"">[${{e.kind}}] ${{e.summary}}</div>`).join('') || '<div style=""color:#64748b;font-size:12px"">暂无触发事件</div>';
+}}
+function selectWin(w){{
+  curWin = w;
+  document.getElementById('stageHint').style.display='none';
+  const img = document.getElementById('streamImg');
+  img.style.display='block';
+  img.src = `/stream?hwnd=${{w.hwnd}}&fps=15&maxWidth=1120&token=${{encodeURIComponent(TOK)}}&t=${{Date.now()}}`;
+  refreshAll();
+}}
+async function toggleGhost(hwnd){{ await rpc('ghost_enter', {{hwnd, alpha:1, clickThrough:true}}); refreshAll(); }}
+async function restoreGhosts(){{ await rpc('ghost_restore_all', {{}}); refreshAll(); }}
+async function panicStop(){{ await rpc('emergency_stop', {{reason:'Live Studio 急停'}}); refreshAll(); }}
+async function pickOnStream(ev){{
+  if(!curWin) return;
+  const img = ev.target;
+  const r = img.getBoundingClientRect();
+  const rx = (ev.clientX - r.left) / r.width;
+  const ry = (ev.clientY - r.top) / r.height;
+  const sx = Math.round(curWin.rect.x + rx * curWin.rect.width);
+  const sy = Math.round(curWin.rect.y + ry * curWin.rect.height);
+  const res = await rpc('element_at_point', {{x:sx, y:sy}});
+  document.getElementById('pickOut').textContent = res?.ok ? `${{res.selector}}\n\n${{res.snippet}}` : JSON.stringify(res, null, 2);
+}}
+refreshAll(); setInterval(refreshAll, 4000);
+</script></body></html>";
 
         private static bool FixedTimeEquals(string a, string b)
         {

@@ -10,6 +10,7 @@
     <AssemblyName>WinCuaDriver</AssemblyName>
     <RootNamespace>WinCuaDriver</RootNamespace>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="Interop.UIAutomationClient">
