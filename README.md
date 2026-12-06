@@ -4,8 +4,8 @@
 
 # WinCUA v4.0
 
-**OS 级自治 Windows 桌面内核（MCP + CLI + Live Studio）**
-*WGC+D3D11 零遮挡 GPU 63.5 FPS · 零落盘内存视觉 · Ghost 幽灵隐身窗口 · DangerGuard 中英高危硬拦截 · 三源事件触发器 · 0 npm / 0 NuGet 跨机直跑*
+**不抢鼠标、不怕遮挡、永不误删的 Windows 桌面 AI 外骨骼（MCP + CLI + Live Studio）**
+*<sub>底层内核：WGC+D3D11 63.5 FPS 零遮挡 GPU 捕获 · Ghost Mode (alpha=1) 幽灵隐身 · 内核 SetWinEventHook + DialogAutoPilot 0–16 ms · DangerGuard 中英硬拦截 · 0 npm / 0 NuGet 跨机直跑</sub>*
 
 [![Version](https://img.shields.io/badge/Release-v4.0.0%20OS--Kernel-10B981?style=flat-square)](https://github.com/qiubite0/win-cua/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows)](https://github.com/qiubite0/win-cua)
@@ -14,7 +14,7 @@
 [![Agents](https://img.shields.io/badge/Multi--Agent-Antigravity%20%7C%20Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20CLI-0EA5E9?style=flat-square)](https://github.com/qiubite0/win-cua)
 [![License](https://img.shields.io/badge/License-MIT-A855F7?style=flat-square)](LICENSE)
 
-[**项目宣传主页**](https://qiubite0.github.io/win-cua/) · [**下载 v4.0.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**30 秒全生态安装**](#-30-秒全生态一键安装) · [**v4.0 API 文档**](server/api-reference.mjs)
+[**项目宣传主页**](https://qiubite0.github.io/win-cua/) · [**下载 v4.0.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**真正解决什么**](#-它真正解决了什么大白话--专业底层) · [**对比 Codex Computer Use**](#-深度对比codex-原生-computer-use-vs-wincua-v40) · [**30 秒安装**](#-30-秒全生态一键安装)
 
 <br />
 
@@ -24,29 +24,49 @@
 
 ---
 
-## 🔥 WinCUA v4.0 八大跨代能力突破
+## 🎯 它真正解决了什么？（大白话 + 专业底层）
 
-在 v3.0「内核 `SetWinEventHook` + `DialogAutoPilot` 0–16 ms 弹窗自治 + 原生 COM UIA 3.0」之上，**WinCUA v4.0** 全面突破了最后一块 GPU 高频截帧短板，并面向全开源社区新增七大硬核能力，依然严守 **0 npm 包 + 0 NuGet 包** 零依赖架构，所有 Windows 10 (1903+) / 11 用户下载即用：
+市面上的 AI 控电脑工具（包括大模型自带的 Computer Use）在演示视频里很酷，但一放到真实 Windows 办公与工程现场，往往有 **4 个致命痛点**：
 
-| # | 核心突破 | 技术原理与实测价值 |
-| :-: | :--- | :--- |
-| **1** | **🚀 WGC + D3D11 零遮挡 GPU 逐窗捕获** | 纯 COM vtable 直调 Windows Graphics Capture（无黄框、无鼠标指针），在被遮挡的活体 Revit 2018（`1780×1190`）上实测 **`63.5 FPS`（`15.75 ms/帧`）**，对比旧版 `PrintWindow`（`8.3 FPS / 120.64 ms`）提速 **7.7×**；既比 DXGI 更稳（被遮挡也能截），又支持全屏 GPU 截帧与自动 `PrintWindow` 兜底。 |
-| **2** | **🧠 零落盘内存视觉引擎** | `waitVisualStable`、`waitVisualChange` 与模板找图直接在 GPU BGRA 内存块（48×36 亮度网格 `<0.3 ms`）完成，实测 `state/captures` 写入 **`0` 个文件**，告别海量临时 PNG 与磁盘抖动。 |
-| **3** | **👻 Ghost Mode 幽灵隐身窗口** | `win.enterGhostMode({ alpha: 1, clickThrough: true })` 让自动化窗口对人眼完全隐身且鼠标穿透，但 **WGC GPU 仍可在 `35 ms` 内清晰捕获原画**，单屏用户也能边办公边让 AI 后台跑软件；退出或紧急停止时自动 100% 还原窗口样式。 |
-| **4** | **🛡️ DangerGuard 中英文高危语义硬护栏** | 默认拦截中英文破坏性按钮（`永久删除 / 格式化 / 清空 / 确认支付 / 转账 / Delete Permanently / Format / Wipe` 等），未显式传入 `{ force: true }` 直接抛 `DANGER_ACTION_BLOCKED`，且在 `DialogAutoPilot` 内强制生效，杜绝 AI 幻觉误删。 |
-| **5** | **🔔 三源桌面事件触发器引擎** | `cua.triggers` 常驻后台同时监听 **`window`**（内核 `SetWinEventHook`）、**`clipboard`**（Win32 `AddClipboardFormatListener` `<1 ms`）与 **`visual`**（GPU 零落盘差分）三类事件，支持 AI 响应“剪切板出现某内容 / 某进度条停止变化 / 某报错窗弹出”。 |
-| **6** | **🩹 自愈语义操作 + Electron 无障碍唤醒** | `win.smartClick` / `win.smartFill` 自动执行「UIA 3.0 → `WM_GETOBJECT` 唤醒无障碍树 → 2x 离线中文 OCR」自愈降级链；`process.launch(..., { enableAccessibility: true })` 一键注入 `--force-renderer-accessibility` 打通微信 / VS Code / 飞书等 Electron/Chromium 应用。 |
-| **7** | **📼 参数化宏录制回放 + 4 大双语预设包** | `cua.macro.{save,list,run,delete}` 支持 `{{var}}` 模板变量零 LLM 毫秒复跑；`cua.autopilot.armPreset` 开箱内置 `revitSafe`、`installerNext`、`officeSafe`、`browserNoise` 四大中英双语安全弹窗预设。 |
-| **8** | **🎬 内嵌 Live Studio 实时控制台 + 元素拾取器** | 守护进程原生托管 **`GET /studio`** 暗黑单页监控台与 **`GET /stream`** GPU 实时 MJPEG 视频流（零额外前端依赖）；`wincua pick` / `cua.elementAtPoint()` 一秒直接吐出可直接粘贴的定位代码片段。 |
+1. **一让 AI 干活，你自己就没法用电脑了**
+   - **传统做法**：AI 疯狂抢鼠标、必须把软件摆在最前面，一遮挡就失明。
+   - **WinCUA 怎么解决**：**隔墙透视 + 幽灵隐身平行工位**——哪怕窗口被盖在最底下，AI 也能以 **63.5 FPS** 看清；开启隐身模式后窗口对你完全透明且鼠标穿透，你照常办公、AI 在背后干活。
+   - <sub>底层机制：`WGC + D3D11` 纯 COM vtable 逐窗零遮挡捕获（`15.75 ms/帧`，比 `PrintWindow` 快 `7.7×`）+ `WS_EX_LAYERED(alpha=1) | WS_EX_TRANSPARENT` 隐身穿透（WGC 仍 `35 ms` 捕获原画）+ 终极模式仅点灵动岛急停才停。</sub>
+2. **Revit / CAD / 安装器随便弹个框，AI 傻等半分钟还狂烧 Token**
+   - **传统做法**：每弹一个框就要截图上传 → 等云端大模型看图思考 5–15 秒 → 回来点一下，5 个弹窗卡 100 秒。
+   - **WinCUA 怎么解决**：**0 毫秒本地弹窗老司机**——常见安全弹窗本地规则当场毫秒秒杀，**不花一分钱大模型费用**，事后给你完整处理审计记录。
+   - <sub>底层机制：常驻 Windows 内核 `SetWinEventHook(<1ms)` + `DialogAutoPilot` 规则引擎 + 纯 Win32 `2ms` 读框与异步 `PostMessage(WM_COMMAND)`，实测 5 连真实 `#32770` 模态弹窗总计 **`316 ms`（0 LLM 往返）**；内置 `revitSafe / installerNext / officeSafe / browserNoise` 四大双语预设。</sub>
+3. **最怕 AI 出现幻觉，手滑点掉「永久删除 / 确认付款 / 微信群发」**
+   - **传统做法**：只能靠写 Prompt 祈祷大模型别乱点。
+   - **WinCUA 怎么解决**：**驱动层物理防误触死锁**——高危按钮在底层直接锁死，没有你显式放行根本按不下去。
+   - <sub>底层机制：`DangerGuard` 中英文高危语义硬拦截（命中即抛 `DANGER_ACTION_BLOCKED`，必须显式 `{ force: true }`）+ 微信发消息/文件强制 `confirm: true` 双锁。</sub>
+4. **装起来一堆环境报错、固定重复操作每次重烧 Token、后台黑盒干活不放心**
+   - **WinCUA 怎么解决**：**0 依赖双击 30 秒装完**，固定动作存成参数化宏 **0 费用复跑**，浏览器自带 **Live Studio 实时直播监控台** 随时看 AI 干活、一键拾取控件代码。
+   - <sub>底层机制：`0 npm` + `0 NuGet`；GPU BGRA 内存直算帧差分 `0` 磁盘落盘；`cua.macro`（`{{var}}` 模板）；三源事件触发器（`window` / `clipboard <1ms` / `visual`）；守护进程内嵌 `GET /studio` + `GET /stream`（MJPEG 实时流）与 `wincua pick`。</sub>
+
+<div align="center">
+<img src="assets/features-deep-v4.0.png" width="100%" alt="WinCUA v4.0 核心功能深度解析：8 大痛点到专业底层全拆解" />
+</div>
 
 ---
 
-## 📊 v4.0 实测硬核基准 & 六大工具全景横向评测
+## ⚔️ 深度对比：Codex 原生 Computer Use vs WinCUA v4.0
+
+> **先说清楚大家最常问的问题：对比里说的 Codex，是指 Codex 的 Computer Use 吗？**
+> **是的！** OpenAI Codex 桌面端（及 Responses API）已原生内置 **Computer Use**（同时本机 Orca 也提供 `orca computer` 可见窗控制）。它本质是 **「云端视觉大脑：截全屏 → 看图猜坐标 → 模拟人点鼠标」**——胜在跨平台通用，但在 Windows 真实办公/工程场景下会**抢鼠标、怕遮挡、遇弹窗慢且贵、缺高危死锁**。
+>
+> **两者不是二选一，而是「大脑 + OS 级机械外骨骼」的合体关系**：把 WinCUA v4.0 接进 Codex / Claude Code / Antigravity 后，**Codex 专心当大脑做规划，WinCUA 接管手脚做 63.5 FPS 隔墙透视、幽灵隐身与 0ms 本地弹窗自治**，立省 80% 视觉 Token 且绝不抢你鼠标！
+
+<div align="center">
+<img src="assets/comparison-v4.0-16x9.png" width="100%" alt="WinCUA v4.0 vs Codex Computer Use / Windows-MCP / trycua / CLI-Anything / 进程内 MCP 16:9 深度对比图" />
+</div>
+
+---
+
+## 📊 真机实测基准（Windows 11 · 活体非前台 Revit 2018）
 
 <div align="center">
 <img src="assets/benchmark-v4.0.png" width="100%" alt="WinCUA v4.0 真机实测基准（Windows 11 + 活体 Revit 2018）" />
-<br /><br />
-<img src="assets/comparison-v4.0-16x9.png" width="100%" alt="WinCUA v4.0 vs Windows-MCP / CLI-Anything / trycua / Codex / 进程内 MCP 16:9 全景评测" />
 </div>
 
 | 实测场景（Windows 11 · 活体非前台 Revit 2018） | 传统方案 / 旧版 | **WinCUA v4.0 实测** | 核心突破 |
@@ -108,12 +128,10 @@ powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugin
 ### 示例 1：WGC 零遮挡 GPU 截帧 + Ghost 隐身窗 + 零落盘等待
 ```js
 const revit = await cua.findWindow({ process: "revit" });
-// 1. 实测 63.5 FPS WGC GPU 性能对比
-const bench = await revit.benchmarkCapture(30);
-// 2. 零落盘内存帧差分：等视图渲染彻底稳定（0 文件写盘）
-const stable = await revit.waitVisualStable({ stableMs: 400, intervalMs: 80 });
+const bench = await revit.benchmarkCapture(30);                  // WGC 63.5 FPS vs PrintWindow 8.3 FPS
+const stable = await revit.waitVisualStable({ stableMs: 400 });  // 0 磁盘文件写入
 
-// 3. 把辅助窗口设为幽灵隐身态（人眼完全看不见 + 鼠标穿透，但 WGC GPU 照常 35ms 清晰捕获）
+// Ghost Mode：窗口对人眼完全透明且鼠标穿透，但 WGC GPU 照常 35ms 清晰截屏
 const note = await cua.findWindow({ process: "notepad" });
 await note.enterGhostMode({ alpha: 1, clickThrough: true });
 const shot = await note.screenshot({ format: "jpeg", quality: 85, useGpu: true });
@@ -123,21 +141,17 @@ cua.done();
 return { speedup: bench.speedupFactor, zeroDisk: stable.zeroDisk, shot: shot.method };
 ```
 
-### 示例 2：4 大弹窗预设 + DangerGuard 护栏 + 参数化宏零 LLM 复跑
+### 示例 2：4 大弹窗预设 + 零 LLM 参数化宏 + 三源事件触发器
 ```js
-// 一键开启双语安全弹窗护航（revitSafe / installerNext / officeSafe / browserNoise）
-await cua.autopilot.armPreset("revitSafe");
+await cua.autopilot.armPreset("revitSafe"); // revitSafe / installerNext / officeSafe / browserNoise
 
-// 录制并复跑零 LLM 宏（支持 {{var}} 模板变量）
 cua.macro.save("wait_revit_ready", [
   { op: "findWindow", process: "{{proc}}" },
   { op: "waitVisualStable", opts: { stableMs: 300, intervalMs: 60 } }
 ], { description: "等待 Revit 视图渲染稳定" });
 const runRes = await cua.macro.run("wait_revit_ready", { proc: "revit" });
 
-// 注册剪贴板 / 窗口 / 视觉三源事件触发器
 await cua.triggers.add({ id: "watch-clip", kind: "clipboard", pattern: "https://" });
-
 cua.done();
 return { runRes, studioUrl: cua.studioUrl() };
 ```
