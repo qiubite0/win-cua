@@ -18,7 +18,7 @@
 
 <br />
 
-<img src="assets/hero-v4.0.png" width="100%" alt="WinCUA v4.0 OS 级自治桌面内核架构总览" />
+<img src="assets/hero-v4.5.png" width="100%" alt="WinCUA v4.5 OS 级自治桌面内核架构总览" />
 
 </div>
 
@@ -64,31 +64,31 @@
    - <sub>底层机制：`0 npm` + `0 NuGet`；GPU BGRA 内存直算帧差分 `0` 磁盘落盘；`cua.macro`（`{{var}}` 模板）；三源事件触发器（`window` / `clipboard <1ms` / `visual`）；守护进程内嵌 `GET /studio` + `GET /stream`（MJPEG 实时流）与 `wincua pick`。</sub>
 
 <div align="center">
-<img src="assets/features-deep-v4.0.png" width="100%" alt="WinCUA v4.0 核心功能深度解析：8 大痛点到专业底层全拆解" />
+<img src="assets/features-deep-v4.5.png" width="100%" alt="WinCUA v4.5 核心功能深度解析：8 大痛点到专业底层全拆解" />
 </div>
 
 ---
 
-## ⚔️ 深度对比：Codex 原生 Computer Use vs WinCUA v4.0
+## ⚔️ 深度对比：Codex Computer Use / trycua vs WinCUA v4.5
 
 > **先说清楚大家最常问的问题：对比里说的 Codex，是指 Codex 的 Computer Use 吗？**
-> **是的！** OpenAI Codex 桌面端（及 Responses API）已原生内置 **Computer Use**（同时本机 Orca 也提供 `orca computer` 可见窗控制）。它本质是 **「云端视觉大脑：截全屏 → 看图猜坐标 → 模拟人点鼠标」**——胜在跨平台通用，但在 Windows 真实办公/工程场景下会**抢鼠标、怕遮挡、遇弹窗慢且贵、缺高危死锁**。
+> **是的！** OpenAI Codex 桌面端（及 Responses API）已原生内置 **Computer Use**；同时开源社区也有跨平台的 `trycua/cua-driver`。WinCUA v4.5 已精准吸收 `cua-driver` 的不可变 Bounded 清单（JSON/YAML）、零依赖 Python/TS SDK、`run_steps` 与虚拟光标优势，同时保留 Windows 独有的 63.5 FPS 隔墙透视、Ghost 隐身、0ms 弹窗自治与 COM 直连。
 >
-> **两者不是二选一，而是「大脑 + OS 级机械外骨骼」的合体关系**：把 WinCUA v4.0 接进 Codex / Claude Code / Antigravity 后，**Codex 专心当大脑做规划，WinCUA 接管手脚做 63.5 FPS 隔墙透视、幽灵隐身与 0ms 本地弹窗自治**，立省 80% 视觉 Token 且绝不抢你鼠标！
+> **两者不是二选一，而是「大脑 + OS 级机械外骨骼」的合体关系**：把 WinCUA v4.5 接进 Antigravity / Codex / Claude Code 后，**大模型专心规划，WinCUA 负责后台零干扰极速执行与双层安全锁**，立省 80% 视觉 Token 且绝不抢你鼠标！
 
 <div align="center">
-<img src="assets/comparison-v4.0-16x9.png" width="100%" alt="WinCUA v4.0 vs Codex Computer Use / Windows-MCP / trycua / CLI-Anything / 进程内 MCP 16:9 深度对比图" />
+<img src="assets/comparison-v4.5-16x9.png" width="100%" alt="WinCUA v4.5 vs trycua / Codex Computer Use / Windows-MCP / CLI-Anything / 进程内 MCP 16:9 深度对比图" />
 </div>
 
 ---
 
-## 📊 真机实测基准（Windows 11 · 活体非前台 Revit 2018）
+## 📊 真机实测基准 & 8 项不变量验收（Windows 11 · 活体非前台 Revit 2018）
 
 <div align="center">
-<img src="assets/benchmark-v4.0.png" width="100%" alt="WinCUA v4.0 真机实测基准（Windows 11 + 活体 Revit 2018）" />
+<img src="assets/benchmark-v4.5.png" width="100%" alt="WinCUA v4.5 真机实测基准与 8 项不变量验收（Windows 11 + 活体 Revit 2018）" />
 </div>
 
-| 实测场景（Windows 11 · 活体非前台 Revit 2018） | 传统方案 / 旧版 | **WinCUA v4.0 实测** | 核心突破 |
+| 实测场景（Windows 11 · 活体非前台 Revit 2018） | 传统方案 / 旧版 | **WinCUA v4.5 实测** | 核心突破 |
 | :--- | ---: | ---: | :--- |
 | **被遮挡 Revit 逐窗连续截帧（`1780×1190`）** | `8.3 FPS` (`120.64 ms`) | **`63.5 FPS` (`15.75 ms/帧`)** | **7.7× 提速 · WGC+D3D11 零遮挡无黄框** |
 | **Ghost Mode 隐身窗（`alpha=1` 穿透）捕获** | 不可见 / 被遮挡失明 | **`35 ms` 全清晰原画** | **人眼 0 感知 · WGC GPU 穿透捕获** |
@@ -142,7 +142,7 @@ powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugin
 
 ---
 
-## 💻 v4.0 实战代码示例
+## 💻 v4.5 实战代码示例
 
 ### 示例 1：WGC 零遮挡 GPU 截帧 + Ghost 隐身窗 + 零落盘等待
 ```js
