@@ -1,0 +1,17 @@
+{
+  "name": "@wincua/sdk",
+  "version": "4.5.0",
+  "type": "module",
+  "description": "Zero-dependency TypeScript/ESM SDK for WinCUA v4.5 OS-Native Windows Desktop Kernel",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    }
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

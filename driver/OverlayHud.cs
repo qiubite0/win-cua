@@ -46,6 +46,7 @@ namespace WinCuaDriver
         private Thread? _uiThread;
         private AuroraGlowForm? _glowForm;
         private AuroraIslandForm? _islandForm;
+        private VirtualCursorSpriteForm? _cursorForm;
         private NotifyIcon? _trayIcon;
         private Mutex? _trayMutex;
         private bool _ownsTrayMutex;
@@ -86,14 +87,19 @@ namespace WinCuaDriver
                 {
                     _glowForm = new AuroraGlowForm();
                     _islandForm = new AuroraIslandForm();
+                    _cursorForm = new VirtualCursorSpriteForm();
                     _islandForm.PauseClicked += () => UserPauseRequested?.Invoke();
                     _islandForm.ResumeClicked += () => UserResumeRequested?.Invoke();
                     _islandForm.StopClicked += () => UserStopRequested?.Invoke();
                     _islandForm.PanicHotkeyPressed += () => UserStopRequested?.Invoke();
                     _islandForm.WatchdogExpired += () => _glowForm?.StartFadeOut(280);
 
-                    var _ = _glowForm.Handle;
-                    var __ = _islandForm.Handle;
+                    var hGlow = _glowForm.Handle;
+                    var hIsland = _islandForm.Handle;
+                    var hCursor = _cursorForm.Handle;
+                    ExcludeFromCapture(hGlow);
+                    ExcludeFromCapture(hIsland);
+                    ExcludeFromCapture(hCursor);
                     _islandForm.RegisterPanicHotkey();
 
                     InitSingleInstanceTrayIcon();
@@ -125,7 +131,7 @@ namespace WinCuaDriver
                 if (!_ownsTrayMutex) return;
 
                 var menu = new ContextMenuStrip();
-                var header = new ToolStripMenuItem("WinCUA v2.0 · 终极桌面总线") { Enabled = false };
+                var header = new ToolStripMenuItem("WinCUA v4.5 · OS 原生自治内核") { Enabled = false };
                 var miGlow = new ToolStripMenuItem("彩色流光 HUD 与操作留痕") { CheckOnClick = false };
                 var miUltimate = new ToolStripMenuItem("⚡ 终极模式（鼠标不打断，仅点终止才停）");
                 var miSoft = new ToolStripMenuItem("人手让路：柔和软暂停 (2.5s 自动继续)");
@@ -181,7 +187,7 @@ namespace WinCuaDriver
                 _trayIcon = new NotifyIcon
                 {
                     Icon = CreateAuroraTrayIcon(),
-                    Text = "WinCUA v2.0 — 终极多Agent无感桌面总线",
+                    Text = "WinCUA v4.5 — OS 原生多 Agent 桌面内核",
                     ContextMenuStrip = menu,
                     Visible = true
                 };
@@ -267,6 +273,11 @@ namespace WinCuaDriver
                     DurationMs = 820,
                     AccentColor = accent ?? Color.FromArgb(56, 189, 248)
                 });
+                _cursorForm?.ShowAt(
+                    screenRect.Left + screenRect.Width / 2,
+                    screenRect.Top + screenRect.Height / 2,
+                    string.IsNullOrWhiteSpace(_agentLabel) ? "agent" : _agentLabel,
+                    accent ?? Color.FromArgb(56, 189, 248));
                 _islandForm?.UpdateRunning(targetHwnd, label, null);
             });
         }
@@ -312,11 +323,13 @@ namespace WinCuaDriver
                 if (stoppedByUser)
                 {
                     _glowForm?.StartFadeOut(320);
+                    _cursorForm?.HideImmediate();
                     _islandForm?.ShowBriefDismiss("已停止", isStop: true, fadeMs: 420);
                 }
                 else
                 {
                     _glowForm?.StartFadeOut(360);
+                    _cursorForm?.StartFadeOut(320);
                     _islandForm?.StartFadeOut(360);
                 }
             });
@@ -327,6 +340,7 @@ namespace WinCuaDriver
             RunOnUi(() =>
             {
                 _glowForm?.HideOverlay();
+                _cursorForm?.HideImmediate();
                 _islandForm?.HideIsland();
             });
         }
@@ -361,6 +375,7 @@ namespace WinCuaDriver
                         }
                         catch { }
                         _islandForm?.UnregisterPanicHotkey();
+                        _cursorForm?.Close();
                         _glowForm?.Close();
                         _islandForm?.Close();
                         Application.ExitThread();
@@ -720,6 +735,9 @@ namespace WinCuaDriver
             private bool _isUltimate = true;
             private string _agentLabel = string.Empty;
             private int _queuedCount;
+            private readonly Bitmap _measureBmp = new Bitmap(1, 1);
+            private readonly Graphics _measureGraphics;
+            private readonly Font _measureFont = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold);
 
             public void SetModeAndAgent(bool isUltimate, string agentLabel, int queuedCount)
             {
@@ -747,6 +765,7 @@ namespace WinCuaDriver
 
             public AuroraIslandForm()
             {
+                _measureGraphics = Graphics.FromImage(_measureBmp);
                 FormBorderStyle = FormBorderStyle.None;
                 ShowInTaskbar = false;
                 TopMost = true;
@@ -966,13 +985,7 @@ namespace WinCuaDriver
                 string queueTag = _queuedCount > 0 ? $" · 排队{_queuedCount}" : "";
                 string combined = $"{prefix}{agentTag}{_text}{queueTag}";
                 string displayText = combined.Length > 42 ? combined.Substring(0, 42) + "…" : combined;
-                int textW;
-                using (var tmpBmp = new Bitmap(1, 1))
-                using (var tg = Graphics.FromImage(tmpBmp))
-                using (var font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold))
-                {
-                    textW = (int)Math.Ceiling(tg.MeasureString(displayText, font).Width);
-                }
+                int textW = (int)Math.Ceiling(_measureGraphics.MeasureString(displayText, _measureFont).Width);
 
                 bool showButtons = _state == HudState.Running || _state == HudState.Paused || _state == HudState.Standby;
                 int primaryW = _state == HudState.Paused ? 56 : 26;
@@ -1179,6 +1192,190 @@ namespace WinCuaDriver
 
                 return (px, py);
             }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    try { _measureGraphics.Dispose(); } catch { }
+                    try { _measureBmp.Dispose(); } catch { }
+                    try { _measureFont.Dispose(); } catch { }
+                }
+                base.Dispose(disposing);
+            }
+        }
+
+        // =========================================================================
+        // 3. Lightweight Synthetic Virtual Cursor Sprite (<45 KB, WDA_EXCLUDEFROMCAPTURE)
+        //    - Shows non-hijacking background agent pointer + label capsule at target point
+        //    - Supports negative multi-monitor coordinates & per-monitor DPI scaling
+        // =========================================================================
+        private sealed class VirtualCursorSpriteForm : Form
+        {
+            private readonly System.Windows.Forms.Timer _fadeTimer;
+            private int _x;
+            private int _y;
+            private string _agent = "agent";
+            private Color _accent = Color.FromArgb(56, 189, 248);
+            private long _shownTick;
+            private long _fadeStartTick;
+            private int _fadeDurationMs = 360;
+            private bool _active;
+
+            public VirtualCursorSpriteForm()
+            {
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                TopMost = true;
+                StartPosition = FormStartPosition.Manual;
+                Bounds = new Rectangle(-32000, -32000, 1, 1);
+                _fadeTimer = new System.Windows.Forms.Timer { Interval = 33 };
+                _fadeTimer.Tick += (_, _) => OnTick();
+            }
+
+            protected override bool ShowWithoutActivation => true;
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var cp = base.CreateParams;
+                    cp.ExStyle |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+                    return cp;
+                }
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WM_NCHITTEST) { m.Result = (IntPtr)HTTRANSPARENT; return; }
+                if (m.Msg == WM_MOUSEACTIVATE) { m.Result = (IntPtr)MA_NOACTIVATE; return; }
+                base.WndProc(ref m);
+            }
+
+            public void ShowAt(int screenX, int screenY, string agentLabel, Color accent)
+            {
+                _x = screenX;
+                _y = screenY;
+                _agent = string.IsNullOrWhiteSpace(agentLabel) ? "agent" : (agentLabel.Length > 14 ? agentLabel.Substring(0, 14) : agentLabel);
+                _accent = accent;
+                _shownTick = Environment.TickCount64;
+                _fadeStartTick = 0;
+                _active = true;
+                if (!Visible)
+                {
+                    ShowWindow(Handle, SW_SHOWNOACTIVATE);
+                    SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                if (!_fadeTimer.Enabled) _fadeTimer.Start();
+                RenderSprite(1.0f);
+            }
+
+            public void StartFadeOut(int durationMs)
+            {
+                if (!_active) return;
+                _fadeStartTick = Environment.TickCount64;
+                _fadeDurationMs = Math.Max(120, durationMs);
+            }
+
+            public void HideImmediate()
+            {
+                _active = false;
+                _fadeStartTick = 0;
+                _fadeTimer.Stop();
+                if (Visible) ShowWindow(Handle, SW_HIDE);
+            }
+
+            private void OnTick()
+            {
+                if (!_active) { _fadeTimer.Stop(); return; }
+                long now = Environment.TickCount64;
+                if (_fadeStartTick == 0 && now - _shownTick > 1600)
+                {
+                    _fadeStartTick = now;
+                    _fadeDurationMs = 360;
+                }
+                if (_fadeStartTick > 0)
+                {
+                    float t = (now - _fadeStartTick) / (float)_fadeDurationMs;
+                    if (t >= 1.0f) { HideImmediate(); return; }
+                    RenderSprite((1f - t) * (1f - t));
+                }
+            }
+
+            private void RenderSprite(float alpha)
+            {
+                float scale = GetDpiScaleForPoint(_x, _y);
+                int w = Math.Clamp((int)Math.Round(176 * scale), 140, 360);
+                int h = Math.Clamp((int)Math.Round(56 * scale), 44, 120);
+                int tipOff = (int)Math.Round(6 * scale);
+
+                using var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    g.Clear(Color.Transparent);
+
+                    // Crisp synthetic pointer polygon anchored at (tipOff, tipOff)
+                    var pts = new[]
+                    {
+                        new PointF(tipOff, tipOff),
+                        new PointF(tipOff, tipOff + 20f * scale),
+                        new PointF(tipOff + 5.5f * scale, tipOff + 15.5f * scale),
+                        new PointF(tipOff + 10f * scale, tipOff + 23f * scale),
+                        new PointF(tipOff + 13f * scale, tipOff + 21.5f * scale),
+                        new PointF(tipOff + 8.5f * scale, tipOff + 14f * scale),
+                        new PointF(tipOff + 15.5f * scale, tipOff + 14f * scale)
+                    };
+                    using (var fill = new SolidBrush(Color.FromArgb((int)(240 * alpha), _accent)))
+                    using (var border = new Pen(Color.FromArgb((int)(250 * alpha), 10, 15, 30), Math.Max(1.4f, 1.5f * scale)))
+                    {
+                        g.FillPolygon(fill, pts);
+                        g.DrawPolygon(border, pts);
+                    }
+
+                    // Compact agent label capsule to the right of pointer
+                    using var font = new Font("Microsoft YaHei UI", 8.0f * scale, FontStyle.Bold, GraphicsUnit.Point);
+                    var sz = g.MeasureString(_agent, font);
+                    int pillX = (int)Math.Round(tipOff + 18 * scale);
+                    int pillY = (int)Math.Round(tipOff + 10 * scale);
+                    int pillW = Math.Min(w - pillX - 2, (int)Math.Ceiling(sz.Width) + (int)Math.Round(12 * scale));
+                    int pillH = Math.Min(h - pillY - 2, (int)Math.Ceiling(sz.Height) + (int)Math.Round(4 * scale));
+                    if (pillW > 16 && pillH > 12)
+                    {
+                        var r = new Rectangle(pillX, pillY, pillW, pillH);
+                        using var pPath = CreateRoundedPath(r, pillH / 2);
+                        using var bg = new SolidBrush(Color.FromArgb((int)(228 * alpha), 15, 23, 42));
+                        using var pen = new Pen(Color.FromArgb((int)(235 * alpha), _accent), Math.Max(1.1f, 1.2f * scale));
+                        using var txt = new SolidBrush(Color.FromArgb((int)(250 * alpha), 241, 245, 249));
+                        g.FillPath(bg, pPath);
+                        g.DrawPath(pen, pPath);
+                        g.DrawString(_agent, font, txt, pillX + 6 * scale, pillY + 2 * scale);
+                    }
+                }
+
+                ApplyLayeredBitmap(Handle, bmp, _x - tipOff, _y - tipOff);
+            }
+        }
+
+        private static void ExcludeFromCapture(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE); } catch { }
+        }
+
+        private static float GetDpiScaleForPoint(int x, int y)
+        {
+            try
+            {
+                var hMon = MonitorFromPoint(new POINT { x = x, y = y }, MONITOR_DEFAULTTONEAREST);
+                if (hMon != IntPtr.Zero && GetDpiForMonitor(hMon, MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0 && dpiX >= 96)
+                {
+                    return Math.Clamp(dpiX / 96.0f, 1.0f, 2.5f);
+                }
+            }
+            catch { }
+            return 1.0f;
         }
 
         private static GraphicsPath CreateRoundedPath(Rectangle r, int radius)
@@ -1245,6 +1442,9 @@ namespace WinCuaDriver
         private const byte AC_SRC_OVER = 0x00;
         private const byte AC_SRC_ALPHA = 0x01;
         private const uint ULW_ALPHA = 0x02;
+        private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+        private const uint MONITOR_DEFAULTTONEAREST = 2;
+        private const int MDT_EFFECTIVE_DPI = 0;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT { public int x; public int y; }
@@ -1296,5 +1496,14 @@ namespace WinCuaDriver
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, uint dwFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
     }
 }

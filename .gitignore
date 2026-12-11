@@ -7,9 +7,15 @@ driver/obj/
 
 # Runtime captures, local daemon tokens & personal backups
 state/captures/
+state/backups/
 state/daemon-token.txt
+state/daemon-admin.key
 state/daemon.json
+state/audit.jsonl
+state/audit.jsonl.*
 state/cursor-mcp-snippet.json
+__pycache__/
+*.pyc
 *.bak*
 *.log
 .DS_Store

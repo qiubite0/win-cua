@@ -328,14 +328,31 @@ namespace WinCuaDriver
         {
             if (_disposed) return;
             long now = Environment.TickCount64;
+            int disposedCount = 0;
             foreach (var kv in _sessions)
             {
-                if (kv.Value.IsBroken || now - kv.Value.LastUsedTick > 8000)
+                if (kv.Value.IsBroken || now - kv.Value.LastUsedTick > 5000)
                 {
                     if (_sessions.TryRemove(kv.Key, out var s))
                     {
-                        try { s.Dispose(); } catch { }
+                        try { s.Dispose(); disposedCount++; } catch { }
                     }
+                }
+            }
+            if (disposedCount > 0 && _sessions.IsEmpty)
+            {
+                try { GC.Collect(2, GCCollectionMode.Optimized, false); } catch { }
+            }
+        }
+
+        public void ReleaseIdleSessionsNow()
+        {
+            if (_disposed) return;
+            foreach (var kv in _sessions)
+            {
+                if (_sessions.TryRemove(kv.Key, out var s))
+                {
+                    try { s.Dispose(); } catch { }
                 }
             }
         }

@@ -2,25 +2,44 @@
 
 <img src="assets/logo.svg" width="88" height="88" alt="WinCUA Logo" />
 
-# WinCUA v4.0
+# WinCUA v4.5
 
-**不抢鼠标、不怕遮挡、永不误删的 Windows 桌面 AI 外骨骼（MCP + CLI + Live Studio）**
-*<sub>底层内核：WGC+D3D11 63.5 FPS 零遮挡 GPU 捕获 · Ghost Mode (alpha=1) 幽灵隐身 · 内核 SetWinEventHook + DialogAutoPilot 0–16 ms · DangerGuard 中英硬拦截 · 0 npm / 0 NuGet 跨机直跑</sub>*
+**不抢鼠标、不怕遮挡、永不误删、支持不可变权限白名单与零依赖 Py/TS SDK 的 Windows 桌面 AI 外骨骼（MCP + CLI + SDK + Live Studio）**
+*<sub>底层内核：WGC+D3D11 63.5 FPS 零遮挡 GPU 捕获 · Ghost Mode 幽灵隐身 · 内核 SetWinEventHook + DialogAutoPilot 0–16 ms · 启动期不可变 Bounded Manifest（JSON/YAML）+ JSONL 审计 · DangerGuard 三端硬拦截 · 零依赖 Python/TypeScript SDK · 合成虚拟光标 + WDA_EXCLUDEFROMCAPTURE · 0 npm / 0 NuGet 跨机直跑</sub>*
 
-[![Version](https://img.shields.io/badge/Release-v4.0.0%20OS--Kernel-10B981?style=flat-square)](https://github.com/qiubite0/win-cua/releases/latest)
+[![Version](https://img.shields.io/badge/Release-v4.5.0%20OS--Kernel-10B981?style=flat-square)](https://github.com/qiubite0/win-cua/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows)](https://github.com/qiubite0/win-cua)
 [![Runtime](https://img.shields.io/badge/.NET-9.0%20WGC%20%2B%20COM%20UIA%203.0-512BD4?style=flat-square&logo=dotnet)](https://github.com/qiubite0/win-cua)
 [![Node](https://img.shields.io/badge/Node.js-18%2B%20Zero%20Deps-339933?style=flat-square&logo=nodedotjs)](https://github.com/qiubite0/win-cua)
 [![Agents](https://img.shields.io/badge/Multi--Agent-Antigravity%20%7C%20Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20CLI-0EA5E9?style=flat-square)](https://github.com/qiubite0/win-cua)
 [![License](https://img.shields.io/badge/License-MIT-A855F7?style=flat-square)](LICENSE)
 
-[**项目宣传主页**](https://qiubite0.github.io/win-cua/) · [**下载 v4.0.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**真正解决什么**](#-它真正解决了什么大白话--专业底层) · [**对比 Codex Computer Use**](#-深度对比codex-原生-computer-use-vs-wincua-v40) · [**30 秒安装**](#-30-秒全生态一键安装)
+[**项目宣传主页**](https://qiubite0.github.io/win-cua/) · [**下载 v4.5.0 一键安装包**](https://github.com/qiubite0/win-cua/releases/latest) · [**v4.5 新特性**](#-v45-新增核心能力安全边界--零依赖-sdk--内核加固) · [**真正解决什么**](#-它真正解决了什么大白话--专业底层) · [**对比 Codex Computer Use**](#-深度对比codex-原生-computer-use-vs-wincua-v40) · [**30 秒安装**](#-30-秒全生态一键安装)
 
 <br />
 
 <img src="assets/hero-v4.0.png" width="100%" alt="WinCUA v4.0 OS 级自治桌面内核架构总览" />
 
 </div>
+
+---
+
+## 🚀 v4.5 新增核心能力（安全边界 + 零依赖 SDK + 内核加固）
+
+1. **启动期不可变 `bounded` Capability Manifest（兼容 JSON & `cua-driver` YAML）**：
+   - `wincua serve --permission-mode bounded --manifest manifests/revit-bim-bounded.json --approve-manifest` 锁定进程/窗口/工具/显示器/剪贴板/文件根白名单与 `expires_after`/`idle_timeout`；
+   - 运行期硬禁用 `set_policy` / `authorize` / `shutdown` / `cua_run_code`（杜绝 `node:vm` 逃逸），自动切至内核级声明式 **`cua_run_steps`**，全部拦截落盘 `state/audit.jsonl`。
+2. **零外部依赖 Python & TypeScript/ESM SDK**：
+   - Python（`sdk/python/wincua`）：`WinCuaClient` + `AsyncWinCuaClient`，纯标准库零依赖，支持 `with client.session():`（`X-WinCua-Session` 租约 + 服务端看门狗防死锁）与 `run_steps()`；
+   - TypeScript/ESM（`sdk/ts`，`@wincua/sdk`）：纯 Node 18+ 内置 `fetch` + 完整 `index.d.ts` 类型声明。
+3. **独立轻量合成虚拟光标 + 全 HUD 抗截图污染**：
+   - 独立 `<45 KB` 分层精灵窗（`VirtualCursorSpriteForm`，支持高 DPI 动态缩放与负坐标多屏），后台操作时显示非抢占虚拟指针与 `[agentId]` 徽章；
+   - 全 HUD 启用 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`，绝不污染 `capture_monitor` / OCR / VLM 截图。
+4. **工程稳定性与安全深度加固（8 项实机不变量自动回归 `tests/test_v45_invariants.py`）**：
+   - 修复 `UiaEngine._windowCaches` 多线程竞态与 COM RCW 泄漏；
+   - `AsyncLocalStorage` + `batchToken` 彻底阻断 `cua_run_code` 超时后的幽灵点击；
+   - Live Studio 改为一次性 30s 票据换 `HttpOnly; SameSite=Strict` Cookie + 全 DOM 转义（零明文 Token 暴露、防窗口标题 XSS）；
+   - 新增 `wincua doctor` / `wincua call` / `wincua serve` / `wincua gc`（截图目录自动 `.png/.jpg` 配额收敛）。
 
 ---
 
@@ -105,8 +124,8 @@
 - **.NET 9 Desktop Runtime**（若本机已装 .NET 6/8/9/10 SDK 会自动编译适配；否则运行 `winget install Microsoft.DotNet.DesktopRuntime.9`）
 
 ### 方式一：下载 Release 一键安装（推荐）
-1. 前往 [Releases](https://github.com/qiubite0/win-cua/releases/latest) 下载 `win-cua-v4.0.0.zip` 并解压；
-2. 双击 **`一键安装.bat`**，回车即可一键接入 **Antigravity + Claude Code + Codex + 全局 `wincua` CLI** 并完成自检。
+1. 前往 [Releases](https://github.com/qiubite0/win-cua/releases/latest) 下载 `win-cua-v4.5.0.zip` 并解压；
+2. 双击 **`一键安装.bat`**，回车即可一键接入 **Antigravity + Claude Code + Codex + 全局 `wincua` CLI** 并自动运行 `wincua doctor` 自检。
 
 ### 方式二：源码克隆安装
 ```powershell
@@ -156,16 +175,41 @@ cua.done();
 return { runRes, studioUrl: cua.studioUrl() };
 ```
 
-### 示例 3：全局 `wincua` v4.0 CLI 一行直控
+### 示例 3：全局 `wincua` v4.5 CLI 一行直控
 ```powershell
+wincua doctor                 # 全链路体检（.NET 9 / Node / UIA3 / WGC GPU / 安全模式 / 截图占用）
+wincua call desktop_digest    # 零冷启直调任意驱动 RPC
+wincua serve --permission-mode bounded --manifest manifests\revit-bim-bounded.json --approve-manifest
+wincua gc --keep 80 --max-mb 30  # 立即按配额清理 state/captures
 wincua status                 # 查看版本、WGC GPU 引擎、UIA 3.0、UIPI 提权与队列
 wincua digest                 # <200 Token 全局桌面摘要（多屏/窗口/光标/剪贴板）
 wincua pick 2000              # 2 秒后拾取鼠标下控件并直接输出可粘贴代码
 wincua bench 459944 30        # 对指定窗口跑 WGC GPU vs PrintWindow 30 帧基准
-wincua studio                 # 直接在浏览器打开 WinCUA v4.0 Live Studio 实时视频控制台
+wincua studio                 # 一次性票据鉴权打开 XSS 加固版 Live Studio 实时视频控制台
 wincua ghost-restore          # 一键复原全部 Ghost Mode 隐身窗口
 wincua macro list             # 列出已保存的零 LLM 参数化宏
 wincua stop                   # 紧急终止当前及所有排队任务（同步还原全部幽灵窗）
+```
+
+### 示例 4：零依赖 Python / TypeScript SDK（无需 MCP 直接编排工作流）
+```python
+# Python 3.9+（零第三方依赖：pip install -e sdk/python）
+from wincua import WinCuaClient
+
+client = WinCuaClient(agent_id="bim-batch")
+with client.session() as s:
+    res = s.run_steps([
+        {"op": "find_window", "process": "revit"},
+        {"op": "get_window_state", "diffOnly": True}
+    ])
+```
+```ts
+// Node 18+ / TypeScript（零第三方依赖：import from "./sdk/ts/index.mjs"）
+import { WinCuaClient } from "@wincua/sdk";
+
+const client = new WinCuaClient({ agentId: "ts-flow" });
+const doc = await client.doctor();
+const res = await client.runSteps([{ op: "desktop_digest" }]);
 ```
 
 ---

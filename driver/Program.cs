@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -9,6 +10,8 @@ namespace WinCuaDriver
 {
     public static class Program
     {
+        public const string Version = "4.5.0";
+
         private static readonly JsonSerializerOptions JsonOpts = new JsonSerializerOptions
         {
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -31,14 +34,33 @@ namespace WinCuaDriver
 
             bool daemonMode = false;
             string? stateArg = null;
+            string permissionModeRaw = Environment.GetEnvironmentVariable("WINCUA_PERMISSION_MODE") ?? "standard";
+            string? manifestPath = Environment.GetEnvironmentVariable("WINCUA_MANIFEST_PATH");
+            bool approveManifest = string.Equals(Environment.GetEnvironmentVariable("WINCUA_APPROVE_MANIFEST"), "1", StringComparison.OrdinalIgnoreCase);
+            string pipeName = DaemonServer.DefaultPipeName;
+            int httpPort = DaemonServer.DefaultHttpPort;
+
             for (int i = 0; i < args.Length; i++)
             {
-                if (string.Equals(args[i], "--daemon", StringComparison.OrdinalIgnoreCase))
+                var a = args[i];
+                if (string.Equals(a, "--daemon", StringComparison.OrdinalIgnoreCase))
                     daemonMode = true;
-                else if (string.Equals(args[i], "--stdio", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(a, "--stdio", StringComparison.OrdinalIgnoreCase))
                     daemonMode = false;
-                else if (string.IsNullOrWhiteSpace(stateArg))
-                    stateArg = args[i];
+                else if (string.Equals(a, "--permission-mode", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    permissionModeRaw = args[++i];
+                else if ((string.Equals(a, "--manifest", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(a, "--capability-manifest", StringComparison.OrdinalIgnoreCase)) && i + 1 < args.Length)
+                    manifestPath = args[++i];
+                else if (string.Equals(a, "--approve-manifest", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(a, "--approve-capability-manifest", StringComparison.OrdinalIgnoreCase))
+                    approveManifest = true;
+                else if (string.Equals(a, "--pipe", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    pipeName = args[++i];
+                else if (string.Equals(a, "--http-port", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length && int.TryParse(args[++i], out var hp))
+                    httpPort = hp;
+                else if (!a.StartsWith("--", StringComparison.Ordinal) && string.IsNullOrWhiteSpace(stateArg))
+                    stateArg = a;
             }
 
             var stateDir = !string.IsNullOrWhiteSpace(stateArg)
@@ -48,22 +70,47 @@ namespace WinCuaDriver
             Directory.CreateDirectory(stateDir);
             var policyPath = Path.Combine(stateDir, "policy.json");
             var captureDir = Path.Combine(stateDir, "captures");
+            Directory.CreateDirectory(captureDir);
+
+            CapabilityEnforcer capabilities;
+            try
+            {
+                capabilities = new CapabilityEnforcer(
+                    CapabilityEnforcer.ParseMode(permissionModeRaw),
+                    manifestPath,
+                    approveManifest,
+                    stateDir,
+                    captureDir);
+            }
+            catch (CuaException cex)
+            {
+                Console.Error.WriteLine($"[WinCuaDriver] Startup rejected ({cex.Code}): {cex.Message}");
+                return 2;
+            }
 
             if (daemonMode)
             {
-                using var singleMutex = new Mutex(false, @"Local\WinCuaDaemon_Single_v2", out var createdNew);
+                var mutexName = @"Local\WinCuaDaemon_Single_" + pipeName;
+                using var singleMutex = new Mutex(false, mutexName, out var createdNew);
                 if (!createdNew)
                 {
-                    // Another WinCuaDaemon instance is already running and serving the Named Pipe.
                     return 0;
                 }
 
                 var guard = new SafetyGuard(policyPath);
+                guard.AttachCapabilities(capabilities);
                 using var hud = new OverlayHud(guard.OverlayEnabled);
                 guard.AttachHud(hud);
                 using var uia = new UiaEngine(guard, hud);
 
-                using var daemon = new DaemonServer(stateDir, captureDir, guard, uia, (m, p, cid) => Dispatch(m, p, guard, uia, captureDir, cid));
+                using var daemon = new DaemonServer(
+                    stateDir,
+                    captureDir,
+                    guard,
+                    uia,
+                    (m, p, cid) => Dispatch(m, p, guard, uia, captureDir, cid),
+                    pipeName,
+                    httpPort);
                 _daemon = daemon;
                 daemon.RunBlocking();
                 _daemon = null;
@@ -73,6 +120,7 @@ namespace WinCuaDriver
             // Legacy stdio mode (backwards compatible)
             _execMutex = new Mutex(false, @"Local\WinCuaDriver_ExecLock");
             var stdioGuard = new SafetyGuard(policyPath);
+            stdioGuard.AttachCapabilities(capabilities);
             using var stdioHud = new OverlayHud(stdioGuard.OverlayEnabled);
             stdioGuard.AttachHud(stdioHud);
             using var stdioUia = new UiaEngine(stdioGuard, stdioHud);
@@ -129,18 +177,37 @@ namespace WinCuaDriver
 
         private static object? Dispatch(string method, JsonElement p, SafetyGuard guard, UiaEngine uia, string captureDir, string clientId)
         {
+            var batchToken = GetString(p, "_batchToken");
+            if (!string.IsNullOrEmpty(batchToken) && _daemon != null)
+            {
+                _daemon.ValidateBatchToken(clientId, batchToken);
+            }
+            else if (_daemon != null && !string.Equals(method, "begin_batch", StringComparison.OrdinalIgnoreCase))
+            {
+                _daemon.TouchLeaseIfOwner(clientId);
+            }
+
+            bool isLocalAdminShutdown = string.Equals(method, "shutdown", StringComparison.OrdinalIgnoreCase) &&
+                                        _daemon != null &&
+                                        _daemon.IsValidAdminStopKey(GetString(p, "adminStopKey"));
+
+            guard.Capabilities?.EnsureMethodAllowed(method, actor: clientId, isLocalAdminShutdown: isLocalAdminShutdown);
+
             switch (method)
             {
                 case "ping":
                     return new
                     {
                         alive = true,
-                        version = "4.0.0",
+                        version = Version,
                         pid = Environment.ProcessId,
                         daemonMode = _daemon != null,
+                        pipeName = _daemon?.PipeName,
+                        httpPort = _daemon?.HttpPort,
                         isElevated = SafetyGuard.IsElevated,
                         uia3Active = uia.IsUia3Active,
                         gpuCapture = uia.GpuCaptureStatus,
+                        permissionMode = guard.Capabilities?.Mode.ToString().ToLowerInvariant() ?? "standard",
                         busy = _daemon != null ? _daemon.IsBatchLocked : _holdsExecMutex,
                         queuedCount = _daemon?.QueuedCount ?? 0
                     };
@@ -148,11 +215,11 @@ namespace WinCuaDriver
                 case "status":
                     return new
                     {
-                        version = "4.0.0",
+                        version = Version,
                         driverPid = Environment.ProcessId,
                         daemonMode = _daemon != null,
-                        pipeName = _daemon != null ? DaemonServer.PipeName : null,
-                        httpPort = _daemon != null ? DaemonServer.HttpPort : (int?)null,
+                        pipeName = _daemon?.PipeName,
+                        httpPort = _daemon?.HttpPort,
                         isElevated = SafetyGuard.IsElevated,
                         uia3Active = uia.IsUia3Active,
                         gpuCapture = uia.GpuCaptureStatus,
@@ -164,8 +231,49 @@ namespace WinCuaDriver
                         autopilot = uia.Watcher.GetAutoPilotStatus(),
                         triggers = uia.Watcher.ListTriggers(),
                         ghostWindows = Win32Input.ListGhostWindows(),
+                        permission = guard.Capabilities?.GetSummary(),
                         safety = guard.GetStatus()
                     };
+
+                case "doctor":
+                {
+                    var (capCount, capBytes) = Win32Input.GetCaptureStats(captureDir);
+                    var issues = new List<string>();
+                    if (!uia.IsUia3Active) issues.Add("UIA 3.0 COM not active; verify driver/lib/Interop.UIAutomationClient.dll");
+                    if (!uia.IsGpuCaptureActive) issues.Add("WGC GPU capture unavailable; falling back to PrintWindow");
+                    if (capBytes > 40L * 1024 * 1024) issues.Add($"state/captures holds {capCount} files ({capBytes / (1024.0 * 1024.0):F1} MB); run 'wincua gc'");
+                    return new
+                    {
+                        ok = issues.Count == 0,
+                        version = Version,
+                        driverPid = Environment.ProcessId,
+                        isElevated = SafetyGuard.IsElevated,
+                        uia3Active = uia.IsUia3Active,
+                        gpuCapture = uia.GpuCaptureStatus,
+                        pipeName = _daemon?.PipeName,
+                        httpPort = _daemon?.HttpPort,
+                        httpReady = _daemon?.IsHttpReady ?? false,
+                        batchLocked = _daemon != null ? _daemon.IsBatchLocked : _holdsExecMutex,
+                        activeAgent = _daemon?.ActiveAgentId,
+                        connectedClients = _daemon?.ConnectedClients ?? 1,
+                        ghostWindowCount = Win32Input.ListGhostWindows().Count,
+                        captures = new { count = capCount, totalBytes = capBytes, totalMB = Math.Round(capBytes / (1024.0 * 1024.0), 2) },
+                        permission = guard.Capabilities?.GetSummary(),
+                        issues
+                    };
+                }
+
+                case "prune_captures":
+                {
+                    int keep = Math.Clamp(GetInt(p, "keep", 80), 0, 1000);
+                    long maxMb = Math.Clamp(GetInt(p, "maxMB", 30), 1, 500);
+                    var (deleted, remaining, remainingBytes) = Win32Input.PruneOldCaptures(captureDir, keep, maxMb * 1024L * 1024L);
+                    return new { ok = true, deleted, remaining, remainingBytes, remainingMB = Math.Round(remainingBytes / (1024.0 * 1024.0), 2) };
+                }
+
+                case "mint_studio_ticket":
+                    if (_daemon == null) throw new CuaException("DAEMON_REQUIRED", "Studio ticket requires daemon mode.");
+                    return _daemon.MintStudioTicket();
 
                 case "set_policy":
                     return guard.UpdatePolicy(
@@ -196,7 +304,7 @@ namespace WinCuaDriver
                 case "reset":
                     uia.ClearCaches();
                     guard.ResetHumanInterrupt();
-                    if (_daemon != null) _daemon.ReleaseBatchSlot(clientId);
+                    if (_daemon != null) _daemon.ReleaseBatchSlot(clientId, force: GetBool(p, "force", false));
                     else ReleaseStdioExecLock();
                     return new { ok = true };
 
@@ -204,8 +312,10 @@ namespace WinCuaDriver
                 {
                     var agentId = GetString(p, "agentId") ?? "agent";
                     var queueWaitMs = GetInt(p, "queueWaitMs", 60000);
+                    var leaseTtlMs = GetInt(p, "leaseTtlMs", 60000);
+                    string batchTokenOut = "";
                     if (_daemon != null)
-                        _daemon.AcquireBatchSlotAsync(clientId, agentId, queueWaitMs).GetAwaiter().GetResult();
+                        batchTokenOut = _daemon.AcquireBatchSlotAsync(clientId, agentId, queueWaitMs, leaseTtlMs).GetAwaiter().GetResult();
                     else
                         AcquireStdioExecLock();
 
@@ -214,7 +324,7 @@ namespace WinCuaDriver
                         var hwnd = GetHwnd(p, "hwnd", required: false);
                         SetBaseline(uia.CaptureVisibleWindowSet());
                         guard.BeginBatch(hwnd, agentId);
-                        return new { ok = true, agentId, queuedCount = _daemon?.QueuedCount ?? 0 };
+                        return new { ok = true, agentId, batchToken = batchTokenOut, clientId, queuedCount = _daemon?.QueuedCount ?? 0 };
                     }
                     catch
                     {
@@ -260,6 +370,9 @@ namespace WinCuaDriver
                     return new { ok = true, appearedWindows = appeared, activeDialogs };
                 }
 
+                case "run_steps":
+                    return ExecuteDeclarativeSteps(p, guard, uia, captureDir, clientId);
+
                 case "snapshot_windows":
                 {
                     var snap = uia.CaptureVisibleWindowSet();
@@ -278,6 +391,10 @@ namespace WinCuaDriver
 
                 case "finish_hud":
                     guard.EndBatch(true, 0, isFinal: true, standbyOverrideMs: 0, preferredNextHwnd: IntPtr.Zero, standbyHint: null);
+                    uia.ClearCaches();
+                    uia.Watcher.ReleaseIdleResources();
+                    uia.Gpu.ReleaseIdleSessionsNow();
+                    try { GC.Collect(2, GCCollectionMode.Optimized, false); } catch { }
                     return new { ok = true };
 
                 case "list_apps":
@@ -617,6 +734,164 @@ namespace WinCuaDriver
                 default:
                     throw new CuaException("UNKNOWN_METHOD", $"Unknown driver method '{method}'.");
             }
+        }
+
+        /// <summary>
+        /// Stateless atomic declarative batch executor (inspired by cua-driver run_steps).
+        /// Safe for HTTP SDKs (zero deadlock risk) and serves as the primary execution mode under bounded manifests.
+        /// </summary>
+        private static object ExecuteDeclarativeSteps(JsonElement p, SafetyGuard guard, UiaEngine uia, string captureDir, string clientId)
+        {
+            if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("steps", out var stepsEl) || stepsEl.ValueKind != JsonValueKind.Array)
+                throw new CuaException("INVALID_ARGUMENT", "run_steps requires a 'steps' array.");
+
+            var agentId = GetString(p, "agentId") ?? "run-steps";
+            bool stopOnError = GetBool(p, "stopOnError", true);
+            bool finalFlag = GetBool(p, "final", true);
+            long activeHwnd = GetHwnd(p, "targetHwnd", required: false).ToInt64();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+
+            bool acquiredHere = false;
+            if (_daemon != null)
+            {
+                if (!_daemon.IsOwner(clientId))
+                {
+                    _daemon.AcquireBatchSlotAsync(clientId, agentId, GetInt(p, "queueWaitMs", 60000), 120000).GetAwaiter().GetResult();
+                    acquiredHere = true;
+                }
+            }
+            else if (!_holdsExecMutex)
+            {
+                AcquireStdioExecLock();
+                acquiredHere = true;
+            }
+
+            var results = new List<object>();
+            bool allOk = true;
+            try
+            {
+                if (acquiredHere)
+                {
+                    SetBaseline(uia.CaptureVisibleWindowSet());
+                    guard.BeginBatch(new IntPtr(activeHwnd), agentId);
+                }
+
+                int idx = 0;
+                foreach (var step in stepsEl.EnumerateArray())
+                {
+                    if (step.ValueKind != JsonValueKind.Object) continue;
+                    string op = (GetString(step, "op") ?? GetString(step, "method") ?? "").Trim();
+                    if (string.IsNullOrEmpty(op))
+                        throw new CuaException("INVALID_ARGUMENT", $"Step #{idx} missing 'op' or 'method'.");
+
+                    try
+                    {
+                        object? stepResult;
+                        if (string.Equals(op, "sleep", StringComparison.OrdinalIgnoreCase))
+                        {
+                            int ms = Math.Clamp(GetInt(step, "ms", 100), 1, 30000);
+                            Thread.Sleep(ms);
+                            stepResult = new { ok = true, sleptMs = ms };
+                        }
+                        else if (string.Equals(op, "find_window", StringComparison.OrdinalIgnoreCase))
+                        {
+                            guard.Capabilities?.EnsureMethodAllowed("list_windows", actor: clientId);
+                            var wins = uia.ListWindows(GetString(step, "process"), GetString(step, "titleContains"), GetBool(step, "includeMinimized", false));
+                            if (wins.Count == 0)
+                                throw new CuaException("WINDOW_NOT_FOUND", $"Step #{idx} find_window matched no window.");
+                            dynamic first = wins[0];
+                            activeHwnd = (long)first.hwnd;
+                            stepResult = wins[0];
+                        }
+                        else
+                        {
+                            // Inject activeHwnd if step omitted hwnd and resolve optional inline selector -> nodeId
+                            var stepArgs = NormalizeStepParams(step, activeHwnd, op, uia, guard, clientId);
+                            stepResult = Dispatch(op, stepArgs, guard, uia, captureDir, clientId);
+                        }
+
+                        results.Add(new { step = idx, op, ok = true, result = stepResult });
+                    }
+                    catch (CuaException cex)
+                    {
+                        allOk = false;
+                        results.Add(new { step = idx, op, ok = false, error = new { code = cex.Code, message = cex.Message } });
+                        if (stopOnError) break;
+                    }
+                    catch (Exception ex)
+                    {
+                        allOk = false;
+                        results.Add(new { step = idx, op, ok = false, error = new { code = "STEP_ERROR", message = ex.Message } });
+                        if (stopOnError) break;
+                    }
+                    idx++;
+                }
+            }
+            finally
+            {
+                if (acquiredHere)
+                {
+                    try { guard.EndBatch(allOk, sw.ElapsedMilliseconds, finalFlag, null, IntPtr.Zero, null); } catch { }
+                    if (_daemon != null) _daemon.ReleaseBatchSlot(clientId);
+                    else ReleaseStdioExecLock();
+                }
+            }
+
+            return new
+            {
+                ok = allOk,
+                agentId,
+                activeHwnd = activeHwnd != 0 ? activeHwnd : (long?)null,
+                elapsedMs = sw.ElapsedMilliseconds,
+                stepsExecuted = results.Count,
+                results
+            };
+        }
+
+        private static JsonElement NormalizeStepParams(JsonElement step, long activeHwnd, string op, UiaEngine uia, SafetyGuard guard, string clientId)
+        {
+            var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var prop in step.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "op", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(prop.Name, "method", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                dict[prop.Name] = prop.Value;
+            }
+
+            if (!dict.ContainsKey("hwnd") && activeHwnd != 0)
+            {
+                dict["hwnd"] = activeHwnd;
+            }
+
+            if (step.TryGetProperty("selector", out var selEl) && selEl.ValueKind == JsonValueKind.Object && !dict.ContainsKey("nodeId"))
+            {
+                long targetH = activeHwnd;
+                if (step.TryGetProperty("hwnd", out var hEl) && hEl.ValueKind == JsonValueKind.Number && hEl.TryGetInt64(out var hv))
+                    targetH = hv;
+                if (targetH != 0)
+                {
+                    guard.Capabilities?.EnsureMethodAllowed("find_nodes", actor: clientId);
+                    dynamic found = uia.FindNodes(
+                        new IntPtr(targetH),
+                        GetString(selEl, "role"),
+                        GetString(selEl, "name"),
+                        GetString(selEl, "nameContains"),
+                        GetString(selEl, "automationId"),
+                        GetString(selEl, "valueContains"),
+                        GetBool(selEl, "refresh", true),
+                        GetString(selEl, "className"));
+                    var nodes = found.nodes as IEnumerable<NodeSnapshot>;
+                    var firstNode = nodes?.FirstOrDefault();
+                    if (firstNode == null)
+                        throw new CuaException("NODE_NOT_FOUND", $"Selector in step '{op}' matched 0 controls.");
+                    dict["nodeId"] = firstNode.Id;
+                }
+            }
+
+            var json = JsonSerializer.Serialize(dict, JsonOpts);
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
         }
 
         private static void AcquireStdioExecLock()

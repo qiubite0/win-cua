@@ -135,6 +135,8 @@ namespace WinCuaDriver
 
         private readonly object _waitLock = new();
         private long _eventGeneration;
+        private int _activeWaiters;
+        private System.Threading.Timer? _hotSweepTimer;
 
         private Thread? _hookThread;
         private Thread? _workerThread;
@@ -173,6 +175,9 @@ namespace WinCuaDriver
             };
             _hookThread.SetApartmentState(ApartmentState.STA);
             _hookThread.Start();
+
+            // Periodic 10s sweep evicts stale _hotDialogs (>15s) and releases COM UIA3 proxies to prevent memory/UIA pinning
+            _hotSweepTimer = new System.Threading.Timer(_ => SweepStaleHotDialogs(15000), null, 10000, 10000);
         }
 
         private void RunHookPump()
@@ -213,10 +218,15 @@ namespace WinCuaDriver
             if (eventType == EVENT_OBJECT_DESTROY)
             {
                 long key = hwnd.ToInt64();
-                _hotDialogs.TryRemove(key, out _);
+                if (_hotDialogs.TryRemove(key, out var deadRec)) ReleaseHotDialogCom(deadRec);
                 _handledCooldown.TryRemove(key, out _);
                 return;
             }
+
+            // Fast zero-cost gate on the hook thread: when idle (no AutoPilot rules, no window triggers, no active dialog waiter),
+            // do NOT enqueue background Win32/UIA3 inspections that would wake WPF ClientsAreListening on Revit/Office!
+            if (!HasActiveRulesFast() && !HasActiveWindowTriggers() && Volatile.Read(ref _activeWaiters) <= 0)
+                return;
 
             // Enqueue non-blockingly for MTA background inspection + AutoPilot evaluation
             _eventQueue.TryAdd((hwnd, eventType, Environment.TickCount64));
@@ -260,7 +270,11 @@ namespace WinCuaDriver
             var cls = Win32Input.GetWindowClassFast(hwnd);
             if (string.Equals(cls, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(cls, "tooltips_class32", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(cls, "SysShadow", StringComparison.OrdinalIgnoreCase))
+                string.Equals(cls, "SysShadow", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(cls, "ComboLBox", StringComparison.OrdinalIgnoreCase) ||
+                cls.StartsWith("Afx:MiniFrame", StringComparison.OrdinalIgnoreCase) ||
+                cls.StartsWith("Afx:ControlBar", StringComparison.OrdinalIgnoreCase) ||
+                cls.StartsWith("wetype.", StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
@@ -271,6 +285,14 @@ namespace WinCuaDriver
             bool isManagedPopup = cls.StartsWith("HwndWrapper[", StringComparison.OrdinalIgnoreCase) ||
                                   cls.StartsWith("WindowsForms10.Window.", StringComparison.OrdinalIgnoreCase);
             bool hasActiveRules = HasActiveRules();
+            bool hasWinTriggers = HasActiveWindowTriggers();
+            bool hasWaiters = Volatile.Read(ref _activeWaiters) > 0;
+
+            // Zero-intrusion idle guard: never probe background windows when nothing is watching!
+            if (!hasActiveRules && !hasWinTriggers && !hasWaiters)
+            {
+                return;
+            }
 
             if (!isDialogEvent && !isDialogClass && owner == IntPtr.Zero && !(hasActiveRules && isManagedPopup))
             {
@@ -280,20 +302,23 @@ namespace WinCuaDriver
             var procName = SafetyGuard.GetProcessNameForWindow(hwnd);
             if (_guard.IsProcessBlocked(procName)) return;
 
-            // Brief 8ms settle for WPF/TaskDialog child buttons when newly created via EVENT_OBJECT_SHOW
-            var rec = InspectDialogLive(hwnd);
+            // Only inspect processes targeted by an armed rule, a window trigger, or an active WaitForNextEvent caller
+            if (!hasWaiters && !MatchesArmedRuleOrWindowTrigger(procName)) return;
+
+            // Passive hook uses L0 Win32 + DirectUIHWND TaskDialog only (allowWpfUia3=false) so random WPF popups never wake ClientsAreListening!
+            var rec = InspectDialogLive(hwnd, allowWpfUia3: false);
             if (rec == null) return;
 
             if (rec.Buttons.Count == 0 && (rec.Source == "Win32" || isManagedPopup))
             {
                 Thread.Sleep(18);
                 if (!Win32Input.IsWindow(hwnd)) return;
-                rec = InspectDialogLive(hwnd) ?? rec;
+                rec = InspectDialogLive(hwnd, allowWpfUia3: false) ?? rec;
             }
 
-            _hotDialogs[rec.Hwnd] = rec;
+            StoreHotDialog(rec);
             SignalDialogArrived();
-            EvaluateWindowTriggers(rec);
+            if (hasWinTriggers) EvaluateWindowTriggers(rec);
 
             if (hasActiveRules)
             {
@@ -320,10 +345,18 @@ namespace WinCuaDriver
         /// </summary>
         public bool WaitForNextEvent(long lastGeneration, int timeoutMs)
         {
-            lock (_waitLock)
+            Interlocked.Increment(ref _activeWaiters);
+            try
             {
-                if (_eventGeneration != lastGeneration) return true;
-                return Monitor.Wait(_waitLock, Math.Max(1, timeoutMs));
+                lock (_waitLock)
+                {
+                    if (_eventGeneration != lastGeneration) return true;
+                    return Monitor.Wait(_waitLock, Math.Max(1, timeoutMs));
+                }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _activeWaiters);
             }
         }
 
@@ -346,7 +379,7 @@ namespace WinCuaDriver
         /// L0: Pure Win32 EnumChildWindows (<1ms, zero UIA) for #32770 / MFC / WinForms.
         /// L1: Native COM UIA 3.0 single-packet FindAllBuildCache (~8-20ms) for DirectUIHWND (Revit TaskDialog) / WPF.
         /// </summary>
-        public HotDialogRecord? InspectDialogLive(IntPtr hwnd)
+        public HotDialogRecord? InspectDialogLive(IntPtr hwnd, bool allowWpfUia3 = true)
         {
             if (hwnd == IntPtr.Zero || !Win32Input.IsWindow(hwnd)) return null;
             var sw = Stopwatch.StartNew();
@@ -395,7 +428,8 @@ namespace WinCuaDriver
             }
 
             // If dialog hosts DirectUIHWND (Revit TaskDialog!) or WPF/WebView with no native Win32 buttons, run single-packet UIA 3.0!
-            bool needsUia3 = w32.HasDirectUiHost || (w32.HasWpfOrWebHost && rec.Buttons.Count == 0);
+            // During passive WinEvent hooks (allowWpfUia3=false), only probe genuine DirectUIHWND TaskDialogs so WPF apps are never poisoned with ClientsAreListening!
+            bool needsUia3 = w32.HasDirectUiHost || (allowWpfUia3 && w32.HasWpfOrWebHost && rec.Buttons.Count == 0);
             if (needsUia3)
             {
                 var uiaScan = _uia3.InspectDialogFast(hwnd, w32.WindowRect);
@@ -431,8 +465,89 @@ namespace WinCuaDriver
 
             rec.InspectElapsedMs = sw.ElapsedMilliseconds;
             rec.CapturedAtTick = Environment.TickCount64;
-            _hotDialogs[rec.Hwnd] = rec;
+            StoreHotDialog(rec);
             return rec;
+        }
+
+        private void StoreHotDialog(HotDialogRecord rec)
+        {
+            if (_hotDialogs.TryGetValue(rec.Hwnd, out var prev) && !ReferenceEquals(prev, rec))
+                ReleaseHotDialogCom(prev);
+            _hotDialogs[rec.Hwnd] = rec;
+            if (_hotDialogs.Count > 32) SweepStaleHotDialogs(8000);
+        }
+
+        private static void ReleaseHotDialogCom(HotDialogRecord? rec)
+        {
+            if (rec == null || rec.Uia3Elements.Count == 0) return;
+            foreach (var el in rec.Uia3Elements.Values)
+            {
+                try { if (el != null && Marshal.IsComObject(el)) Marshal.ReleaseComObject(el); } catch { }
+            }
+            rec.Uia3Elements.Clear();
+        }
+
+        private void SweepStaleHotDialogs(long maxAgeMs)
+        {
+            long now = Environment.TickCount64;
+            foreach (var kv in _hotDialogs)
+            {
+                if (now - kv.Value.CapturedAtTick > maxAgeMs || !Win32Input.IsWindow(new IntPtr(kv.Key)))
+                {
+                    if (_hotDialogs.TryRemove(kv.Key, out var dead)) ReleaseHotDialogCom(dead);
+                }
+            }
+            foreach (var kv in _handledCooldown)
+            {
+                if (now - kv.Value > 60000) _handledCooldown.TryRemove(kv.Key, out _);
+            }
+        }
+
+        public void ReleaseIdleResources()
+        {
+            foreach (var kv in _hotDialogs)
+            {
+                if (_hotDialogs.TryRemove(kv.Key, out var rec)) ReleaseHotDialogCom(rec);
+            }
+            _handledCooldown.Clear();
+        }
+
+        private bool HasActiveRulesFast()
+        {
+            lock (_rulesLock) return _rules.Count > 0;
+        }
+
+        private bool HasActiveWindowTriggers()
+        {
+            lock (_triggersLock)
+            {
+                for (int i = 0; i < _triggers.Count; i++)
+                    if (string.Equals(_triggers[i].Kind, "window", StringComparison.OrdinalIgnoreCase)) return true;
+                return false;
+            }
+        }
+
+        private bool MatchesArmedRuleOrWindowTrigger(string procName)
+        {
+            string norm = SafetyGuard.NormalizeProcessName(procName);
+            lock (_rulesLock)
+            {
+                foreach (var r in _rules)
+                {
+                    if (string.IsNullOrWhiteSpace(r.Process)) return true;
+                    if (string.Equals(SafetyGuard.NormalizeProcessName(r.Process), norm, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            lock (_triggersLock)
+            {
+                foreach (var t in _triggers)
+                {
+                    if (!string.Equals(t.Kind, "window", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.IsNullOrWhiteSpace(t.Process)) return true;
+                    if (string.Equals(SafetyGuard.NormalizeProcessName(t.Process), norm, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            return false;
         }
 
         // --- DialogAutoPilot Management ---
@@ -470,6 +585,7 @@ namespace WinCuaDriver
                 if (string.IsNullOrWhiteSpace(ruleId)) _rules.Clear();
                 else _rules.RemoveAll(r => string.Equals(r.Id, ruleId.Trim(), StringComparison.OrdinalIgnoreCase));
             }
+            if (!HasActiveRulesFast()) ReleaseIdleResources();
             return GetAutoPilotStatus(0);
         }
 
@@ -607,12 +723,15 @@ namespace WinCuaDriver
 
             if (string.Equals(matched.Action, "close", StringComparison.OrdinalIgnoreCase))
             {
+                if (rec.Buttons.Any(b => b.IsEnabled && _guard.IsDangerousSemantic(b.Name))) return false;
                 Win32Input.PerformWindowAction(hwnd, "close");
                 method = "Win32.WM_CLOSE";
                 ok = true;
             }
             else if (string.Equals(matched.Action, "keys", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(matched.Keys))
             {
+                // DangerGuard rail: never send confirming keys (e.g. Enter/Alt+Y) into a dialog containing destructive buttons
+                if (rec.Buttons.Any(b => b.IsEnabled && _guard.IsDangerousSemantic(b.Name))) return false;
                 method = Win32Input.BackgroundOrPhysicalSendKeys(hwnd, hwnd, matched.Keys, _guard.AllowPhysicalFallback, _guard);
                 clickedButton = matched.Keys;
                 ok = true;
@@ -642,7 +761,7 @@ namespace WinCuaDriver
 
             _handledCooldown[rec.Hwnd] = Environment.TickCount64;
             Interlocked.Increment(ref matched.Hits);
-            _hotDialogs.TryRemove(rec.Hwnd, out _);
+            if (_hotDialogs.TryRemove(rec.Hwnd, out var doneRec)) ReleaseHotDialogCom(doneRec);
 
             long elapsed = Math.Max(0, Environment.TickCount64 - startedTick);
             var entry = new AutoPilotLogEntry
@@ -963,6 +1082,8 @@ namespace WinCuaDriver
         public void Dispose()
         {
             if (_disposed) return;
+            try { _hotSweepTimer?.Dispose(); _hotSweepTimer = null; } catch { }
+            ReleaseIdleResources();
             _disposed = true;
             _eventQueue.CompleteAdding();
             if (_hookThreadId != 0)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.IO.Pipes;
 using System.Net;
@@ -13,21 +14,28 @@ using System.Threading.Tasks;
 namespace WinCuaDriver
 {
     /// <summary>
-    /// Single-instance shared WinCUA v2.0 Daemon hosting:
-    /// 1) Multi-client Named Pipe (\\.\pipe\WinCuaDaemon_v2) with cross-elevation DACL so standard agents can talk to an elevated daemon;
-    /// 2) Loopback-only authenticated HTTP JSON-RPC (127.0.0.1:17892, Bearer token in state/daemon-token.txt);
-    /// 3) Fair FIFO batch execution queue (replaces hard BUSY_CONCURRENT rejections) with auto-release on client disconnect & instant HUD Stop cancellation.
+    /// Single-instance shared WinCUA v4.5 Daemon hosting:
+    /// 1) Multi-client Named Pipe (\\.\pipe\WinCuaDaemon_v2) with cross-elevation DACL;
+    /// 2) Loopback-only authenticated HTTP JSON-RPC (127.0.0.1:17892) with X-WinCua-Session lease tracking & TTL watchdog;
+    /// 3) Fair FIFO batch execution queue with batchToken validation (eliminates timeout ghost-clicks) & force-release on emergency stop;
+    /// 4) XSS-hardened Live Studio with one-time ticket auth (zero token exposure in daemon.json or command lines).
     /// </summary>
     public sealed class DaemonServer : IDisposable
     {
-        public const string PipeName = "WinCuaDaemon_v2";
-        public const int HttpPort = 17892;
+        public const string DefaultPipeName = "WinCuaDaemon_v2";
+        public const int DefaultHttpPort = 17892;
+
+        public string PipeName { get; }
+        public int HttpPort { get; }
+        public bool IsHttpReady => Volatile.Read(ref _httpReady) == 1;
 
         private readonly string _stateDir;
         private readonly string _captureDir;
         private readonly string _tokenPath;
+        private readonly string _adminStopKeyPath;
         private readonly string _daemonInfoPath;
         private readonly string _authToken;
+        private readonly string _adminStopKey;
         private readonly SafetyGuard _guard;
         private readonly UiaEngine _uia;
         private readonly Func<string, JsonElement, string, object?> _dispatcher;
@@ -36,11 +44,17 @@ namespace WinCuaDriver
         private readonly object _queueLock = new object();
         private CancellationTokenSource _stopCycleCts = new CancellationTokenSource();
         private readonly CancellationTokenSource _shutdownCts = new CancellationTokenSource();
+        private readonly ConcurrentDictionary<string, long> _studioTickets = new();
+        private readonly ConcurrentDictionary<string, long> _studioCookies = new();
 
         private string? _activeOwnerClientId;
         private string? _activeAgentId;
+        private string? _activeBatchToken;
+        private long _activeLeaseExpiresTick;
+        private int _activeLeaseTtlMs = 60000;
         private int _queuedWaiters;
         private int _connectedClients;
+        private int _httpReady;
 
         private HttpListener? _httpListener;
 
@@ -55,16 +69,23 @@ namespace WinCuaDriver
             string captureDir,
             SafetyGuard guard,
             UiaEngine uia,
-            Func<string, JsonElement, string, object?> dispatcher)
+            Func<string, JsonElement, string, object?> dispatcher,
+            string? pipeName = null,
+            int httpPort = DefaultHttpPort)
         {
             _stateDir = stateDir;
             _captureDir = captureDir;
             _guard = guard;
             _uia = uia;
             _dispatcher = dispatcher;
+            PipeName = string.IsNullOrWhiteSpace(pipeName) ? DefaultPipeName : pipeName.Trim();
+            HttpPort = httpPort > 0 ? httpPort : DefaultHttpPort;
+
             _tokenPath = Path.Combine(stateDir, "daemon-token.txt");
+            _adminStopKeyPath = Path.Combine(stateDir, "daemon-admin.key");
             _daemonInfoPath = Path.Combine(stateDir, "daemon.json");
-            _authToken = LoadOrCreateToken(_tokenPath);
+            _authToken = LoadOrCreateSecret(_tokenPath, restrictAcl: true);
+            _adminStopKey = LoadOrCreateSecret(_adminStopKeyPath, restrictAcl: true, forceRotate: true);
 
             _guard.EmergencyStopTriggered += OnEmergencyStop;
         }
@@ -74,41 +95,123 @@ namespace WinCuaDriver
         public int ConnectedClients => Volatile.Read(ref _connectedClients);
         public string? ActiveAgentId => _activeAgentId;
 
-        private static string LoadOrCreateToken(string path)
+        public bool IsOwner(string clientId)
         {
-            try
+            lock (_queueLock)
             {
-                if (File.Exists(path))
-                {
-                    var existing = File.ReadAllText(path, Encoding.UTF8).Trim();
-                    if (existing.Length >= 32) return existing;
-                }
+                return string.Equals(_activeOwnerClientId, clientId, StringComparison.Ordinal);
             }
-            catch { }
+        }
+
+        public bool IsValidAdminStopKey(string? key)
+        {
+            return !string.IsNullOrWhiteSpace(key) && FixedTimeEquals(key.Trim(), _adminStopKey);
+        }
+
+        private static string LoadOrCreateSecret(string path, bool restrictAcl, bool forceRotate = false)
+        {
+            if (!forceRotate)
+            {
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        var existing = File.ReadAllText(path, Encoding.UTF8).Trim();
+                        if (existing.Length >= 32)
+                        {
+                            if (restrictAcl) TryRestrictFileAcl(path);
+                            return existing;
+                        }
+                    }
+                }
+                catch { }
+            }
 
             var bytes = RandomNumberGenerator.GetBytes(32);
             var token = Convert.ToHexString(bytes).ToLowerInvariant();
             File.WriteAllText(path, token, new UTF8Encoding(false));
+            if (restrictAcl) TryRestrictFileAcl(path);
             return token;
+        }
+
+        private static void TryRestrictFileAcl(string path)
+        {
+            try
+            {
+                var fi = new FileInfo(path);
+                var fs = new FileSecurity();
+                fs.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+                var curSid = WindowsIdentity.GetCurrent().User;
+                if (curSid != null)
+                    fs.AddAccessRule(new FileSystemAccessRule(curSid, FileSystemRights.FullControl, AccessControlType.Allow));
+                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                fs.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
+                fi.SetAccessControl(fs);
+            }
+            catch { }
         }
 
         private void OnEmergencyStop()
         {
             CancellationTokenSource old;
+            bool shouldReleaseGate = false;
             lock (_queueLock)
             {
                 old = _stopCycleCts;
                 _stopCycleCts = new CancellationTokenSource();
+                if (_activeOwnerClientId != null)
+                {
+                    _activeOwnerClientId = null;
+                    _activeAgentId = null;
+                    _activeBatchToken = null;
+                    _activeLeaseExpiresTick = 0;
+                    shouldReleaseGate = true;
+                }
             }
             try { old.Cancel(); } catch { }
             try { old.Dispose(); } catch { }
+            if (shouldReleaseGate)
+            {
+                _guard.SetQueueState("", Volatile.Read(ref _queuedWaiters));
+                try { if (_batchGate.CurrentCount == 0) _batchGate.Release(); } catch { }
+            }
         }
 
-        public async Task AcquireBatchSlotAsync(string clientId, string agentId, int waitTimeoutMs)
+        public void TouchLeaseIfOwner(string clientId)
         {
-            if (string.Equals(_activeOwnerClientId, clientId, StringComparison.Ordinal))
+            lock (_queueLock)
             {
-                return;
+                if (string.Equals(_activeOwnerClientId, clientId, StringComparison.Ordinal))
+                {
+                    _activeLeaseExpiresTick = Environment.TickCount64 + _activeLeaseTtlMs;
+                }
+            }
+        }
+
+        public void ValidateBatchToken(string clientId, string batchToken)
+        {
+            lock (_queueLock)
+            {
+                if (string.IsNullOrEmpty(_activeBatchToken) ||
+                    !string.Equals(_activeBatchToken, batchToken, StringComparison.Ordinal) ||
+                    !string.Equals(_activeOwnerClientId, clientId, StringComparison.Ordinal))
+                {
+                    throw new CuaException("BATCH_EXPIRED", "Batch lease has expired or been superseded; refusing ghost execution.");
+                }
+                _activeLeaseExpiresTick = Environment.TickCount64 + _activeLeaseTtlMs;
+            }
+        }
+
+        public async Task<string> AcquireBatchSlotAsync(string clientId, string agentId, int waitTimeoutMs, int leaseTtlMs = 60000)
+        {
+            lock (_queueLock)
+            {
+                if (string.Equals(_activeOwnerClientId, clientId, StringComparison.Ordinal) && _activeBatchToken != null)
+                {
+                    _activeLeaseTtlMs = Math.Clamp(leaseTtlMs <= 0 ? 60000 : leaseTtlMs, 1000, 300000);
+                    _activeLeaseExpiresTick = Environment.TickCount64 + _activeLeaseTtlMs;
+                    return _activeBatchToken;
+                }
             }
 
             waitTimeoutMs = Math.Clamp(waitTimeoutMs <= 0 ? 60000 : waitTimeoutMs, 500, 300000);
@@ -145,24 +248,61 @@ namespace WinCuaDriver
                 throw new CuaException("QUEUE_TIMEOUT", $"Timed out after {waitTimeoutMs}ms waiting for active CUA agent '{_activeAgentId ?? "unknown"}' to finish.");
             }
 
-            _activeOwnerClientId = clientId;
-            _activeAgentId = string.IsNullOrWhiteSpace(agentId) ? "agent" : agentId.Trim();
+            string batchToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+            int clampedTtl = Math.Clamp(leaseTtlMs <= 0 ? 60000 : leaseTtlMs, 1000, 300000);
+            lock (_queueLock)
+            {
+                _activeOwnerClientId = clientId;
+                _activeAgentId = string.IsNullOrWhiteSpace(agentId) ? "agent" : agentId.Trim();
+                _activeBatchToken = batchToken;
+                _activeLeaseTtlMs = clampedTtl;
+                _activeLeaseExpiresTick = Environment.TickCount64 + clampedTtl;
+            }
             _guard.SetQueueState(_activeAgentId, Volatile.Read(ref _queuedWaiters));
+            return batchToken;
         }
 
-        public void ReleaseBatchSlot(string clientId)
+        public void ReleaseBatchSlot(string clientId, bool force = false)
         {
-            if (!string.Equals(_activeOwnerClientId, clientId, StringComparison.Ordinal))
-                return;
-            _activeOwnerClientId = null;
-            _activeAgentId = null;
-            _guard.SetQueueState("", Volatile.Read(ref _queuedWaiters));
-            try { _batchGate.Release(); } catch { }
+            bool shouldRelease = false;
+            lock (_queueLock)
+            {
+                if (_activeOwnerClientId == null) return;
+                if (!force && !string.Equals(_activeOwnerClientId, clientId, StringComparison.Ordinal))
+                    return;
+                _activeOwnerClientId = null;
+                _activeAgentId = null;
+                _activeBatchToken = null;
+                _activeLeaseExpiresTick = 0;
+                shouldRelease = true;
+            }
+            if (shouldRelease)
+            {
+                _guard.SetQueueState("", Volatile.Read(ref _queuedWaiters));
+                try { if (_batchGate.CurrentCount == 0) _batchGate.Release(); } catch { }
+            }
+        }
+
+        public object MintStudioTicket()
+        {
+            var ticket = Convert.ToHexString(RandomNumberGenerator.GetBytes(20)).ToLowerInvariant();
+            _studioTickets[ticket] = Environment.TickCount64 + 30_000;
+            return new
+            {
+                ok = true,
+                ticket,
+                expiresInSec = 30,
+                studioUrl = $"http://127.0.0.1:{HttpPort}/studio?ticket={ticket}"
+            };
         }
 
         public void RequestShutdown()
         {
-            try { _shutdownCts.Cancel(); } catch { }
+            _ = Task.Run(async () =>
+            {
+                try { await Task.Delay(60).ConfigureAwait(false); } catch { }
+                try { _shutdownCts.Cancel(); } catch { }
+            });
         }
 
         public void RunBlocking()
@@ -171,6 +311,7 @@ namespace WinCuaDriver
 
             var pipeTask = Task.Run(() => RunPipeAcceptLoop(_shutdownCts.Token));
             var httpTask = Task.Run(() => RunHttpLoop(_shutdownCts.Token));
+            var watchdogTask = Task.Run(() => RunLeaseWatchdogLoop(_shutdownCts.Token));
 
             try
             {
@@ -179,24 +320,68 @@ namespace WinCuaDriver
             catch { }
 
             try { _httpListener?.Stop(); } catch { }
-            try { Task.WaitAll(new[] { pipeTask, httpTask }, 1200); } catch { }
+            try { Task.WaitAll(new[] { pipeTask, httpTask, watchdogTask }, 1200); } catch { }
             TryDeleteDaemonInfo();
+        }
+
+        private async Task RunLeaseWatchdogLoop(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(500, ct).ConfigureAwait(false);
+                    long now = Environment.TickCount64;
+                    string? expiredOwner = null;
+                    lock (_queueLock)
+                    {
+                        if (_activeOwnerClientId != null &&
+                            _activeOwnerClientId.StartsWith("http-", StringComparison.Ordinal) &&
+                            _activeLeaseExpiresTick > 0 &&
+                            now > _activeLeaseExpiresTick)
+                        {
+                            expiredOwner = _activeOwnerClientId;
+                        }
+                    }
+
+                    if (expiredOwner != null)
+                    {
+                        _guard.Capabilities?.WriteAudit("watchdog", "lease_expired", true, "LEASE_TIMEOUT", expiredOwner, "Auto-released stale HTTP batch lease");
+                        try { _guard.EndBatch(false, 0, true, 0, IntPtr.Zero, null); } catch { }
+                        ReleaseBatchSlot(expiredOwner, force: true);
+                    }
+
+                    foreach (var kv in _studioTickets)
+                    {
+                        if (now > kv.Value) _studioTickets.TryRemove(kv.Key, out _);
+                    }
+                    foreach (var kv in _studioCookies)
+                    {
+                        if (now > kv.Value) _studioCookies.TryRemove(kv.Key, out _);
+                    }
+                }
+                catch (OperationCanceledException) { break; }
+                catch { }
+            }
         }
 
         private void WriteDaemonInfo(bool httpReady)
         {
+            Volatile.Write(ref _httpReady, httpReady ? 1 : 0);
             try
             {
                 var info = new
                 {
-                    version = "4.0.0",
+                    version = Program.Version,
                     pid = Environment.ProcessId,
                     isElevated = SafetyGuard.IsElevated,
                     uia3Active = _uia.IsUia3Active,
                     gpuCapture = _uia.GpuCaptureStatus,
+                    permissionMode = _guard.Capabilities?.Mode.ToString().ToLowerInvariant() ?? "standard",
                     pipeName = PipeName,
+                    httpPort = HttpPort,
                     httpUrl = httpReady ? $"http://127.0.0.1:{HttpPort}" : null,
-                    studioUrl = httpReady ? $"http://127.0.0.1:{HttpPort}/studio?token={_authToken}" : null,
+                    studioUrl = httpReady ? $"http://127.0.0.1:{HttpPort}/studio" : null,
                     tokenPath = _tokenPath,
                     startedAtUtc = DateTime.UtcNow.ToString("o")
                 };
@@ -216,7 +401,6 @@ namespace WinCuaDriver
 
         private NamedPipeServerStream CreateSecuredPipe()
         {
-            // Allow current user (even non-elevated MCP clients) to connect to an elevated daemon seamlessly
             var ps = new PipeSecurity();
             var curSid = WindowsIdentity.GetCurrent().User;
             if (curSid != null)
@@ -287,8 +471,7 @@ namespace WinCuaDriver
             catch { }
             finally
             {
-                // Auto-release batch lock if a client crashes mid-batch so other agents never deadlock!
-                if (string.Equals(_activeOwnerClientId, clientId, StringComparison.Ordinal))
+                if (IsOwner(clientId))
                 {
                     try { _guard.EndBatch(false, 0, true, 0, IntPtr.Zero, null); } catch { }
                     ReleaseBatchSlot(clientId);
@@ -308,7 +491,6 @@ namespace WinCuaDriver
             }
             catch
             {
-                // Non-fatal if port is occupied; Named Pipe still serves all MCP & CLI clients.
                 return;
             }
 
@@ -326,6 +508,22 @@ namespace WinCuaDriver
             }
         }
 
+        private bool IsHttpAuthorized(HttpListenerRequest req)
+        {
+            var auth = req.Headers["Authorization"] ?? string.Empty;
+            var expected = "Bearer " + _authToken;
+            if (FixedTimeEquals(auth, expected)) return true;
+
+            var cookie = req.Cookies["wincua_studio"]?.Value;
+            if (!string.IsNullOrEmpty(cookie) &&
+                _studioCookies.TryGetValue(cookie, out var exp) &&
+                Environment.TickCount64 <= exp)
+            {
+                return true;
+            }
+            return false;
+        }
+
         private async Task HandleHttpRequestAsync(HttpListenerContext ctx)
         {
             try
@@ -334,18 +532,21 @@ namespace WinCuaDriver
                 var resp = ctx.Response;
                 resp.ContentType = "application/json; charset=utf-8";
 
-                if (req.HttpMethod == "GET" && (req.Url?.AbsolutePath == "/health" || req.Url?.AbsolutePath == "/"))
+                var absPath = req.Url?.AbsolutePath ?? "/";
+                if (req.HttpMethod == "GET" && (absPath == "/health" || absPath == "/"))
                 {
                     var payload = JsonSerializer.Serialize(new
                     {
                         ok = true,
                         name = "WinCuaDaemon",
-                        version = "4.0.0",
+                        version = Program.Version,
                         pid = Environment.ProcessId,
                         isElevated = SafetyGuard.IsElevated,
                         uia3Active = _uia.IsUia3Active,
                         gpuCapture = _uia.GpuCaptureStatus,
+                        permissionMode = _guard.Capabilities?.Mode.ToString().ToLowerInvariant() ?? "standard",
                         pipeName = PipeName,
+                        httpPort = HttpPort,
                         connectedClients = ConnectedClients,
                         queuedCount = QueuedCount,
                         activeAgent = ActiveAgentId
@@ -357,23 +558,35 @@ namespace WinCuaDriver
                     return;
                 }
 
-                var auth = req.Headers["Authorization"] ?? string.Empty;
-                var queryToken = req.QueryString["token"] ?? string.Empty;
-                var expected = "Bearer " + _authToken;
-                bool authed = FixedTimeEquals(auth, expected) || (!string.IsNullOrEmpty(queryToken) && FixedTimeEquals(queryToken, _authToken));
-                if (!authed)
+                // One-time ticket exchange for Live Studio (sets HttpOnly SameSite=Strict cookie and redirects to clean /studio URL)
+                if (req.HttpMethod == "GET" && absPath == "/studio")
                 {
-                    resp.StatusCode = 401;
-                    var bytes = Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Invalid or missing Bearer token.\"}}");
-                    await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
-                    resp.Close();
-                    return;
-                }
+                    var ticket = req.QueryString["ticket"];
+                    if (!string.IsNullOrEmpty(ticket) &&
+                        _studioTickets.TryRemove(ticket, out var expTick) &&
+                        Environment.TickCount64 <= expTick)
+                    {
+                        var sid = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+                        _studioCookies[sid] = Environment.TickCount64 + 8L * 3600 * 1000;
+                        resp.Headers.Add("Set-Cookie", $"wincua_studio={sid}; Path=/; HttpOnly; SameSite=Strict");
+                        resp.StatusCode = 302;
+                        resp.RedirectLocation = "/studio";
+                        resp.Close();
+                        return;
+                    }
 
-                if (req.HttpMethod == "GET" && req.Url?.AbsolutePath == "/studio")
-                {
+                    if (!IsHttpAuthorized(req))
+                    {
+                        resp.StatusCode = 401;
+                        resp.ContentType = "text/plain; charset=utf-8";
+                        var msg = Encoding.UTF8.GetBytes("Unauthorized: open Live Studio via 'wincua studio' (one-time ticket auth).");
+                        await resp.OutputStream.WriteAsync(msg, 0, msg.Length).ConfigureAwait(false);
+                        resp.Close();
+                        return;
+                    }
+
                     resp.ContentType = "text/html; charset=utf-8";
-                    var html = BuildLiveStudioHtml(_authToken);
+                    var html = BuildLiveStudioHtml(_guard.Capabilities?.Mode.ToString().ToLowerInvariant() ?? "standard");
                     var bytes = Encoding.UTF8.GetBytes(html);
                     resp.StatusCode = 200;
                     await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
@@ -381,17 +594,39 @@ namespace WinCuaDriver
                     return;
                 }
 
-                if (req.HttpMethod == "GET" && req.Url?.AbsolutePath == "/stream")
+                if (!IsHttpAuthorized(req))
+                {
+                    resp.StatusCode = 401;
+                    var bytes = Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Invalid or missing Bearer token / session cookie.\"}}");
+                    await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+                    resp.Close();
+                    return;
+                }
+
+                if (req.HttpMethod == "POST" && absPath == "/studio-ticket")
+                {
+                    var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(MintStudioTicket(), JsonOpts));
+                    resp.StatusCode = 200;
+                    await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+                    resp.Close();
+                    return;
+                }
+
+                if (req.HttpMethod == "GET" && absPath == "/stream")
                 {
                     await HandleMjpegStreamAsync(req, resp).ConfigureAwait(false);
                     return;
                 }
 
-                if (req.HttpMethod == "POST" && req.Url?.AbsolutePath == "/rpc")
+                if (req.HttpMethod == "POST" && absPath == "/rpc")
                 {
                     using var sr = new StreamReader(req.InputStream, Encoding.UTF8);
                     var body = await sr.ReadToEndAsync().ConfigureAwait(false);
-                    string clientId = "http-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                    var sessHdr = (req.Headers["X-WinCua-Session"] ?? string.Empty).Trim();
+                    string clientId = !string.IsNullOrEmpty(sessHdr)
+                        ? "http-" + SanitizeSessionId(sessHdr)
+                        : "http-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+
                     string outJson = ExecuteRpcLine(body, clientId);
                     var bytes = Encoding.UTF8.GetBytes(outJson);
                     resp.StatusCode = 200;
@@ -409,6 +644,17 @@ namespace WinCuaDriver
             }
         }
 
+        private static string SanitizeSessionId(string raw)
+        {
+            var sb = new StringBuilder(Math.Min(raw.Length, 32));
+            foreach (char c in raw)
+            {
+                if (char.IsLetterOrDigit(c) || c == '-' || c == '_') sb.Append(c);
+                if (sb.Length >= 32) break;
+            }
+            return sb.Length > 0 ? sb.ToString() : Guid.NewGuid().ToString("N").Substring(0, 8);
+        }
+
         private string ExecuteRpcLine(string line, string clientId)
         {
             string reqId = "";
@@ -419,6 +665,16 @@ namespace WinCuaDriver
                 reqId = root.TryGetProperty("id", out var idEl) ? idEl.ToString() : "";
                 var method = root.GetProperty("method").GetString() ?? "";
                 var p = root.TryGetProperty("params", out var pEl) ? pEl : default;
+
+                // Allow sessionId override inside JSON payload for HTTP clients without custom headers
+                if (clientId.StartsWith("http-", StringComparison.Ordinal) &&
+                    p.ValueKind == JsonValueKind.Object &&
+                    p.TryGetProperty("sessionId", out var sidEl) &&
+                    sidEl.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(sidEl.GetString()))
+                {
+                    clientId = "http-" + SanitizeSessionId(sidEl.GetString()!);
+                }
 
                 object? result = _dispatcher(method, p, clientId);
                 return JsonSerializer.Serialize(new { id = reqId, ok = true, result }, JsonOpts);
@@ -492,12 +748,13 @@ namespace WinCuaDriver
             }
         }
 
-        private static string BuildLiveStudioHtml(string token) => $@"<!DOCTYPE html>
-<html lang=""zh-CN""><head><meta charset=""utf-8""/><title>WinCUA v4.0 Live Studio</title>
+        private static string BuildLiveStudioHtml(string permMode) => $@"<!DOCTYPE html>
+<html lang=""zh-CN""><head><meta charset=""utf-8""/><title>WinCUA v4.5 Live Studio</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}body{{background:#050812;color:#e2e8f0;font-family:'Microsoft YaHei UI',Segoe UI,sans-serif;height:100vh;display:flex;flex-direction:column}}
 header{{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;background:#0a1020;border-bottom:1px solid #1e293b}}
-h1{{font-size:16px;font-weight:800;color:#7dd3fc}} .btns{{display:flex;gap:8px}}
+h1{{font-size:16px;font-weight:800;color:#7dd3fc}} .badge{{font-size:11px;padding:2px 8px;border-radius:999px;background:#1e293b;color:#34d399;border:1px solid #334155;margin-left:8px}}
+.btns{{display:flex;gap:8px}}
 button{{background:#1e293b;color:#e2e8f0;border:1px solid #334155;padding:6px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:700}}
 button:hover{{border-color:#38bdf8}} .btn-red{{background:#be123c;border-color:#fb7185;color:#fff}} .btn-green{{background:#047857;border-color:#34d399;color:#fff}}
 main{{flex:1;display:grid;grid-template-columns:280px 1fr 320px;min-height:0}}
@@ -511,7 +768,7 @@ pre{{background:#090f1e;border:1px solid #1e293b;border-radius:8px;padding:10px;
 h3{{font-size:13px;color:#38bdf8;margin:10px 0 6px}} .log{{font-size:11.5px;color:#cbd5e1;padding:6px 8px;border-radius:6px;background:#0f172a;margin-bottom:6px;border-left:3px solid #34d399}}
 </style></head><body>
 <header>
-  <h1>⚡ WinCUA v4.0 Live Studio · WGC GPU 实时透视控制台</h1>
+  <h1>⚡ WinCUA v4.5 Live Studio <span class=""badge"">mode: {WebUtility.HtmlEncode(permMode)}</span></h1>
   <div class=""btns"">
     <button onclick=""refreshAll()"">🔄 刷新窗口</button>
     <button class=""btn-green"" onclick=""restoreGhosts()"">👻 还原全部隐身窗</button>
@@ -534,10 +791,10 @@ h3{{font-size:13px;color:#38bdf8;margin:10px 0 6px}} .log{{font-size:11.5px;colo
   </div>
 </main>
 <script>
-const TOK = {JsonSerializer.Serialize(token)};
 let curWin = null;
+function esc(s){{ return String(s ?? '').replace(/[&<>""']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','""':'&quot;',""'"":'&#39;'}}[c])); }}
 async function rpc(method, params={{}}){{
-  const r = await fetch('/rpc', {{method:'POST',headers:{{'Content-Type':'application/json','Authorization':'Bearer '+TOK}},body:JSON.stringify({{id:'s',method,params}})}});
+  const r = await fetch('/rpc', {{method:'POST',credentials:'same-origin',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{id:'s',method,params}})}});
   return (await r.json()).result;
 }}
 async function refreshAll(){{
@@ -546,21 +803,27 @@ async function refreshAll(){{
   for(const w of wins){{
     const d = document.createElement('div');
     d.className = 'witem' + (curWin && curWin.hwnd===w.hwnd ? ' active':'');
-    d.innerHTML = `<div class=""wtitle"">${{w.title}}</div><div class=""wmeta""><span>${{w.processName}}</span><button onclick=""event.stopPropagation();toggleGhost(${{w.hwnd}})"">👻隐身</button></div>`;
+    const titleEl = document.createElement('div'); titleEl.className = 'wtitle'; titleEl.textContent = w.title || '';
+    const metaEl = document.createElement('div'); metaEl.className = 'wmeta';
+    const procEl = document.createElement('span'); procEl.textContent = w.processName || '';
+    const btn = document.createElement('button'); btn.textContent = '👻隐身';
+    btn.onclick = (ev) => {{ ev.stopPropagation(); toggleGhost(w.hwnd); }};
+    metaEl.appendChild(procEl); metaEl.appendChild(btn);
+    d.appendChild(titleEl); d.appendChild(metaEl);
     d.onclick = () => selectWin(w);
     el.appendChild(d);
   }}
   const hist = (await rpc('autopilot_history', {{clear:false}}))?.entries || [];
-  document.getElementById('apLog').innerHTML = hist.slice(-8).reverse().map(e=>`<div class=""log""><b>${{e.title}}</b> → ${{e.clickedButton||e.action}} (${{e.elapsedMs}}ms)</div>`).join('') || '<div style=""color:#64748b;font-size:12px"">暂无记录</div>';
+  document.getElementById('apLog').innerHTML = hist.slice(-8).reverse().map(e=>`<div class=""log""><b>${{esc(e.title)}}</b> → ${{esc(e.clickedButton||e.action)}} (${{esc(e.elapsedMs)}}ms)</div>`).join('') || '<div style=""color:#64748b;font-size:12px"">暂无记录</div>';
   const tev = (await rpc('trigger_events', {{clear:false}}))?.events || [];
-  document.getElementById('trgLog').innerHTML = tev.slice(-8).reverse().map(e=>`<div class=""log"">[${{e.kind}}] ${{e.summary}}</div>`).join('') || '<div style=""color:#64748b;font-size:12px"">暂无触发事件</div>';
+  document.getElementById('trgLog').innerHTML = tev.slice(-8).reverse().map(e=>`<div class=""log"">[${{esc(e.kind)}}] ${{esc(e.summary)}}</div>`).join('') || '<div style=""color:#64748b;font-size:12px"">暂无触发事件</div>';
 }}
 function selectWin(w){{
   curWin = w;
   document.getElementById('stageHint').style.display='none';
   const img = document.getElementById('streamImg');
   img.style.display='block';
-  img.src = `/stream?hwnd=${{w.hwnd}}&fps=15&maxWidth=1120&token=${{encodeURIComponent(TOK)}}&t=${{Date.now()}}`;
+  img.src = `/stream?hwnd=${{encodeURIComponent(w.hwnd)}}&fps=15&maxWidth=1120&t=${{Date.now()}}`;
   refreshAll();
 }}
 async function toggleGhost(hwnd){{ await rpc('ghost_enter', {{hwnd, alpha:1, clickThrough:true}}); refreshAll(); }}

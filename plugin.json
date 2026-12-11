@@ -1,8 +1,8 @@
 {
   "name": "win-cua",
-  "displayName": "WinCUA v4.0 (OS-Native Autonomous Desktop Kernel)",
-  "version": "4.0.0",
-  "description": "Windows-native v4.0 Autonomous Desktop Kernel: WGC + D3D11 60-120 FPS zero-occlusion GPU capture & zero-disk visual diff, zero-VM single-screen Ghost Mode, kernel SetWinEventHook push & zero-LLM DialogAutoPilot (4 universal presets), control-level DangerGuard, native COM UIA 3.0 + Chromium accessibility wake, four-mode self-healing smartClick, desktop event triggers, 0-Token macros, and built-in Live Studio.",
+  "displayName": "WinCUA v4.5 (OS-Native Autonomous Desktop Kernel)",
+  "version": "4.5.0",
+  "description": "Windows-native v4.5 Autonomous Desktop Kernel: WGC + D3D11 60-120 FPS zero-occlusion GPU capture, Ghost Mode, SetWinEventHook + zero-LLM DialogAutoPilot, immutable bounded Capability Manifests, DangerGuard, declarative run_steps, zero-dep Python/TS SDKs, synthetic virtual cursor + WDA_EXCLUDEFROMCAPTURE HUD, and XSS-hardened Live Studio.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Run cua.desktopDigest() and open WinCUA v4.0 Live Studio",

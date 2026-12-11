@@ -54,6 +54,8 @@ namespace WinCuaDriver
         private readonly GpuCaptureEngine _gpu;
         private readonly DialogWatcher _watcher;
         private readonly Dictionary<long, WindowCache> _windowCaches = new Dictionary<long, WindowCache>();
+        private readonly object _cacheLock = new object();
+        private static int _captureWriteCounter;
 
         private static readonly HashSet<string> InteractiveRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -82,13 +84,52 @@ namespace WinCuaDriver
         public GpuCaptureEngine Gpu => _gpu;
         public DialogWatcher Watcher => _watcher;
 
+        private static void ReleaseCacheCom(WindowCache? cache)
+        {
+            if (cache?.Elements == null) return;
+            foreach (var el in cache.Elements.Values)
+            {
+                try { if (el != null && Marshal.IsComObject(el)) Marshal.ReleaseComObject(el); } catch { }
+            }
+            cache.Elements.Clear();
+        }
+
+        private void SetWindowCache(long hwndKey, WindowCache next)
+        {
+            WindowCache? old = null;
+            lock (_cacheLock)
+            {
+                if (_windowCaches.TryGetValue(hwndKey, out var prev) && !ReferenceEquals(prev, next))
+                {
+                    old = prev;
+                }
+                _windowCaches[hwndKey] = next;
+            }
+            ReleaseCacheCom(old);
+        }
+
+        private bool TryGetWindowCache(long hwndKey, out WindowCache cache)
+        {
+            lock (_cacheLock)
+            {
+                return _windowCaches.TryGetValue(hwndKey, out cache!);
+            }
+        }
+
         public void ClearCaches()
         {
-            _windowCaches.Clear();
+            List<WindowCache> snapshot;
+            lock (_cacheLock)
+            {
+                snapshot = _windowCaches.Values.ToList();
+                _windowCaches.Clear();
+            }
+            foreach (var cache in snapshot) ReleaseCacheCom(cache);
         }
 
         public void Dispose()
         {
+            ClearCaches();
             try { Win32Input.RestoreAllGhostWindows(); } catch { }
             _watcher.Dispose();
             _gpu.Dispose();
@@ -123,6 +164,8 @@ namespace WinCuaDriver
                 var procName = ResolveRealProcessName(hwnd, out var realPid);
                 if (realPid != 0) pid = realPid;
                 if (_guard.IsProcessBlocked(procName)) return true;
+                if (_guard.Capabilities != null && !_guard.Capabilities.IsAppWindowVisibleInBounded(procName, SafetyGuard.GetProcessPathForWindow(hwnd)))
+                    return true;
 
                 if (!string.IsNullOrWhiteSpace(processFilter) &&
                     !procName.Contains(processFilter.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -229,7 +272,7 @@ namespace WinCuaDriver
                 if (!w32.HasDirectUiHost && !w32.HasWpfOrWebHost && (w32.Controls.Count > 0 || w32.Texts.Count > 0))
                 {
                     var cache = BuildWin32Cache(hwnd, winRect, title, cls, w32, interactiveOnly);
-                    _windowCaches[hwnd.ToInt64()] = cache;
+                    SetWindowCache(hwnd.ToInt64(), cache);
                     return FormatTreeResponse(hwnd, title, cache, truncated: false, budgetExceeded: false, engineMode: "Win32.ZeroUIA", elapsedMs: sw.ElapsedMilliseconds);
                 }
             }
@@ -259,11 +302,11 @@ namespace WinCuaDriver
             {
                 uiaCache.Elements[kv.Key] = kv.Value;
             }
-            if (_windowCaches.TryGetValue(hwnd.ToInt64(), out var prevCache))
+            if (TryGetWindowCache(hwnd.ToInt64(), out var prevCache))
             {
                 uiaCache.StateFingerprints = prevCache.StateFingerprints;
             }
-            _windowCaches[hwnd.ToInt64()] = uiaCache;
+            SetWindowCache(hwnd.ToInt64(), uiaCache);
 
             return FormatTreeResponse(hwnd, title, uiaCache, res.Truncated, res.BudgetExceeded, res.EngineMode, sw.ElapsedMilliseconds);
         }
@@ -398,13 +441,15 @@ namespace WinCuaDriver
             List<object>? dialogs = includeDialogs ? FindDialogs(hwnd, baseline) : null;
 
             Dictionary<string, string>? prevFingerprints = null;
-            if (diffOnly && _windowCaches.TryGetValue(hwnd.ToInt64(), out var oldCache))
+            if (diffOnly && TryGetWindowCache(hwnd.ToInt64(), out var oldCache))
             {
                 prevFingerprints = oldCache.StateFingerprints;
             }
 
             dynamic treeObj = GetTree(hwnd, maxDepth, maxNodes, interactiveOnly, budgetMs);
-            var cache = _windowCaches[hwnd.ToInt64()];
+            TryGetWindowCache(hwnd.ToInt64(), out var cache);
+            if (cache == null)
+                throw new CuaException("TREE_NOT_CAPTURED", $"Failed to capture tree for window {hwnd.ToInt64()}.");
 
             var nextFingerprints = new Dictionary<string, string>(cache.Snapshots.Count, StringComparer.Ordinal);
             var changedNodes = new List<NodeSnapshot>();
@@ -545,7 +590,7 @@ namespace WinCuaDriver
             {
                 cache.Elements[kv.Key] = kv.Value;
             }
-            _windowCaches[rec.Hwnd] = cache;
+            SetWindowCache(rec.Hwnd, cache);
         }
 
         public object FindNodes(IntPtr hwnd, string? role, string? name, string? nameContains, string? automationId, string? valueContains, bool refresh, string? className = null)
@@ -557,28 +602,37 @@ namespace WinCuaDriver
                 (!string.IsNullOrWhiteSpace(automationId) || !string.IsNullOrWhiteSpace(name)))
             {
                 Win32Input.GetWindowBounds(hwnd, out var winRect);
-                if (!_windowCaches.TryGetValue(hwnd.ToInt64(), out var existing))
+                WindowCache existing;
+                int startId;
+                lock (_cacheLock)
                 {
-                    existing = new WindowCache { WindowRect = winRect, CapturedAtUtc = DateTime.UtcNow };
-                    _windowCaches[hwnd.ToInt64()] = existing;
+                    if (!_windowCaches.TryGetValue(hwnd.ToInt64(), out existing!))
+                    {
+                        existing = new WindowCache { WindowRect = winRect, CapturedAtUtc = DateTime.UtcNow };
+                        _windowCaches[hwnd.ToInt64()] = existing;
+                    }
+                    startId = existing.SnapshotMap.Count > 0 ? existing.SnapshotMap.Keys.Max() + 1 : 1;
                 }
-                int startId = existing.SnapshotMap.Count > 0 ? existing.SnapshotMap.Keys.Max() + 1 : 1;
                 var fast = _uia3.TryNativeFastFind(hwnd, winRect, role, name, nameContains, automationId, startId);
                 if (fast.HasValue)
                 {
-                    foreach (var n in fast.Value.Nodes)
+                    lock (_cacheLock)
                     {
-                        existing.SnapshotMap[n.Id] = n;
-                        if (fast.Value.Elements.TryGetValue(n.Id, out var el)) existing.Elements[n.Id] = el;
+                        foreach (var n in fast.Value.Nodes)
+                        {
+                            existing.SnapshotMap[n.Id] = n;
+                            if (fast.Value.Elements.TryGetValue(n.Id, out var el)) existing.Elements[n.Id] = el;
+                        }
                     }
                     return new { hwnd = hwnd.ToInt64(), count = fast.Value.Nodes.Count, fastPath = true, nodes = fast.Value.Nodes };
                 }
             }
 
-            if (refresh || !_windowCaches.TryGetValue(hwnd.ToInt64(), out var cache))
+            if (refresh || !TryGetWindowCache(hwnd.ToInt64(), out var cache))
             {
                 GetTree(hwnd, maxDepth: 8, maxNodes: 400, interactiveOnly: false, budgetMs: 2200);
-                cache = _windowCaches[hwnd.ToInt64()];
+                if (!TryGetWindowCache(hwnd.ToInt64(), out cache))
+                    return new { hwnd = hwnd.ToInt64(), count = 0, fastPath = false, nodes = Array.Empty<NodeSnapshot>() };
             }
 
             var matches = cache.Snapshots.Where(n =>
@@ -631,7 +685,7 @@ namespace WinCuaDriver
                     // L0 Fast-Path: Native Win32/WinForms ListBox item selection (<1ms)
                     if (string.Equals(snap.Role, "ListItem", StringComparison.OrdinalIgnoreCase) &&
                         !string.IsNullOrEmpty(snap.Name) &&
-                        _windowCaches.TryGetValue(hwnd.ToInt64(), out var winCache) &&
+                        TryGetWindowCache(hwnd.ToInt64(), out var winCache) &&
                         winCache.SnapshotMap.TryGetValue(snap.ParentId, out var parentSnap) &&
                         parentSnap.NativeHwnd != 0 &&
                         Win32Input.BackgroundListBoxSelectByText(new IntPtr(parentSnap.NativeHwnd), snap.Name))
@@ -660,6 +714,20 @@ namespace WinCuaDriver
 
             if (!x.HasValue || !y.HasValue)
                 throw new CuaException("INVALID_ARGUMENT", "Either nodeId or (x, y) must be provided.");
+
+            // Coordinate click DangerGuard pre-check + HUD virtual cursor trace
+            if (!nodeId.HasValue)
+            {
+                if (_guard.DangerGuardEnabled && Win32Input.GetWindowBounds(hwnd, out var wr))
+                {
+                    var under = _uia3.ElementFromScreenPoint(wr.Left + x.Value, wr.Top + y.Value, out _, out _, out var underTitle);
+                    if (under != null && !string.IsNullOrWhiteSpace(under.Name))
+                    {
+                        _guard.EnsureNotDangerousAction(under.Name, underTitle ?? Win32Input.GetWindowTitleFast(hwnd), force);
+                    }
+                }
+                _hud.FlashAction(hwnd, new System.Drawing.Rectangle(Math.Max(0, x.Value - 14), Math.Max(0, y.Value - 14), 28, 28), $"● 点击 ({x.Value},{y.Value})", System.Drawing.Color.FromArgb(56, 189, 248));
+            }
 
             if (string.Equals(mode, "physical", StringComparison.OrdinalIgnoreCase))
             {
@@ -984,7 +1052,7 @@ namespace WinCuaDriver
         }
 
         public object LaunchProcess(string fileName, string? arguments, string? workingDir, bool stripElectron, bool enableAccessibility = false)
-            => Win32Input.LaunchProcess(fileName, arguments, workingDir, stripElectron, enableAccessibility);
+            => Win32Input.LaunchProcess(fileName, arguments, workingDir, stripElectron, enableAccessibility, _guard);
 
         public object EnterGhostMode(IntPtr hwnd, byte alpha = 1, bool clickThrough = true)
         {
@@ -1054,13 +1122,16 @@ namespace WinCuaDriver
             var wins = ListWindows(null, null, includeMinimized: false);
             var (cx, cy, cursorHwnd) = Win32Input.GetCursorScreenAndWindow();
             string clipPreview = "";
-            try
+            if (_guard.Capabilities == null || _guard.Capabilities.CanReadClipboardPreview)
             {
-                var ctxt = Win32Input.ClipboardGetText();
-                if (!string.IsNullOrEmpty(ctxt))
-                    clipPreview = ctxt.Length <= 80 ? ctxt : ctxt.Substring(0, 80) + "...";
+                try
+                {
+                    var ctxt = Win32Input.ClipboardGetText();
+                    if (!string.IsNullOrEmpty(ctxt))
+                        clipPreview = ctxt.Length <= 80 ? ctxt : ctxt.Substring(0, 80) + "...";
+                }
+                catch { }
             }
-            catch { }
 
             return new
             {
@@ -1092,6 +1163,7 @@ namespace WinCuaDriver
         public object FindImageInWindow(IntPtr hwnd, string captureDir, string templatePath, double threshold, int maxMatches, int? rx, int? ry, int? rw, int? rh)
         {
             _guard.EnsureAuthorized(hwnd, isWrite: false);
+            _guard.Capabilities?.EnsureFileReadAllowed(templatePath);
             var sw = Stopwatch.StartNew();
 
             // L0 Zero-Disk GPU Memory Fast-Path!
@@ -1115,7 +1187,12 @@ namespace WinCuaDriver
             return VisionEngine.FindImageTemplate(shotPath, templatePath, threshold, maxMatches, scaleX, scaleY, cropX, cropY);
         }
 
-        public object CompareWindowFrames(string pathA, string pathB) => VisionEngine.CompareFrames(pathA, pathB);
+        public object CompareWindowFrames(string pathA, string pathB)
+        {
+            _guard.Capabilities?.EnsureFileReadAllowed(pathA);
+            _guard.Capabilities?.EnsureFileReadAllowed(pathB);
+            return VisionEngine.CompareFrames(pathA, pathB);
+        }
 
         /// <summary>
         /// Zero-disk in-memory GPU visual stability wait (<0.3ms diff per frame, 0 PNG writes!).
@@ -1275,10 +1352,10 @@ namespace WinCuaDriver
             List<NodeSnapshot>? nodesToMark = null;
             if (annotate)
             {
-                if (!_windowCaches.TryGetValue(hwnd.ToInt64(), out var cache))
+                if (!TryGetWindowCache(hwnd.ToInt64(), out var cache))
                 {
                     GetTree(hwnd, maxDepth: 6, maxNodes: 250, interactiveOnly: true, budgetMs: 1500);
-                    _windowCaches.TryGetValue(hwnd.ToInt64(), out cache);
+                    TryGetWindowCache(hwnd.ToInt64(), out cache);
                 }
                 if (cache != null)
                 {
@@ -1377,6 +1454,10 @@ namespace WinCuaDriver
             var tagId = hwnd != IntPtr.Zero ? hwnd.ToInt64().ToString() : "mon";
             var filePath = System.IO.Path.Combine(captureDir, $"win_{tagId}_{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}.{ext}");
             System.IO.File.WriteAllBytes(filePath, bytes);
+            if (System.Threading.Interlocked.Increment(ref _captureWriteCounter) % 8 == 0)
+            {
+                Win32Input.PruneOldCaptures(captureDir, keep: 80, maxBytes: 30L * 1024 * 1024);
+            }
 
             return new
             {
@@ -1633,12 +1714,15 @@ namespace WinCuaDriver
 
         private (IUIAutomationElement? el, NodeSnapshot snap) ResolveCachedNode(IntPtr hwnd, int nodeId)
         {
-            if (!_windowCaches.TryGetValue(hwnd.ToInt64(), out var cache))
-                throw new CuaException("TREE_NOT_CAPTURED", $"No cached UIA tree for window {hwnd.ToInt64()}. Call win.tree() or win.inspectDialog() first.");
-            if (!cache.SnapshotMap.TryGetValue(nodeId, out var snap))
-                throw new CuaException("NODE_NOT_FOUND", $"Node #{nodeId} not found in cached tree for window {hwnd.ToInt64()}.");
-            cache.Elements.TryGetValue(nodeId, out var el);
-            return (el, snap);
+            lock (_cacheLock)
+            {
+                if (!_windowCaches.TryGetValue(hwnd.ToInt64(), out var cache))
+                    throw new CuaException("TREE_NOT_CAPTURED", $"No cached UIA tree for window {hwnd.ToInt64()}. Call win.tree() or win.inspectDialog() first.");
+                if (!cache.SnapshotMap.TryGetValue(nodeId, out var snap))
+                    throw new CuaException("NODE_NOT_FOUND", $"Node #{nodeId} not found in cached tree for window {hwnd.ToInt64()}.");
+                cache.Elements.TryGetValue(nodeId, out var el);
+                return (el, snap);
+            }
         }
 
         private static IntPtr ResolveNodeTargetHwnd(IntPtr rootHwnd, NodeSnapshot snap)

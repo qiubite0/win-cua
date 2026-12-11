@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -10,8 +10,11 @@ const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
 const STATE_DIR = path.join(PLUGIN_ROOT, "state");
 const DRIVER_EXE = path.join(PLUGIN_ROOT, "driver", "bin", "Release", "net9.0-windows", "WinCuaDriver.exe");
+const UIA_DLL = path.join(PLUGIN_ROOT, "driver", "lib", "Interop.UIAutomationClient.dll");
 const MCP_SERVER = path.join(PLUGIN_ROOT, "server", "mcp-server.mjs");
-const PIPE_PATH = "\\\\.\\pipe\\WinCuaDaemon_v2";
+const PIPE_PATH = process.env.WINCUA_PIPE_NAME
+  ? (process.env.WINCUA_PIPE_NAME.startsWith("\\\\.\\pipe\\") ? process.env.WINCUA_PIPE_NAME : `\\\\.\\pipe\\${process.env.WINCUA_PIPE_NAME}`)
+  : "\\\\.\\pipe\\WinCuaDaemon_v2";
 
 function connectPipe(timeoutMs = 700) {
   return new Promise((resolve, reject) => {
@@ -23,10 +26,10 @@ function connectPipe(timeoutMs = 700) {
   });
 }
 
-function spawnDaemon() {
+function spawnDaemon(extraArgs = []) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(DRIVER_EXE, ["--daemon", STATE_DIR], { detached: true, stdio: "ignore", windowsHide: true, env });
+  const child = spawn(DRIVER_EXE, ["--daemon", STATE_DIR, ...extraArgs], { detached: true, stdio: "ignore", windowsHide: true, env });
   child.unref();
 }
 
@@ -47,7 +50,7 @@ async function rpc(method, params = {}, autoStart = true) {
 
   return new Promise((resolve, reject) => {
     let buf = "";
-    const timer = setTimeout(() => { sock.destroy(); reject(new Error(`RPC ${method} timeout`)); }, 20000);
+    const timer = setTimeout(() => { sock.destroy(); reject(new Error(`RPC ${method} timeout`)); }, 25000);
     sock.setEncoding("utf8");
     sock.on("data", (chunk) => {
       buf += chunk;
@@ -66,6 +69,11 @@ async function rpc(method, params = {}, autoStart = true) {
     sock.on("error", (e) => { clearTimeout(timer); reject(e); });
     sock.write(JSON.stringify({ id: "cli-1", method, params }) + "\n", "utf8");
   });
+}
+
+function readAdminStopKey() {
+  try { return fs.readFileSync(path.join(STATE_DIR, "daemon-admin.key"), "utf8").trim(); }
+  catch { return ""; }
 }
 
 async function runViaMcp(code, agentId = "wincua-cli") {
@@ -96,18 +104,87 @@ async function runViaMcp(code, agentId = "wincua-cli") {
         } catch {}
       }
     });
-    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: agentId, version: "2.0.0" } } }) + "\n");
+    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: agentId, version: "4.5.0" } } }) + "\n");
     proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "cua_run_code", arguments: { code, final: true, agentId } } }) + "\n");
   });
+}
+
+async function runDoctor() {
+  const checks = [];
+  const issues = [];
+  const dotnetRes = spawnSync("dotnet", ["--list-runtimes"], { encoding: "utf8", windowsHide: true });
+  const hasNet9 = dotnetRes.status === 0 && /Microsoft\.WindowsDesktop\.App\s+9\./i.test(dotnetRes.stdout || "");
+  checks.push({ name: "dotnet_9_desktop_runtime", ok: hasNet9 });
+  if (!hasNet9) issues.push("Missing .NET 9 Windows Desktop Runtime");
+
+  checks.push({ name: "node_runtime", ok: Number(process.versions.node.split(".")[0]) >= 18, version: process.version });
+  const hasExe = fs.existsSync(DRIVER_EXE);
+  checks.push({ name: "driver_binary", ok: hasExe, path: DRIVER_EXE });
+  if (!hasExe) issues.push("WinCuaDriver.exe not built; run: dotnet build driver/WinCuaDriver.csproj -c Release");
+
+  const hasUia = fs.existsSync(UIA_DLL);
+  checks.push({ name: "uia3_com_interop", ok: hasUia });
+  if (!hasUia) issues.push("Missing driver/lib/Interop.UIAutomationClient.dll");
+
+  let daemonDoc = null;
+  try {
+    daemonDoc = await rpc("doctor", {}, true);
+    checks.push({ name: "daemon_rpc", ok: true, version: daemonDoc.version, permissionMode: daemonDoc.permission?.mode });
+    if (Array.isArray(daemonDoc.issues)) issues.push(...daemonDoc.issues);
+  } catch (err) {
+    checks.push({ name: "daemon_rpc", ok: false, error: err.message });
+    issues.push(`Daemon unreachable: ${err.message}`);
+  }
+
+  console.log(JSON.stringify({
+    ok: issues.length === 0,
+    cliVersion: "4.5.0",
+    pluginRoot: PLUGIN_ROOT,
+    checks,
+    daemon: daemonDoc,
+    issues
+  }, null, 2));
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
 
 async function main() {
   switch ((cmd || "help").toLowerCase()) {
+    case "doctor":
+      await runDoctor();
+      break;
     case "status":
       console.log(JSON.stringify(await rpc("status"), null, 2));
       break;
+    case "call": {
+      const method = rest[0];
+      if (!method) throw new Error("Usage: wincua call <method> [jsonParams]");
+      const params = rest[1] ? JSON.parse(rest.slice(1).join(" ")) : {};
+      console.log(JSON.stringify(await rpc(method, params), null, 2));
+      break;
+    }
+    case "serve": {
+      const detach = rest.includes("--detach");
+      const passArgs = rest.filter((x) => x !== "--detach");
+      if (detach) {
+        spawnDaemon(passArgs);
+        console.log(JSON.stringify({ ok: true, detached: true, args: passArgs }, null, 2));
+      } else {
+        const env = { ...process.env };
+        delete env.ELECTRON_RUN_AS_NODE;
+        const child = spawn(DRIVER_EXE, ["--daemon", STATE_DIR, ...passArgs], { stdio: "inherit", env });
+        child.on("exit", (code) => process.exit(code ?? 0));
+      }
+      break;
+    }
+    case "gc": {
+      const keepIdx = rest.indexOf("--keep");
+      const mbIdx = rest.indexOf("--max-mb");
+      const keep = keepIdx >= 0 ? Number(rest[keepIdx + 1]) || 80 : 80;
+      const maxMB = mbIdx >= 0 ? Number(rest[mbIdx + 1]) || 30 : 30;
+      console.log(JSON.stringify(await rpc("prune_captures", { keep, maxMB }), null, 2));
+      break;
+    }
     case "windows":
       console.log(JSON.stringify(await rpc("list_windows", { includeMinimized: rest.includes("--all") }), null, 2));
       break;
@@ -131,8 +208,7 @@ async function main() {
         console.error(`Move mouse onto target element... picking in ${delay}ms`);
         await new Promise((r) => setTimeout(r, delay));
       }
-      const res = await rpc("element_at_point", {});
-      console.log(JSON.stringify(res, null, 2));
+      console.log(JSON.stringify(await rpc("element_at_point", {}), null, 2));
       break;
     }
     case "bench": {
@@ -145,11 +221,10 @@ async function main() {
       console.log(JSON.stringify(await rpc("ghost_restore_all"), null, 2));
       break;
     case "studio": {
-      await rpc("ping", {}, true);
-      const info = JSON.parse(fs.readFileSync(path.join(STATE_DIR, "daemon.json"), "utf8"));
-      if (!info.studioUrl) throw new Error("Live Studio URL unavailable (HTTP listener not active).");
-      console.log("Opening WinCUA v4.0 Live Studio:", info.studioUrl);
-      spawn("cmd", ["/c", "start", "", info.studioUrl], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+      const ticketRes = await rpc("mint_studio_ticket", {}, true);
+      if (!ticketRes?.studioUrl) throw new Error("Live Studio URL unavailable (HTTP listener not active).");
+      console.log("Opening WinCUA v4.5 Live Studio (one-time 30s ticket):", ticketRes.studioUrl);
+      spawn("cmd", ["/c", "start", "", ticketRes.studioUrl], { detached: true, stdio: "ignore", windowsHide: true }).unref();
       break;
     }
     case "macro": {
@@ -181,11 +256,11 @@ async function main() {
       if (sub === "start") {
         console.log(JSON.stringify(await rpc("ping", {}, true), null, 2));
       } else if (sub === "stop") {
-        try { console.log(JSON.stringify(await rpc("shutdown", {}, false), null, 2)); }
+        try { console.log(JSON.stringify(await rpc("shutdown", { adminStopKey: readAdminStopKey() }, false), null, 2)); }
         catch { console.log(JSON.stringify({ ok: true, alreadyStopped: true })); }
       } else if (sub === "restart") {
-        try { await rpc("shutdown", {}, false); } catch {}
-        await new Promise((r) => setTimeout(r, 350));
+        try { await rpc("shutdown", { adminStopKey: readAdminStopKey() }, false); } catch {}
+        await new Promise((r) => setTimeout(r, 400));
         console.log(JSON.stringify(await rpc("ping", {}, true), null, 2));
       } else {
         console.log(JSON.stringify(await rpc("status", {}, false), null, 2));
@@ -193,12 +268,16 @@ async function main() {
       break;
     }
     default:
-      console.log(`WinCUA v4.0 CLI — OS-Native Autonomous Windows Desktop Kernel
+      console.log(`WinCUA v4.5 CLI — OS-Native Autonomous Windows Desktop Kernel
 
 Usage:
-  wincua status                    Show daemon health, UIA3, WGC GPU, elevation & queue
+  wincua doctor                    Full environment, UIA3, WGC GPU, security & capture health check
+  wincua call <method> [json]      Direct zero-overhead RPC invocation against WinCuaDaemon
+  wincua serve [--permission-mode standard|bounded|unrestricted] [--manifest <path>] [--approve-manifest] [--detach]
+  wincua gc [--keep 80] [--max-mb 30]  Prune state/captures storage quota immediately
+  wincua status                    Show daemon health, permission mode, UIA3, WGC GPU & queue
   wincua digest                    Compact (<200 token) global desktop digest
-  wincua studio                    Open WinCUA Live Studio (WGC GPU stream + visual picker)
+  wincua studio                    Open XSS-hardened WinCUA Live Studio (one-time ticket auth)
   wincua pick [delayMs]            Inspect UI element under mouse cursor & print selector
   wincua bench <hwnd> [frames]     Benchmark WGC GPU vs PrintWindow FPS on a live window
   wincua ghost-restore             Restore all Ghost Mode invisible windows immediately

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  安全备份并同步接入 WinCUA v2.0 到本机全部多 Agent 生态（Claude Code、Codex、Cursor 模板 + 全局 wincua CLI PATH）。
+  安全备份并同步接入 WinCUA v4.5 到本机全部多 Agent 生态（Claude Code、Codex、Cursor 模板 + 全局 wincua CLI PATH）。
 #>
 $ErrorActionPreference = 'Stop'
 

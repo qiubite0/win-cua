@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -16,7 +17,9 @@ const PLUGIN_ROOT = path.resolve(__dirname, "..");
 const STATE_DIR = path.join(PLUGIN_ROOT, "state");
 const DRIVER_EXE = path.join(PLUGIN_ROOT, "driver", "bin", "Release", "net9.0-windows", "WinCuaDriver.exe");
 const DRIVER_DLL = path.join(PLUGIN_ROOT, "driver", "bin", "Release", "net9.0-windows", "WinCuaDriver.dll");
-const PIPE_PATH = "\\\\.\\pipe\\WinCuaDaemon_v2";
+const PIPE_PATH = process.env.WINCUA_PIPE_NAME
+  ? (process.env.WINCUA_PIPE_NAME.startsWith("\\\\.\\pipe\\") ? process.env.WINCUA_PIPE_NAME : `\\\\.\\pipe\\${process.env.WINCUA_PIPE_NAME}`)
+  : "\\\\.\\pipe\\WinCuaDaemon_v2";
 
 fs.mkdirSync(STATE_DIR, { recursive: true });
 
@@ -171,6 +174,15 @@ class DaemonPipeBridge {
   }
 
   async call(method, params = {}, timeoutMs = 25000) {
+    const batchCtx = activeBatchStorage.getStore();
+    if (batchCtx && method !== "end_batch" && method !== "begin_batch") {
+      if (batchCtx.expired) {
+        throw new CuaError("BATCH_EXPIRED", `Refused ghost call '${method}' after batch ended or timed out.`);
+      }
+      if (batchCtx.batchToken && params && typeof params === "object") {
+        params = { ...params, _batchToken: batchCtx.batchToken };
+      }
+    }
     await this.ensureConnected();
     const id = String(this.nextId++);
     const payload = JSON.stringify({ id, method, params }) + "\n";
@@ -201,6 +213,7 @@ class DaemonPipeBridge {
   }
 }
 
+const activeBatchStorage = new AsyncLocalStorage();
 const driver = new DaemonPipeBridge();
 const ocr = new OcrBridge();
 const com = new ComBridge();
@@ -826,10 +839,50 @@ function createWindowHandle(hwnd, attachedImages) {
   return handle;
 }
 
-function buildCuaApi(attachedImages, controlFlags) {
+let cachedPerm = null;
+let cachedPermAt = 0;
+
+async function fetchPermissionSummary(force = false) {
+  const now = Date.now();
+  if (!force && cachedPerm && now - cachedPermAt < 1500) return cachedPerm;
+  try {
+    const st = await driver.call("status", {}, 5000);
+    cachedPerm = st?.permission || { mode: "standard", allowRunCode: true, allowCom: true };
+    cachedPermAt = now;
+    return cachedPerm;
+  } catch {
+    return cachedPerm || { mode: "standard", allowRunCode: true, allowCom: true };
+  }
+}
+
+function isImageMagicBytes(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return false;
+  // PNG
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
+  // JPEG
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  // GIF
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return true;
+  // BMP
+  if (buf[0] === 0x42 && buf[1] === 0x4d) return true;
+  // WEBP (RIFF....WEBP)
+  if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+      buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) return true;
+  return false;
+}
+
+function isPathUnderRoot(targetPath, rootDir) {
+  try {
+    const fullTarget = path.resolve(targetPath).toLowerCase();
+    const fullRoot = path.resolve(rootDir).toLowerCase();
+    return fullTarget === fullRoot || fullTarget.startsWith(fullRoot.endsWith(path.sep) ? fullRoot : fullRoot + path.sep);
+  } catch { return false; }
+}
+
+function buildCuaApi(attachedImages, controlFlags, rpcDriver = driver, perm = null) {
   const api = {
-    listApps: () => driver.call("list_apps", {}),
-    monitors: () => driver.call("list_monitors", {}),
+    listApps: () => rpcDriver.call("list_apps", {}),
+    monitors: () => rpcDriver.call("list_monitors", {}),
 
     async listWindows(filter) {
       if (typeof filter === "string") {
@@ -893,11 +946,16 @@ function buildCuaApi(attachedImages, controlFlags) {
       return res;
     },
 
-    studioUrl() {
+    async studioUrl() {
       try {
-        const info = JSON.parse(fs.readFileSync(path.join(STATE_DIR, "daemon.json"), "utf8"));
-        return info.studioUrl || null;
-      } catch { return null; }
+        const res = await rpcDriver.call("mint_studio_ticket", {});
+        return res?.studioUrl || null;
+      } catch {
+        try {
+          const info = JSON.parse(fs.readFileSync(path.join(STATE_DIR, "daemon.json"), "utf8"));
+          return info.studioUrl || null;
+        } catch { return null; }
+      }
     },
 
     workspace: {
@@ -985,12 +1043,23 @@ function buildCuaApi(attachedImages, controlFlags) {
 
     attachImage(pathOrBase64) {
       if (typeof pathOrBase64 !== "string" || !pathOrBase64.trim()) return false;
-      if (fs.existsSync(pathOrBase64)) {
-        const b64 = fs.readFileSync(pathOrBase64).toString("base64");
-        attachedImages.push({ mimeType: "image/png", data: b64, path: pathOrBase64 });
+      const trimmed = pathOrBase64.trim();
+      if (fs.existsSync(trimmed)) {
+        if (perm?.mode === "bounded") {
+          const roots = [path.join(STATE_DIR, "captures"), ...(Array.isArray(perm.fileReadRoots) ? perm.fileReadRoots : [])];
+          if (!roots.some((r) => isPathUnderRoot(trimmed, r))) {
+            throw new CuaError("PERMISSION_DENIED_BOUNDED", `attachImage path '${trimmed}' is outside bounded file_roots.read.`);
+          }
+        }
+        const rawBuf = fs.readFileSync(trimmed);
+        if (!isImageMagicBytes(rawBuf)) {
+          throw new CuaError("INVALID_IMAGE", `File '${trimmed}' is not a valid image (PNG/JPEG/GIF/BMP/WEBP).`);
+        }
+        const mimeType = rawBuf[0] === 0xff ? "image/jpeg" : rawBuf[0] === 0x52 ? "image/webp" : "image/png";
+        attachedImages.push({ mimeType, data: rawBuf.toString("base64"), path: trimmed });
         return true;
       }
-      attachedImages.push({ mimeType: "image/png", data: pathOrBase64.trim() });
+      attachedImages.push({ mimeType: "image/png", data: trimmed });
       return true;
     },
 
@@ -1150,8 +1219,21 @@ function buildCuaApi(attachedImages, controlFlags) {
     }
   };
 
-  api.com = buildComApi(com);
+  const rawCom = buildComApi(com);
+  api.com = (perm?.mode === "bounded" && !perm?.allowCom)
+    ? new Proxy({}, {
+        get() {
+          return new Proxy({}, {
+            get() {
+              return () => { throw new CuaError("PERMISSION_DENIED_BOUNDED", "COM automation is disabled under bounded manifest (allow.com=false)."); };
+            }
+          });
+        }
+      })
+    : rawCom;
   api.apps = buildAppAdapters(api);
+  api.runSteps = (steps, opts = {}) => rpcDriver.call("run_steps", { steps, ...opts }, 120000);
+  api.doctor = () => rpcDriver.call("doctor", {});
   return api;
 }
 
@@ -1165,6 +1247,24 @@ async function runCodeTool(args) {
   if (!code.trim()) {
     throw new CuaError("INVALID_ARGUMENT", "Parameter 'code' must be a non-empty JavaScript string.");
   }
+
+  const perm = await fetchPermissionSummary(true);
+  if (perm?.mode === "bounded" && !perm?.allowRunCode) {
+    return {
+      isError: true,
+      content: [{
+        type: "text",
+        text: safeSerialize({
+          ok: false,
+          error: {
+            code: "PERMISSION_DENIED_BOUNDED",
+            message: "cua_run_code is disabled in bounded permission mode (node:vm is not a security boundary). Use cua_run_steps instead."
+          }
+        })
+      }]
+    };
+  }
+
   const timeoutMs = Math.max(1000, Math.min(Number(args?.timeoutMs) || 30000, 120000));
   const targetHwnd = args?.targetHwnd ? Number(args.targetHwnd) : 0;
   const controlFlags = { explicitFinal: Boolean(args?.final) };
@@ -1176,13 +1276,19 @@ async function runCodeTool(args) {
   const attachedImages = [];
   let batchBegun = false;
   let batchOk = false;
+  const batchCtx = { expired: false, batchToken: "" };
 
   try {
     // Shared WinCuaDaemon FIFO queue: multiple agents queue smoothly instead of colliding with BUSY_CONCURRENT!
-    await driver.call("begin_batch", { hwnd: targetHwnd, agentId, queueWaitMs: Math.min(90000, timeoutMs + 30000) }, timeoutMs + 35000);
+    const beginRes = await driver.call(
+      "begin_batch",
+      { hwnd: targetHwnd, agentId, queueWaitMs: Math.min(90000, timeoutMs + 30000), leaseTtlMs: timeoutMs + 15000 },
+      timeoutMs + 35000
+    );
     batchBegun = true;
+    batchCtx.batchToken = beginRes?.batchToken || "";
 
-    const cua = buildCuaApi(attachedImages, controlFlags);
+    const cua = buildCuaApi(attachedImages, controlFlags, driver, perm);
     const sandbox = {
       cua,
       state: replState,
@@ -1201,15 +1307,19 @@ async function runCodeTool(args) {
     const wrapped = `(async () => {\n${code}\n})()`;
     const script = new vm.Script(wrapped, { filename: "cua_run_code.js" });
 
-    const execPromise = script.runInContext(ctx, { timeout: 5000 });
+    const execPromise = activeBatchStorage.run(batchCtx, () => script.runInContext(ctx, { timeout: 5000 }));
     const result = await Promise.race([
       execPromise,
       new Promise((_, reject) =>
-        setTimeout(() => reject(new CuaError("BATCH_TIMEOUT", `cua_run_code exceeded timeout of ${timeoutMs}ms.`)), timeoutMs)
+        setTimeout(() => {
+          batchCtx.expired = true;
+          reject(new CuaError("BATCH_TIMEOUT", `cua_run_code exceeded timeout of ${timeoutMs}ms.`));
+        }, timeoutMs)
       )
     ]);
 
     batchOk = true;
+    batchCtx.expired = true;
     let endInfo = null;
     if (batchBegun) {
       batchBegun = false;
@@ -1244,6 +1354,7 @@ async function runCodeTool(args) {
     }
     return { content };
   } catch (err) {
+    batchCtx.expired = true;
     const elapsedMs = Math.round(performance.now() - started);
     const payload = {
       ok: false,
@@ -1261,6 +1372,7 @@ async function runCodeTool(args) {
       content: [{ type: "text", text: safeSerialize(payload) }]
     };
   } finally {
+    batchCtx.expired = true;
     if (batchBegun) {
       try {
         await driver.call("end_batch", { success: batchOk, elapsedMs: Math.round(performance.now() - started), final: true }, 5000);
@@ -1269,17 +1381,36 @@ async function runCodeTool(args) {
   }
 }
 
+async function runStepsTool(args) {
+  const steps = Array.isArray(args?.steps) ? args.steps : null;
+  if (!steps || !steps.length) {
+    throw new CuaError("INVALID_ARGUMENT", "Parameter 'steps' must be a non-empty array of step objects.");
+  }
+  const res = await driver.call(
+    "run_steps",
+    {
+      steps,
+      targetHwnd: args?.targetHwnd ? Number(args.targetHwnd) : 0,
+      stopOnError: args?.stopOnError !== false,
+      final: args?.final !== false,
+      agentId: (typeof args?.agentId === "string" && args.agentId.trim()) ? args.agentId.trim() : detectedAgentId
+    },
+    Math.max(5000, Math.min(Number(args?.timeoutMs) || 60000, 180000))
+  );
+  return { content: [{ type: "text", text: safeSerialize(res) }] };
+}
+
 const TOOLS = [
   {
     name: "cua_get_api_reference",
     description:
-      "Return the complete WinCUA v2.0 JavaScript API reference (Ultimate Mode, multi-agent shared daemon, UIA patterns, offline Chinese OCR, template image matching, COM zero-mouse Excel/CAD/Word lane, multi-monitor layout, and 8 app adapters).",
+      "Return the complete WinCUA v4.0 JavaScript API reference (WGC GPU capture, Ghost Mode, DialogAutoPilot, DangerGuard, UIA 3.0, offline OCR, COM zero-mouse lane, and 8 app adapters).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
     name: "cua_run_code",
     description:
-      "Execute a multi-step async JavaScript batch script against Windows desktop apps via the shared WinCUA v2.0 Daemon (`cua` API + persistent `state`). Supports Ultimate Mode (immune to user mouse until user clicks HUD Stop), FIFO multi-agent queuing, offline OCR, image matching, COM zero-mouse automation, and 8 desktop app adapters.",
+      "Execute a multi-step async JavaScript batch script against Windows desktop apps via WinCUA v4.0 Daemon (`cua` API + persistent `state`). Supports Ultimate Mode, WGC GPU capture, DialogAutoPilot, DangerGuard, UIA 3.0, offline OCR, COM automation, and 8 app adapters.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1295,13 +1426,35 @@ const TOOLS = [
     }
   },
   {
+    name: "cua_run_steps",
+    description:
+      "Execute a declarative, zero-VM batch of desktop actions (find_window, get_window_state, click, set_value, type_text, send_keys, click_dialog_button, wait_visual_stable, screenshot, sleep) directly inside WinCuaDaemon v4.5. Required under bounded capability manifest mode.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        steps: {
+          type: "array",
+          description: "Ordered list of declarative step objects, each with 'op' (e.g. 'find_window', 'click', 'set_value', 'get_window_state', 'sleep') and parameters.",
+          items: { type: "object" }
+        },
+        targetHwnd: { type: "integer", description: "Optional initial target window handle." },
+        stopOnError: { type: "boolean", description: "Stop on first failing step (default true)." },
+        final: { type: "boolean", description: "Fade HUD on completion (default true)." },
+        timeoutMs: { type: "integer", description: "Overall execution timeout in ms." },
+        agentId: { type: "string", description: "Optional agent label for HUD and virtual cursor." }
+      },
+      required: ["steps"],
+      additionalProperties: false
+    }
+  },
+  {
     name: "cua_reset",
     description: "Reset persistent REPL `state`, clear UIA caches, clear any paused/stopped flags, and release stale batch locks.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
     name: "cua_status",
-    description: "Inspect shared WinCuaDaemon v2.0 health, Ultimate Mode state, admin elevation (`isElevated`), multi-agent queue status, monitors, and optionally visible windows.",
+    description: "Inspect shared WinCuaDaemon v4.0 health, Ultimate Mode state, admin elevation (`isElevated`), multi-agent queue status, monitors, and optionally visible windows.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1334,6 +1487,9 @@ async function handleToolCall(name, args) {
 
       case "cua_run_code":
         return runCodeTool(args || {});
+
+      case "cua_run_steps":
+        return runStepsTool(args || {});
 
       case "cua_reset": {
         replState = Object.create(null);
@@ -1410,7 +1566,7 @@ async function handleRpc(req) {
           result: {
             protocolVersion: clientVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: "win-cua", version: "2.0.0" }
+            serverInfo: { name: "win-cua", version: "4.5.0" }
           }
         });
       }

@@ -1,0 +1,39 @@
+{
+  "name": "readonly-audit",
+  "expires_after": "2h",
+  "idle_timeout": "15m",
+  "allow": {
+    "tools": [
+      "list_apps",
+      "list_windows",
+      "window_info",
+      "get_tree",
+      "get_window_state",
+      "find_nodes",
+      "get_text",
+      "inspect_dialog",
+      "find_dialogs",
+      "screenshot",
+      "desktop_digest",
+      "element_at_point",
+      "list_monitors",
+      "run_steps"
+    ],
+    "com": false,
+    "danger_force": false,
+    "run_code": false
+  },
+  "resources": {
+    "apps": [
+      { "process": "*", "launch": false, "terminate": false, "windows": "readonly" }
+    ],
+    "desktop": {
+      "display": false,
+      "clipboard": false
+    },
+    "file_roots": {
+      "read": [],
+      "write": []
+    }
+  }
+}

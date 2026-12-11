@@ -992,10 +992,11 @@ namespace WinCuaDriver
             };
         }
 
-        public static object LaunchProcess(string fileName, string? arguments, string? workingDir, bool stripElectronRunAsNode = true, bool enableAccessibility = false)
+        public static object LaunchProcess(string fileName, string? arguments, string? workingDir, bool stripElectronRunAsNode = true, bool enableAccessibility = false, SafetyGuard? guard = null)
         {
             if (string.IsNullOrWhiteSpace(fileName))
                 throw new CuaException("INVALID_ARGUMENT", "fileName is required.");
+            guard?.EnsureLaunchAllowed(fileName.Trim());
             var finalArgs = arguments ?? string.Empty;
             if (enableAccessibility && !finalArgs.Contains("--force-renderer-accessibility", StringComparison.OrdinalIgnoreCase))
             {
@@ -1202,20 +1203,29 @@ namespace WinCuaDriver
             {
                 using var p = System.Diagnostics.Process.GetProcessById(pid.Value);
                 var norm = SafetyGuard.NormalizeProcessName(p.ProcessName);
-                if (guard.IsProcessBlocked(norm))
-                    throw new CuaException("BLOCKED_PROCESS", $"Refusing to kill blocked process '{norm}'.");
+                string? exePath = null;
+                try { exePath = p.MainModule?.FileName; } catch { }
+                guard.EnsureKillAllowed(norm, exePath);
                 p.Kill(entireProcessTree: false);
                 killed = 1;
             }
             else if (!string.IsNullOrWhiteSpace(processName))
             {
                 var norm = SafetyGuard.NormalizeProcessName(processName);
-                if (guard.IsProcessBlocked(norm))
-                    throw new CuaException("BLOCKED_PROCESS", $"Refusing to kill blocked process '{norm}'.");
+                guard.EnsureKillAllowed(norm, null);
                 var shortName = Path.GetFileNameWithoutExtension(norm);
                 foreach (var p in System.Diagnostics.Process.GetProcessesByName(shortName))
                 {
-                    try { p.Kill(entireProcessTree: false); killed++; } catch { }
+                    try
+                    {
+                        string? exePath = null;
+                        try { exePath = p.MainModule?.FileName; } catch { }
+                        guard.EnsureKillAllowed(norm, exePath);
+                        p.Kill(entireProcessTree: false);
+                        killed++;
+                    }
+                    catch (CuaException) { throw; }
+                    catch { }
                     finally { p.Dispose(); }
                 }
             }
@@ -1585,20 +1595,62 @@ namespace WinCuaDriver
             }
         }
 
-        private static void PruneOldCaptures(string dir, int keep)
+        public static (int deleted, int remaining, long remainingBytes) PruneOldCaptures(string dir, int keep = 80, long maxBytes = 30L * 1024 * 1024)
+        {
+            int deleted = 0;
+            int remaining = 0;
+            long remainingBytes = 0;
+            try
+            {
+                if (!Directory.Exists(dir)) return (0, 0, 0);
+                var di = new DirectoryInfo(dir);
+                var files = di.GetFiles("win_*.*")
+                    .Where(f => f.Extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+                                f.Extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                                f.Extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(f => f.LastWriteTimeUtc)
+                    .ToList();
+
+                long accBytes = 0;
+                int kept = 0;
+                foreach (var f in files)
+                {
+                    long len = 0;
+                    try { len = f.Length; } catch { }
+                    bool overCount = kept >= Math.Max(1, keep);
+                    bool overBytes = maxBytes > 0 && kept > 0 && (accBytes + len) > maxBytes;
+                    if (overCount || overBytes)
+                    {
+                        try { f.Delete(); deleted++; } catch { }
+                    }
+                    else
+                    {
+                        kept++;
+                        accBytes += len;
+                    }
+                }
+                remaining = kept;
+                remainingBytes = accBytes;
+            }
+            catch { }
+            return (deleted, remaining, remainingBytes);
+        }
+
+        public static (int count, long totalBytes) GetCaptureStats(string dir)
         {
             try
             {
-                var files = new DirectoryInfo(dir).GetFiles("win_*.png")
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .Skip(keep)
-                    .ToList();
+                if (!Directory.Exists(dir)) return (0, 0);
+                var di = new DirectoryInfo(dir);
+                var files = di.GetFiles("win_*.*");
+                long total = 0;
                 foreach (var f in files)
                 {
-                    try { f.Delete(); } catch { }
+                    try { total += f.Length; } catch { }
                 }
+                return (files.Length, total);
             }
-            catch { }
+            catch { return (0, 0); }
         }
 
         private static INPUT MakeKeyInput(ushort vk, uint flags)

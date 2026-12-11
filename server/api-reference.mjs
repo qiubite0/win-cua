@@ -1,19 +1,20 @@
-export const CUA_API_REFERENCE = `# WinCUA v4.0.0 API Reference — OS-Native Autonomous Desktop Kernel
+export const CUA_API_REFERENCE = `# WinCUA v4.5.0 API Reference — OS-Native Autonomous Desktop Kernel
 
-\`cua_run_code\` executes async JavaScript against the shared **WinCuaDaemon_v2** (Named Pipe + Loopback HTTP \`127.0.0.1:17892\` + Live Studio \`/studio\` + MJPEG GPU \`/stream\`). Zero npm / zero NuGet dependencies.
+\`cua_run_code\` (standard/unrestricted) and \`cua_run_steps\` (all modes including immutable \`bounded\` manifests) execute against the shared **WinCuaDaemon_v2** (Named Pipe + Loopback HTTP \`127.0.0.1:17892\` with \`X-WinCua-Session\` leases + XSS-hardened Live Studio \`/studio\` + MJPEG GPU \`/stream\`). Zero npm / zero NuGet dependencies.
 
-## 8 Core Pillars (v4.0)
-1. **Native WGC + D3D11 GPU 60-120 FPS Zero-Occlusion Capture**: Per-HWND DWM GPU surface capture (works even when 100% covered or in Ghost Mode!), zero-disk in-memory \`waitVisualStable\` / \`waitVisualChange\` / \`findImage\`, fast JPEG screenshots, plus \`cua.captureMonitor(idx)\`.
-2. **Zero-VM Single-Screen Ghost Mode (\`win.enterGhostMode()\`)**: Makes target window invisible (\`alpha=1\`) & click-through while WGC GPU + UIA3/Win32 keep controlling it; auto-restored on exit or panic stop.
-3. **Kernel \`SetWinEventHook\` Push + Zero-LLM \`DialogAutoPilot\`**: \`0-16ms\` local popup dismissal with audit log + 4 presets (\`revitSafe\`, \`installerNext\`, \`officeSafe\`, \`browserNoise\`).
-4. **Control-Level \`DangerGuard\`**: Blocks destructive buttons (permanent delete, format, payment, shutdown) in \`<0.05ms\` unless \`{ force: true }\` is passed.
-5. **Four-Mode Self-Healing Actions (\`win.smartClick\` / \`win.smartFill\`)**: UIA3 → Chromium/Electron \`WM_GETOBJECT\` wake → 2x OCR → post-click WGC GPU visual verify + auto physical upgrade.
-6. **Desktop Event Triggers (\`cua.triggers\`)**: Window, native clipboard (\`AddClipboardFormatListener\`), and WGC visual region reactive watchers.
-7. **0-Token Deterministic Macros (\`cua.macro\`) + Element Picker (\`cua.elementAtPoint\` / \`wincua pick\`)**: Save validated workflows with \`{{var}}\` variables and replay with 0 LLM tokens.
-8. **Built-in Live Studio (\`wincua studio\` / \`cua.studioUrl()\`)**: Real-time WGC MJPEG stream, click-to-pick selectors, Ghost restore, and live AutoPilot audit view.
+## Core Pillars (v4.5)
+1. **Native WGC + D3D11 GPU 60-120 FPS Zero-Occlusion Capture**: Per-HWND DWM GPU surface capture (works even when 100% covered or in Ghost Mode!), zero-disk in-memory \`waitVisualStable\` / \`waitVisualChange\` / \`findImage\`, auto-pruned capture quota, plus \`cua.captureMonitor(idx)\`.
+2. **Zero-VM Single-Screen Ghost Mode + Capture-Excluded Virtual Cursor**: \`win.enterGhostMode()\` makes target windows invisible (\`alpha=1\`) & click-through; independent \`<45 KB\` synthetic virtual cursor + Aurora HUD use \`WDA_EXCLUDEFROMCAPTURE\` so screenshots/OCR stay 100% clean.
+3. **Immutable Bounded Capability Manifests + JSONL Audit**: Start with \`wincua serve --permission-mode bounded --manifest <json|yaml> --approve-manifest\` to enforce startup-locked tool/app/desktop/file ceilings, \`expires_after\`/\`idle_timeout\`, and \`state/audit.jsonl\`. Automatically locks out \`node:vm\` (\`cua_run_code\`) in favor of declarative \`cua_run_steps\`.
+4. **Kernel \`SetWinEventHook\` Push + Zero-LLM \`DialogAutoPilot\`**: \`0-16ms\` local popup dismissal with audit log + 4 presets (\`revitSafe\`, \`installerNext\`, \`officeSafe\`, \`browserNoise\`).
+5. **Control + Coordinate + AutoPilot \`DangerGuard\`**: Blocks destructive buttons (permanent delete, format, payment, shutdown) across UIA nodes, coordinate clicks, and AutoPilot actions.
+6. **Zero-Dependency Python & TypeScript SDKs + \`wincua doctor/call/gc\`**: \`sdk/python/wincua\` (\`WinCuaClient\` / \`AsyncWinCuaClient\`) and \`sdk/ts\` (\`@wincua/sdk\`) with HTTP session leases, watchdog recovery, and atomic \`runSteps()\`.
+7. **Timeout-Safe Execution**: Per-batch \`batchToken\` + \`AsyncLocalStorage\` abort immediately rejects orphaned async calls after \`BATCH_TIMEOUT\`.
+8. **XSS-Hardened Live Studio (\`wincua studio\` / \`cua.studioUrl()\`)**: One-time 30s ticket auth → \`HttpOnly; SameSite=Strict\` session cookie, zero raw Bearer tokens in URLs or \`daemon.json\`.
 
 ## \`cua\` Top-Level API
-- **Global Observe**: \`desktopDigest()\`, \`status()\`, \`monitors()\`, \`listApps()\`, \`listWindows(filter?)\`, \`findWindow(filter)\`, \`getWindow(hwnd)\`, \`elementAtPoint(x?, y?)\`, \`captureMonitor(index, { format="jpeg", attach? })\`, \`studioUrl()\`
+- **Global Observe**: \`desktopDigest()\`, \`status()\`, \`doctor()\`, \`monitors()\`, \`listApps()\`, \`listWindows(filter?)\`, \`findWindow(filter)\`, \`getWindow(hwnd)\`, \`elementAtPoint(x?, y?)\`, \`captureMonitor(index, { format="jpeg", attach? })\`, \`studioUrl()\`
+- **Declarative Batch**: \`runSteps(steps, { targetHwnd?, stopOnError?, final? })\`
 - **AutoPilot & Triggers**:
   - \`cua.autopilot.arm(rules, opts?)\` / \`armPreset("revitSafe"|"installerNext"|"officeSafe"|"browserNoise")\` / \`disarm(id?)\` / \`status()\` / \`history(clear?)\`
   - \`cua.triggers.add({ kind: "window"|"clipboard"|"visual", ... })\` / \`remove(id?)\` / \`list()\` / \`events(clear?)\`

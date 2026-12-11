@@ -46,6 +46,12 @@ namespace WinCuaDriver
         private readonly HashSet<string> _sessionAllowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private SafetyPolicy _policy = new SafetyPolicy();
         private OverlayHud? _hud;
+        public CapabilityEnforcer? Capabilities { get; private set; }
+
+        public void AttachCapabilities(CapabilityEnforcer cap)
+        {
+            Capabilities = cap;
+        }
 
         // Human intervention & HUD pause/stop controls
         private volatile bool _humanInterrupted;
@@ -209,6 +215,8 @@ namespace WinCuaDriver
             bool persist,
             bool? dangerGuardEnabled = null)
         {
+            if (Capabilities?.IsBounded == true)
+                throw new CuaException("PERMISSION_DENIED_BOUNDED", "Policy cannot be modified at runtime under bounded permission mode.");
             lock (_lock)
             {
                 if (requireAuthForWrite.HasValue) _policy.RequireAuthForWrite = requireAuthForWrite.Value;
@@ -272,12 +280,15 @@ namespace WinCuaDriver
                 persistentAllowed = _policy.AllowedProcesses.OrderBy(x => x).ToArray(),
                 sessionAllowed = _sessionAllowed.OrderBy(x => x).ToArray(),
                 blockedProcesses = _policy.BlockedProcesses.OrderBy(x => x).ToArray(),
-                policyPath = _policyPath
+                policyPath = _policyPath,
+                permission = Capabilities?.GetSummary()
             };
         }
 
         public object Authorize(string processName, string scope, bool allow)
         {
+            if (Capabilities?.IsBounded == true)
+                throw new CuaException("PERMISSION_DENIED_BOUNDED", "Authorization cannot be modified at runtime under bounded permission mode.");
             var norm = NormalizeProcessName(processName);
             if (string.IsNullOrEmpty(norm))
                 throw new CuaException("INVALID_ARGUMENT", "processName is required.");
@@ -357,14 +368,20 @@ namespace WinCuaDriver
         /// </summary>
         public void EnsureNotDangerousAction(string? controlName, string? windowTitle, bool force)
         {
-            if (force || !DangerGuardEnabled || string.IsNullOrWhiteSpace(controlName)) return;
+            if (!DangerGuardEnabled || string.IsNullOrWhiteSpace(controlName)) return;
+            bool effectiveForce = force && (Capabilities == null || Capabilities.CanUseDangerForce);
+            if (effectiveForce) return;
             var cleaned = controlName.Trim();
             if (DangerSemanticRegex.IsMatch(cleaned))
             {
+                Capabilities?.WriteAudit(_activeAgentId, "danger_guard", false, "DANGER_ACTION_BLOCKED", cleaned, windowTitle);
+                var hint = (Capabilities != null && !Capabilities.CanUseDangerForce)
+                    ? "Bounded manifest prohibits { force: true } bypass on destructive buttons."
+                    : "Pass { force: true } to confirm this high-risk action.";
                 throw new CuaException(
                     "DANGER_ACTION_BLOCKED",
-                    $"DangerGuard blocked destructive button '{cleaned}' in window '{windowTitle ?? ""}'. Re-invoke with {{ force: true }} after explicit user confirmation.",
-                    new { button = cleaned, windowTitle = windowTitle ?? "", hint = "Pass { force: true } to confirm this high-risk action." });
+                    $"DangerGuard blocked destructive button '{cleaned}' in window '{windowTitle ?? ""}'. {hint}",
+                    new { button = cleaned, windowTitle = windowTitle ?? "", hint });
             }
         }
 
@@ -388,10 +405,34 @@ namespace WinCuaDriver
         {
             EnsureScreenUnlockedIfConfigured();
             var procName = GetProcessNameForWindow(hwnd);
+            var exePath = GetProcessPathForWindow(hwnd);
             if (IsProcessBlocked(procName))
                 throw new CuaException("BLOCKED_PROCESS", $"Process '{procName}' is listed in blockedProcesses.");
+            Capabilities?.EnsureAppWindowAllowed(procName, exePath, isWrite, _activeAgentId);
             if (isWrite && !IsProcessAuthorizedForWrite(procName))
                 throw new CuaException("AUTH_REQUIRED", $"Write operation on '{procName}' requires authorization. Call cua_authorize(processName='{procName}') first.", new { processName = procName, hwnd = hwnd.ToInt64() });
+        }
+
+        public void EnsureLaunchAllowed(string fileName)
+        {
+            EnsureScreenUnlockedIfConfigured();
+            var norm = NormalizeProcessName(fileName);
+            if (IsProcessBlocked(norm))
+                throw new CuaException("BLOCKED_PROCESS", $"Refusing to launch blocked process '{norm}'.");
+            Capabilities?.EnsureAppLaunchAllowed(fileName, _activeAgentId);
+            if (!IsProcessAuthorizedForWrite(norm))
+                throw new CuaException("AUTH_REQUIRED", $"Launching '{norm}' requires write authorization.");
+        }
+
+        public void EnsureKillAllowed(string processName, string? exePath = null)
+        {
+            EnsureScreenUnlockedIfConfigured();
+            var norm = NormalizeProcessName(processName);
+            if (IsProcessBlocked(norm))
+                throw new CuaException("BLOCKED_PROCESS", $"Refusing to kill blocked process '{norm}'.");
+            Capabilities?.EnsureAppTerminateAllowed(norm, exePath, _activeAgentId);
+            if (!IsProcessAuthorizedForWrite(norm))
+                throw new CuaException("AUTH_REQUIRED", $"Terminating '{norm}' requires write authorization.");
         }
 
         public void BeginBatch(IntPtr targetHwnd, string? agentId = null)
@@ -698,28 +739,40 @@ namespace WinCuaDriver
             return (false, null);
         }
 
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, (string Name, long ExpireTick)> _pidNameCache = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, (string Name, string? ExePath, long ExpireTick)> _pidNameCache = new();
 
         public static string GetProcessNameForWindow(IntPtr hwnd)
         {
-            if (hwnd == IntPtr.Zero) return string.Empty;
+            return ResolveProcessIdentityForWindow(hwnd).Name;
+        }
+
+        public static string? GetProcessPathForWindow(IntPtr hwnd)
+        {
+            return ResolveProcessIdentityForWindow(hwnd).ExePath;
+        }
+
+        private static (string Name, string? ExePath) ResolveProcessIdentityForWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return (string.Empty, null);
             GetWindowThreadProcessId(hwnd, out var pid);
-            if (pid == 0) return string.Empty;
+            if (pid == 0) return (string.Empty, null);
             long now = Environment.TickCount64;
             if (_pidNameCache.TryGetValue(pid, out var cached) && now < cached.ExpireTick)
             {
-                return cached.Name;
+                return (cached.Name, cached.ExePath);
             }
             string resolved;
+            string? exePath = null;
             try
             {
                 using var proc = Process.GetProcessById((int)pid);
                 resolved = NormalizeProcessName(proc.ProcessName);
+                try { exePath = proc.MainModule?.FileName; } catch { }
             }
             catch { resolved = $"pid-{pid}.exe"; }
             if (_pidNameCache.Count > 256) _pidNameCache.Clear();
-            _pidNameCache[pid] = (resolved, now + 5000);
-            return resolved;
+            _pidNameCache[pid] = (resolved, exePath, now + 5000);
+            return (resolved, exePath);
         }
 
         public static IntPtr GetRootWindow(IntPtr hwnd)

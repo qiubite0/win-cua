@@ -7,19 +7,22 @@
       ],
       "tools": {
         "cua_get_api_reference": {
-          "eager": true
+          "eager": false
         },
         "cua_run_code": {
           "eager": true
         },
+        "cua_run_steps": {
+          "eager": false
+        },
         "cua_reset": {
-          "eager": true
+          "eager": false
         },
         "cua_status": {
-          "eager": true
+          "eager": false
         },
         "cua_authorize": {
-          "eager": true
+          "eager": false
         }
       }
     }

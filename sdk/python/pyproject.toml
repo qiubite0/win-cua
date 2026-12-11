@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wincua"
+version = "4.5.0"
+description = "Zero-dependency Python SDK for WinCUA v4.5 OS-Native Windows Desktop Kernel"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["wincua*"]
