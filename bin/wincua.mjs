@@ -138,7 +138,7 @@ async function runDoctor() {
 
   console.log(JSON.stringify({
     ok: issues.length === 0,
-    cliVersion: "4.5.0",
+    cliVersion: "5.0.0",
     pluginRoot: PLUGIN_ROOT,
     checks,
     daemon: daemonDoc,
@@ -223,8 +223,50 @@ async function main() {
     case "studio": {
       const ticketRes = await rpc("mint_studio_ticket", {}, true);
       if (!ticketRes?.studioUrl) throw new Error("Live Studio URL unavailable (HTTP listener not active).");
-      console.log("Opening WinCUA v4.5 Live Studio (one-time 30s ticket):", ticketRes.studioUrl);
+      console.log("Opening WinCUA v5.0 Live Studio (one-time 30s ticket):", ticketRes.studioUrl);
       spawn("cmd", ["/c", "start", "", ticketRes.studioUrl], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+      break;
+    }
+    case "pip": {
+      const arg = (rest[0] || "status").toLowerCase();
+      if (arg === "off" || arg === "hide") {
+        console.log(JSON.stringify(await rpc("pip_control", { action: "hide" }), null, 2));
+      } else if (arg === "status") {
+        console.log(JSON.stringify(await rpc("pip_control", { action: "status" }), null, 2));
+      } else {
+        const hwnd = Number(arg);
+        if (!hwnd) throw new Error("Usage: wincua pip <hwnd|off|status> [zoom=1..3]");
+        const zoom = rest[1] ? Number(rest[1]) : 1;
+        console.log(JSON.stringify(await rpc("pip_control", { action: "show", hwnd, zoom }), null, 2));
+      }
+      break;
+    }
+    case "oracle": {
+      const sub = (rest[0] || "status").toLowerCase();
+      if (sub === "reset") console.log(JSON.stringify(await rpc("route_oracle_reset"), null, 2));
+      else console.log(JSON.stringify(await rpc("route_oracle_status"), null, 2));
+      break;
+    }
+    case "recipe": {
+      const sub = (rest[0] || "list").toLowerCase();
+      if (sub === "list") {
+        console.log(JSON.stringify(await rpc("recipe_list"), null, 2));
+      } else if (sub === "run") {
+        const id = rest[1];
+        if (!id) throw new Error("Usage: wincua recipe run <id> [k=v ...]");
+        const vars = {};
+        for (const pair of rest.slice(2)) {
+          const eq = pair.indexOf("=");
+          if (eq > 0) vars[pair.slice(0, eq)] = pair.slice(eq + 1);
+        }
+        console.log(JSON.stringify(await rpc("recipe_run", { id, vars }), null, 2));
+      } else if (sub === "delete") {
+        const id = rest[1];
+        if (!id) throw new Error("Usage: wincua recipe delete <id>");
+        console.log(JSON.stringify(await rpc("recipe_delete", { id }), null, 2));
+      } else {
+        throw new Error("Usage: wincua recipe <list|run <id> [k=v...]|delete <id>>");
+      }
       break;
     }
     case "macro": {
@@ -268,7 +310,7 @@ async function main() {
       break;
     }
     default:
-      console.log(`WinCUA v4.5 CLI — OS-Native Autonomous Windows Desktop Kernel
+      console.log(`WinCUA v5.0 CLI — OS-Native Closed-Loop Windows Desktop Kernel
 
 Usage:
   wincua doctor                    Full environment, UIA3, WGC GPU, security & capture health check
@@ -277,6 +319,9 @@ Usage:
   wincua gc [--keep 80] [--max-mb 30]  Prune state/captures storage quota immediately
   wincua status                    Show daemon health, permission mode, UIA3, WGC GPU & queue
   wincua digest                    Compact (<200 token) global desktop digest
+  wincua pip <hwnd|off|status> [zoom]  Native WGC 12 FPS non-activating floating PiP preview (Ghost-capable)
+  wincua oracle [status|reset]     Inspect or reset self-learning RouteOracle route affinity table
+  wincua recipe <list|run <id>|delete <id>>  Manage & replay 0-Token self-healing semantic recipes
   wincua studio                    Open XSS-hardened WinCUA Live Studio (one-time ticket auth)
   wincua pick [delayMs]            Inspect UI element under mouse cursor & print selector
   wincua bench <hwnd> [frames]     Benchmark WGC GPU vs PrintWindow FPS on a live window

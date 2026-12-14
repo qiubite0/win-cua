@@ -10,7 +10,7 @@ namespace WinCuaDriver
 {
     public static class Program
     {
-        public const string Version = "4.5.0";
+        public const string Version = "5.0.0";
 
         private static readonly JsonSerializerOptions JsonOpts = new JsonSerializerOptions
         {
@@ -101,7 +101,7 @@ namespace WinCuaDriver
                 guard.AttachCapabilities(capabilities);
                 using var hud = new OverlayHud(guard.OverlayEnabled);
                 guard.AttachHud(hud);
-                using var uia = new UiaEngine(guard, hud);
+                using var uia = new UiaEngine(guard, hud, stateDir);
 
                 using var daemon = new DaemonServer(
                     stateDir,
@@ -123,11 +123,12 @@ namespace WinCuaDriver
             stdioGuard.AttachCapabilities(capabilities);
             using var stdioHud = new OverlayHud(stdioGuard.OverlayEnabled);
             stdioGuard.AttachHud(stdioHud);
-            using var stdioUia = new UiaEngine(stdioGuard, stdioHud);
+            using var stdioUia = new UiaEngine(stdioGuard, stdioHud, stateDir);
 
             string? line;
             while ((line = Console.ReadLine()) != null)
             {
+                line = line.TrimStart('\uFEFF');
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 string reqId = "";
                 try
@@ -285,7 +286,10 @@ namespace WinCuaDriver
                         GetNullableInt(p, "standbyAfterBatchMs"),
                         GetNullableBool(p, "overlayEnabled"),
                         GetBool(p, "persist", true),
-                        GetNullableBool(p, "dangerGuardEnabled"));
+                        GetNullableBool(p, "dangerGuardEnabled"),
+                        GetString(p, "focusPolicy"),
+                        GetString(p, "keyboardPolicy"),
+                        GetString(p, "pointerInputPolicy"));
 
                 case "authorize":
                     return guard.Authorize(
@@ -428,7 +432,9 @@ namespace WinCuaDriver
                         GetBool(p, "includeDialogs", true),
                         GetBool(p, "includeScreenshot", false),
                         GetBool(p, "diffOnly", false),
-                        GetBaseline());
+                        GetBaseline(),
+                        GetBool(p, "forceRefresh", false),
+                        GetBool(p, "roiDiff", false));
 
                 case "inspect_dialog":
                     return uia.InspectDialog(
@@ -488,14 +494,28 @@ namespace WinCuaDriver
                         GetString(p, "button") ?? "left",
                         GetInt(p, "clicks", 1),
                         GetString(p, "mode") ?? "auto",
-                        GetBool(p, "force", false));
+                        GetBool(p, "force", false),
+                        GetString(p, "targetHandle"),
+                        GetString(p, "observationId"),
+                        GetBool(p, "allowRebind", true),
+                        GetBool(p, "verifyEffect", false),
+                        GetBool(p, "selfHeal", false),
+                        GetInt(p, "settleMs", 0),
+                        GetBool(p, "returnDiff", false),
+                        captureDir);
 
                 case "set_value":
                     return uia.SetValue(
                         GetHwnd(p, "hwnd", required: true),
                         GetInt(p, "nodeId", -1),
                         GetString(p, "text") ?? "",
-                        GetBool(p, "verify", true));
+                        GetBool(p, "verify", true),
+                        GetString(p, "targetHandle"),
+                        GetString(p, "observationId"),
+                        GetBool(p, "allowRebind", true),
+                        GetInt(p, "settleMs", 0),
+                        GetBool(p, "returnDiff", false),
+                        captureDir);
 
                 case "type_text":
                     return uia.TypeText(
@@ -503,7 +523,28 @@ namespace WinCuaDriver
                         GetNullableInt(p, "nodeId"),
                         GetString(p, "text") ?? "",
                         GetBool(p, "clearFirst", false),
-                        GetString(p, "mode") ?? "auto");
+                        GetString(p, "mode") ?? "auto",
+                        GetString(p, "targetHandle"),
+                        GetString(p, "observationId"),
+                        GetBool(p, "allowRebind", true),
+                        GetInt(p, "settleMs", 0),
+                        GetBool(p, "returnDiff", false),
+                        captureDir);
+
+                case "act":
+                    return uia.ActSemantic(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetString(p, "op") ?? "click",
+                        GetString(p, "role"),
+                        GetString(p, "name"),
+                        GetString(p, "automationId"),
+                        GetString(p, "text"),
+                        GetString(p, "keys"),
+                        GetBool(p, "verifyEffect", true),
+                        GetBool(p, "selfHeal", true),
+                        GetInt(p, "settleMs", 80),
+                        GetBool(p, "returnDiff", true),
+                        captureDir);
 
                 case "get_text":
                     return uia.GetText(
@@ -541,7 +582,67 @@ namespace WinCuaDriver
                         GetBool(p, "annotate", false),
                         GetString(p, "format") ?? "png",
                         GetInt(p, "quality", 82),
-                        GetBool(p, "useGpu", true));
+                        GetBool(p, "useGpu", true),
+                        GetBool(p, "roiDiff", false));
+
+                case "pip_control":
+                {
+                    var action = (GetString(p, "action") ?? "status").Trim().ToLowerInvariant();
+                    if (action == "show")
+                        return uia.Hud.ShowPip(GetHwnd(p, "hwnd", required: true), GetString(p, "title"), GetNullableInt(p, "zoom"), GetBool(p, "force", true));
+                    if (action == "hide" || action == "off")
+                        return uia.Hud.HidePip();
+                    return uia.Hud.GetPipStatus();
+                }
+
+                case "route_oracle_status":
+                    return uia.Oracle.GetStats();
+
+                case "route_oracle_reset":
+                    return uia.Oracle.Reset();
+
+                case "recipe_record_start":
+                    return uia.Recipes.StartRecording(GetString(p, "id") ?? "", GetString(p, "description"), GetString(p, "process"));
+
+                case "recipe_record_stop":
+                    return uia.Recipes.StopRecording(GetBool(p, "save", true));
+
+                case "recipe_list":
+                    return uia.Recipes.ListRecipes();
+
+                case "recipe_get":
+                    return uia.Recipes.GetRecipe(GetString(p, "id") ?? "");
+
+                case "recipe_delete":
+                    return uia.Recipes.DeleteRecipe(GetString(p, "id") ?? "");
+
+                case "recipe_save":
+                {
+                    var steps = new List<SemanticRecipeStep>();
+                    if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("steps", out var stArr) && stArr.ValueKind == JsonValueKind.Array)
+                    {
+                        steps = JsonSerializer.Deserialize<List<SemanticRecipeStep>>(stArr.GetRawText(), JsonOpts) ?? new List<SemanticRecipeStep>();
+                    }
+                    return uia.Recipes.SaveRecipe(GetString(p, "id") ?? "", GetString(p, "description") ?? "", GetString(p, "process"), steps);
+                }
+
+                case "recipe_run":
+                {
+                    Dictionary<string, string>? vars = null;
+                    if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("vars", out var vEl) && vEl.ValueKind == JsonValueKind.Object)
+                    {
+                        vars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var kv in vEl.EnumerateObject())
+                            vars[kv.Name] = kv.Value.ValueKind == JsonValueKind.String ? (kv.Value.GetString() ?? "") : kv.Value.ToString();
+                    }
+                    return uia.Recipes.RunRecipe(
+                        GetString(p, "id") ?? "",
+                        GetHwnd(p, "hwnd", required: false),
+                        vars,
+                        uia,
+                        captureDir,
+                        GetBool(p, "surgicalScreenshotOnFail", true));
+                }
 
                 case "capture_monitor":
                     return uia.CaptureMonitor(

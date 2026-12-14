@@ -286,10 +286,12 @@ function createWindowHandle(hwnd, attachedImages) {
         budgetMs: opts.budgetMs ?? 1500,
         includeDialogs: opts.includeDialogs !== false,
         includeScreenshot: includeShot,
-        diffOnly: Boolean(opts.diffOnly)
+        diffOnly: Boolean(opts.diffOnly),
+        forceRefresh: Boolean(opts.forceRefresh),
+        roiDiff: Boolean(opts.roiDiff)
       });
       if (includeShot && res?.screenshot?.base64) {
-        attachedImages.push({ mimeType: "image/png", data: res.screenshot.base64, path: res.screenshot.path });
+        attachedImages.push({ mimeType: res.screenshot.mimeType || "image/jpeg", data: res.screenshot.base64, path: res.screenshot.path });
         const { base64, ...meta } = res.screenshot;
         res.screenshot = meta;
       }
@@ -368,15 +370,40 @@ function createWindowHandle(hwnd, attachedImages) {
         button: opts.button ?? "left",
         clicks: opts.clicks ?? 1,
         mode: opts.mode ?? "auto",
-        force: Boolean(opts.force)
+        force: Boolean(opts.force),
+        targetHandle: opts.targetHandle ?? null,
+        observationId: opts.observationId ?? null,
+        allowRebind: opts.allowRebind !== false,
+        verifyEffect: Boolean(opts.verifyEffect),
+        selfHeal: Boolean(opts.selfHeal),
+        settleMs: typeof opts.settleMs === "number" ? opts.settleMs : 0,
+        returnDiff: Boolean(opts.returnDiff)
       };
-      if (target && typeof target === "object" && typeof target.x === "number" && typeof target.y === "number" && target.id === undefined) {
+      if (typeof target === "string" && target.startsWith("th_")) {
+        params.targetHandle = target;
+      } else if (target && typeof target === "object" && typeof target.x === "number" && typeof target.y === "number" && target.id === undefined) {
         params.x = Math.round(target.x);
         params.y = Math.round(target.y);
-      } else {
+      } else if (target !== null && target !== undefined) {
         params.nodeId = await resolveTargetNodeId(target);
       }
       return driver.call("click", params);
+    },
+
+    act(opts = {}) {
+      return driver.call("act", {
+        hwnd: numHwnd,
+        op: opts.op ?? "click",
+        role: opts.role ?? null,
+        name: opts.name ?? null,
+        automationId: opts.automationId ?? null,
+        text: opts.text ?? null,
+        keys: opts.keys ?? null,
+        verifyEffect: opts.verifyEffect !== false,
+        selfHeal: opts.selfHeal !== false,
+        settleMs: typeof opts.settleMs === "number" ? opts.settleMs : 80,
+        returnDiff: opts.returnDiff !== false
+      });
     },
 
     /**
@@ -571,12 +598,19 @@ function createWindowHandle(hwnd, attachedImages) {
     },
 
     async setValue(node, text, opts = {}) {
-      return driver.call("set_value", {
+      const params = {
         hwnd: numHwnd,
-        nodeId: await resolveTargetNodeId(node),
         text: String(text ?? ""),
-        verify: opts.verify !== false
-      });
+        verify: opts.verify !== false,
+        targetHandle: opts.targetHandle ?? null,
+        observationId: opts.observationId ?? null,
+        allowRebind: opts.allowRebind !== false,
+        settleMs: typeof opts.settleMs === "number" ? opts.settleMs : 0,
+        returnDiff: Boolean(opts.returnDiff)
+      };
+      if (typeof node === "string" && node.startsWith("th_")) params.targetHandle = node;
+      else params.nodeId = await resolveTargetNodeId(node);
+      return driver.call("set_value", params);
     },
 
     async type(node, text, opts = {}) {
@@ -584,9 +618,15 @@ function createWindowHandle(hwnd, attachedImages) {
         hwnd: numHwnd,
         text: String(text ?? ""),
         clearFirst: Boolean(opts.clearFirst),
-        mode: opts.mode ?? "auto"
+        mode: opts.mode ?? "auto",
+        targetHandle: opts.targetHandle ?? null,
+        observationId: opts.observationId ?? null,
+        allowRebind: opts.allowRebind !== false,
+        settleMs: typeof opts.settleMs === "number" ? opts.settleMs : 0,
+        returnDiff: Boolean(opts.returnDiff)
       };
-      if (node !== null && node !== undefined) params.nodeId = await resolveTargetNodeId(node);
+      if (typeof node === "string" && node.startsWith("th_")) params.targetHandle = node;
+      else if (node !== null && node !== undefined) params.nodeId = await resolveTargetNodeId(node);
       return driver.call("type_text", params);
     },
 
@@ -631,7 +671,8 @@ function createWindowHandle(hwnd, attachedImages) {
         annotate,
         format: opts.format ?? "png",
         quality: typeof opts.quality === "number" ? opts.quality : 82,
-        useGpu: opts.useGpu !== false
+        useGpu: opts.useGpu !== false,
+        roiDiff: Boolean(opts.roiDiff)
       });
       if (attach && res.base64) {
         attachedImages.push({ mimeType: res.mimeType || "image/png", data: res.base64, path: res.path });
@@ -923,6 +964,9 @@ function buildCuaApi(attachedImages, controlFlags, rpcDriver = driver, perm = nu
         standbyAfterBatchMs: opts.standbyAfterBatchMs ?? null,
         overlayEnabled: opts.overlayEnabled ?? null,
         dangerGuardEnabled: opts.dangerGuardEnabled ?? null,
+        focusPolicy: opts.focusPolicy ?? null,
+        keyboardPolicy: opts.keyboardPolicy ?? null,
+        pointerInputPolicy: opts.pointerInputPolicy ?? null,
         persist: opts.persist !== false
       }),
 
@@ -1209,6 +1253,27 @@ function buildCuaApi(attachedImages, controlFlags, rpcDriver = driver, perm = nu
         }
         return { ok: true, name: doc.name, stepsExecuted: results.length, results };
       }
+    },
+
+    pip: {
+      show: (hwnd, opts = {}) => driver.call("pip_control", { action: "show", hwnd: Number(hwnd), title: opts.title ?? null, zoom: opts.zoom ?? 1, force: opts.force !== false }),
+      hide: () => driver.call("pip_control", { action: "hide" }),
+      status: () => driver.call("pip_control", { action: "status" })
+    },
+
+    oracle: {
+      status: () => driver.call("route_oracle_status", {}),
+      reset: () => driver.call("route_oracle_reset", {})
+    },
+
+    recipe: {
+      startRecording: (id, description = "", process = null) => driver.call("recipe_record_start", { id, description, process }),
+      stopRecording: (save = true) => driver.call("recipe_record_stop", { save: Boolean(save) }),
+      save: (id, steps, opts = {}) => driver.call("recipe_save", { id, steps, description: opts.description ?? "", process: opts.process ?? null }),
+      list: () => driver.call("recipe_list", {}),
+      get: (id) => driver.call("recipe_get", { id }),
+      delete: (id) => driver.call("recipe_delete", { id }),
+      run: (id, vars = {}, opts = {}) => driver.call("recipe_run", { id, vars, hwnd: opts.hwnd ?? null, surgicalScreenshotOnFail: opts.surgicalScreenshotOnFail !== false }, 90000)
     },
 
     async reloadDriver() {

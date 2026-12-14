@@ -353,6 +353,45 @@ class WinCuaClient:
     def restore_all_ghost_windows(self) -> Dict[str, Any]:
         return self.call("ghost_restore_all")
 
+    def pip_show(self, hwnd: int, *, title: Optional[str] = None, zoom: int = 1) -> Dict[str, Any]:
+        return self.call("pip_control", {"action": "show", "hwnd": hwnd, "title": title, "zoom": zoom})
+
+    def pip_hide(self) -> Dict[str, Any]:
+        return self.call("pip_control", {"action": "hide"})
+
+    def pip_status(self) -> Dict[str, Any]:
+        return self.call("pip_control", {"action": "status"})
+
+    def oracle_status(self) -> Dict[str, Any]:
+        return self.call("route_oracle_status")
+
+    def oracle_reset(self) -> Dict[str, Any]:
+        return self.call("route_oracle_reset")
+
+    def recipe_start(self, recipe_id: str, description: str = "", process: Optional[str] = None) -> Dict[str, Any]:
+        return self.call("recipe_record_start", {"id": recipe_id, "description": description, "process": process})
+
+    def recipe_stop(self, save: bool = True) -> Dict[str, Any]:
+        return self.call("recipe_record_stop", {"save": save})
+
+    def recipe_list(self) -> Dict[str, Any]:
+        return self.call("recipe_list")
+
+    def recipe_run(self, recipe_id: str, vars: Optional[Dict[str, str]] = None, *, hwnd: Optional[int] = None) -> Dict[str, Any]:
+        return self.call("recipe_run", {"id": recipe_id, "vars": vars or {}, "hwnd": hwnd}, timeout_sec=90.0)
+
+    def recipe_delete(self, recipe_id: str) -> Dict[str, Any]:
+        return self.call("recipe_delete", {"id": recipe_id})
+
+    def act(self, hwnd: int, *, op: str = "click", role: Optional[str] = None, name: Optional[str] = None,
+            automation_id: Optional[str] = None, text: Optional[str] = None, verify_effect: bool = True,
+            self_heal: bool = True, settle_ms: int = 80, return_diff: bool = True) -> Dict[str, Any]:
+        return self.call("act", {
+            "hwnd": hwnd, "op": op, "role": role, "name": name, "automationId": automation_id,
+            "text": text, "verifyEffect": verify_effect, "selfHeal": self_heal,
+            "settleMs": settle_ms, "returnDiff": return_diff,
+        })
+
 
 class AsyncWinCuaClient:
     """Asyncio wrapper over WinCuaClient with zero third-party dependencies."""

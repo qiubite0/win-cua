@@ -57,4 +57,15 @@ export class WinCuaClient {
   runSteps(steps: DeclarativeStep[], opts?: { targetHwnd?: number; stopOnError?: boolean; final?: boolean; timeoutMs?: number }): Promise<Record<string, unknown>>;
   pruneCaptures(keep?: number, maxMB?: number): Promise<Record<string, unknown>>;
   restoreAllGhostWindows(): Promise<Record<string, unknown>>;
+  pipShow(hwnd: number, opts?: { title?: string; zoom?: number }): Promise<Record<string, unknown>>;
+  pipHide(): Promise<Record<string, unknown>>;
+  pipStatus(): Promise<Record<string, unknown>>;
+  oracleStatus(): Promise<Record<string, unknown>>;
+  oracleReset(): Promise<Record<string, unknown>>;
+  recipeStart(id: string, description?: string, process?: string | null): Promise<Record<string, unknown>>;
+  recipeStop(save?: boolean): Promise<Record<string, unknown>>;
+  recipeList(): Promise<Record<string, unknown>>;
+  recipeRun(id: string, vars?: Record<string, string>, opts?: { hwnd?: number | null }): Promise<Record<string, unknown>>;
+  recipeDelete(id: string): Promise<Record<string, unknown>>;
+  act(hwnd: number, opts?: { op?: string; role?: string; name?: string; automationId?: string; text?: string; verifyEffect?: boolean; selfHeal?: boolean; settleMs?: number; returnDiff?: boolean }): Promise<Record<string, unknown>>;
 }

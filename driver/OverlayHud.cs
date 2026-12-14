@@ -47,6 +47,7 @@ namespace WinCuaDriver
         private AuroraGlowForm? _glowForm;
         private AuroraIslandForm? _islandForm;
         private VirtualCursorSpriteForm? _cursorForm;
+        private PiPMirrorForm? _pipForm;
         private NotifyIcon? _trayIcon;
         private Mutex? _trayMutex;
         private bool _ownsTrayMutex;
@@ -60,6 +61,7 @@ namespace WinCuaDriver
         public event Action<string>? YieldModeChangedFromTray;
         public event Action<bool>? LockScreenPolicyChangedFromTray;
         public Func<HudPolicySnapshot>? GetPolicySnapshot;
+        public Func<IntPtr, GpuFrame?>? CapturePipFrame;
 
         public OverlayHud(bool enabled)
         {
@@ -88,6 +90,7 @@ namespace WinCuaDriver
                     _glowForm = new AuroraGlowForm();
                     _islandForm = new AuroraIslandForm();
                     _cursorForm = new VirtualCursorSpriteForm();
+                    _pipForm = new PiPMirrorForm(() => CapturePipFrame);
                     _islandForm.PauseClicked += () => UserPauseRequested?.Invoke();
                     _islandForm.ResumeClicked += () => UserResumeRequested?.Invoke();
                     _islandForm.StopClicked += () => UserStopRequested?.Invoke();
@@ -97,9 +100,11 @@ namespace WinCuaDriver
                     var hGlow = _glowForm.Handle;
                     var hIsland = _islandForm.Handle;
                     var hCursor = _cursorForm.Handle;
+                    var hPip = _pipForm.Handle;
                     ExcludeFromCapture(hGlow);
                     ExcludeFromCapture(hIsland);
                     ExcludeFromCapture(hCursor);
+                    ExcludeFromCapture(hPip);
                     _islandForm.RegisterPanicHotkey();
 
                     InitSingleInstanceTrayIcon();
@@ -131,7 +136,7 @@ namespace WinCuaDriver
                 if (!_ownsTrayMutex) return;
 
                 var menu = new ContextMenuStrip();
-                var header = new ToolStripMenuItem("WinCUA v4.5 · OS 原生自治内核") { Enabled = false };
+                var header = new ToolStripMenuItem("WinCUA v5.0 · OS 闭环自治内核") { Enabled = false };
                 var miGlow = new ToolStripMenuItem("彩色流光 HUD 与操作留痕") { CheckOnClick = false };
                 var miUltimate = new ToolStripMenuItem("⚡ 终极模式（鼠标不打断，仅点终止才停）");
                 var miSoft = new ToolStripMenuItem("人手让路：柔和软暂停 (2.5s 自动继续)");
@@ -345,6 +350,29 @@ namespace WinCuaDriver
             });
         }
 
+        public object ShowPip(IntPtr hwnd, string? title = null, int? zoom = null, bool forceOverrideCooldown = true)
+        {
+            if (hwnd == IntPtr.Zero || !Win32Input.IsWindow(hwnd))
+                throw new CuaException("WINDOW_NOT_FOUND", $"PiP target window {hwnd.ToInt64()} does not exist.");
+            string resolvedTitle = string.IsNullOrWhiteSpace(title) ? Win32Input.GetWindowTitleFast(hwnd) : title;
+            int z = zoom.HasValue ? Math.Clamp(zoom.Value, 1, 3) : 1;
+            RunOnUi(() => _pipForm?.AttachAndShow(hwnd, resolvedTitle, z, forceOverrideCooldown));
+            return new { ok = true, active = true, hwnd = hwnd.ToInt64(), title = resolvedTitle, zoom = z };
+        }
+
+        public object HidePip()
+        {
+            RunOnUi(() => _pipForm?.HideManual(applyCooldown: false));
+            return new { ok = true, active = false };
+        }
+
+        public object GetPipStatus()
+        {
+            if (_pipForm == null)
+                return new { ok = true, active = false, hwnd = 0L, zoom = 1, fps = 0 };
+            return _pipForm.GetStatusSnapshot();
+        }
+
         private static string FormatStatus(string windowTitle, string actionText)
         {
             var shortTitle = string.IsNullOrWhiteSpace(windowTitle) ? "" :
@@ -376,6 +404,7 @@ namespace WinCuaDriver
                         catch { }
                         _islandForm?.UnregisterPanicHotkey();
                         _cursorForm?.Close();
+                        _pipForm?.Close();
                         _glowForm?.Close();
                         _islandForm?.Close();
                         Application.ExitThread();
@@ -1212,15 +1241,25 @@ namespace WinCuaDriver
         // =========================================================================
         private sealed class VirtualCursorSpriteForm : Form
         {
-            private readonly System.Windows.Forms.Timer _fadeTimer;
-            private int _x;
-            private int _y;
+            private readonly System.Windows.Forms.Timer _animTimer;
+            private float _curX;
+            private float _curY;
+            private float _startX;
+            private float _startY;
+            private int _targetX;
+            private int _targetY;
+            private long _moveStartTick;
+            private int _moveDurationMs;
+            private bool _hasOrigin;
             private string _agent = "agent";
             private Color _accent = Color.FromArgb(56, 189, 248);
             private long _shownTick;
             private long _fadeStartTick;
             private int _fadeDurationMs = 360;
             private bool _active;
+
+            private const double CursorSpeedPxPerSec = 1600.0;
+            private const double CursorAccelPxPerSec2 = 6000.0;
 
             public VirtualCursorSpriteForm()
             {
@@ -1229,8 +1268,8 @@ namespace WinCuaDriver
                 TopMost = true;
                 StartPosition = FormStartPosition.Manual;
                 Bounds = new Rectangle(-32000, -32000, 1, 1);
-                _fadeTimer = new System.Windows.Forms.Timer { Interval = 33 };
-                _fadeTimer.Tick += (_, _) => OnTick();
+                _animTimer = new System.Windows.Forms.Timer { Interval = 16 }; // ~60 FPS trapezoidal motion
+                _animTimer.Tick += (_, _) => OnTick();
             }
 
             protected override bool ShowWithoutActivation => true;
@@ -1252,13 +1291,54 @@ namespace WinCuaDriver
                 base.WndProc(ref m);
             }
 
+            private static int ComputeTrapezoidalDurationMs(double distance)
+            {
+                if (distance < 4.0) return 0;
+                double accelDist = (CursorSpeedPxPerSec * CursorSpeedPxPerSec) / CursorAccelPxPerSec2;
+                double rawSec = distance <= accelDist
+                    ? 2.0 * Math.Sqrt(distance / CursorAccelPxPerSec2)
+                    : (2.0 * CursorSpeedPxPerSec / CursorAccelPxPerSec2) + ((distance - accelDist) / CursorSpeedPxPerSec);
+                return Math.Clamp((int)Math.Round(rawSec * 1000.0), 48, 360);
+            }
+
+            private static double SmoothTrapezoid(double t)
+            {
+                if (t <= 0) return 0;
+                if (t >= 1) return 1;
+                // Smooth cubic-quintic ease-in-out approximating physical acceleration/deceleration
+                return t < 0.5
+                    ? 4.0 * t * t * t
+                    : 1.0 - Math.Pow(-2.0 * t + 2.0, 3.0) / 2.0;
+            }
+
             public void ShowAt(int screenX, int screenY, string agentLabel, Color accent)
             {
-                _x = screenX;
-                _y = screenY;
+                long now = Environment.TickCount64;
+                if (_hasOrigin && _active)
+                {
+                    _startX = _curX;
+                    _startY = _curY;
+                }
+                else
+                {
+                    _startX = screenX;
+                    _startY = screenY;
+                    _curX = screenX;
+                    _curY = screenY;
+                    _hasOrigin = true;
+                }
+
+                _targetX = screenX;
+                _targetY = screenY;
+                double dx = _targetX - _startX;
+                double dy = _targetY - _startY;
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                _moveDurationMs = ComputeTrapezoidalDurationMs(dist);
+                _moveStartTick = now;
+
                 _agent = string.IsNullOrWhiteSpace(agentLabel) ? "agent" : (agentLabel.Length > 14 ? agentLabel.Substring(0, 14) : agentLabel);
                 _accent = accent;
-                _shownTick = Environment.TickCount64;
+                _shownTick = now;
                 _fadeStartTick = 0;
                 _active = true;
                 if (!Visible)
@@ -1266,8 +1346,8 @@ namespace WinCuaDriver
                     ShowWindow(Handle, SW_SHOWNOACTIVATE);
                     SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
-                if (!_fadeTimer.Enabled) _fadeTimer.Start();
-                RenderSprite(1.0f);
+                if (!_animTimer.Enabled) _animTimer.Start();
+                RenderSprite(1.0f, 0.0f);
             }
 
             public void StartFadeOut(int durationMs)
@@ -1280,16 +1360,44 @@ namespace WinCuaDriver
             public void HideImmediate()
             {
                 _active = false;
+                _hasOrigin = false;
                 _fadeStartTick = 0;
-                _fadeTimer.Stop();
+                _animTimer.Stop();
                 if (Visible) ShowWindow(Handle, SW_HIDE);
             }
 
             private void OnTick()
             {
-                if (!_active) { _fadeTimer.Stop(); return; }
+                if (!_active) { _animTimer.Stop(); return; }
                 long now = Environment.TickCount64;
-                if (_fadeStartTick == 0 && now - _shownTick > 1600)
+                bool moving = false;
+                if (_moveDurationMs > 0)
+                {
+                    double rawT = (now - _moveStartTick) / (double)_moveDurationMs;
+                    if (rawT < 1.0)
+                    {
+                        double frac = SmoothTrapezoid(rawT);
+                        _curX = (float)(_startX + (_targetX - _startX) * frac);
+                        _curY = (float)(_startY + (_targetY - _startY) * frac);
+                        moving = true;
+                    }
+                    else
+                    {
+                        _curX = _targetX;
+                        _curY = _targetY;
+                        _moveDurationMs = 0;
+                    }
+                }
+
+                // Pulse ripple for 260ms after arriving at target
+                float pulse = 0f;
+                long sinceArrive = now - (_moveStartTick + _moveDurationMs);
+                if (!moving && sinceArrive >= 0 && sinceArrive <= 260)
+                {
+                    pulse = sinceArrive / 260f;
+                }
+
+                if (_fadeStartTick == 0 && now - _shownTick > 1650)
                 {
                     _fadeStartTick = now;
                     _fadeDurationMs = 360;
@@ -1298,16 +1406,22 @@ namespace WinCuaDriver
                 {
                     float t = (now - _fadeStartTick) / (float)_fadeDurationMs;
                     if (t >= 1.0f) { HideImmediate(); return; }
-                    RenderSprite((1f - t) * (1f - t));
+                    RenderSprite((1f - t) * (1f - t), 0f);
+                }
+                else if (moving || pulse > 0f)
+                {
+                    RenderSprite(1.0f, pulse);
                 }
             }
 
-            private void RenderSprite(float alpha)
+            private void RenderSprite(float alpha, float pulse)
             {
-                float scale = GetDpiScaleForPoint(_x, _y);
-                int w = Math.Clamp((int)Math.Round(176 * scale), 140, 360);
-                int h = Math.Clamp((int)Math.Round(56 * scale), 44, 120);
-                int tipOff = (int)Math.Round(6 * scale);
+                int ix = (int)Math.Round(_curX);
+                int iy = (int)Math.Round(_curY);
+                float scale = GetDpiScaleForPoint(ix, iy);
+                int w = Math.Clamp((int)Math.Round(184 * scale), 144, 380);
+                int h = Math.Clamp((int)Math.Round(64 * scale), 48, 130);
+                int tipOff = (int)Math.Round(14 * scale);
 
                 using var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
                 using (var g = Graphics.FromImage(bmp))
@@ -1315,6 +1429,15 @@ namespace WinCuaDriver
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                     g.Clear(Color.Transparent);
+
+                    // Subtle causal arrival pulse ring centered on cursor tip
+                    if (pulse > 0.01f && pulse < 0.99f)
+                    {
+                        float rPulse = (4f + 10f * pulse) * scale;
+                        int pAlpha = (int)((1f - pulse) * 190 * alpha);
+                        using var pPen = new Pen(Color.FromArgb(Math.Clamp(pAlpha, 0, 255), _accent), Math.Max(1.4f, 1.8f * scale));
+                        g.DrawEllipse(pPen, tipOff - rPulse, tipOff - rPulse, rPulse * 2f, rPulse * 2f);
+                    }
 
                     // Crisp synthetic pointer polygon anchored at (tipOff, tipOff)
                     var pts = new[]
@@ -1354,7 +1477,282 @@ namespace WinCuaDriver
                     }
                 }
 
-                ApplyLayeredBitmap(Handle, bmp, _x - tipOff, _y - tipOff);
+                ApplyLayeredBitmap(Handle, bmp, ix - tipOff, iy - tipOff);
+            }
+        }
+
+        // =========================================================================
+        // 4) Native WGC 12 FPS Non-Activating Floating PiP Mirror Window
+        //    - Mirrors live background / Ghost-mode invisible window directly from GPU RAM (zero disk)
+        //    - TopMost + WS_EX_NOACTIVATE (never steals focus) + WDA_EXCLUDEFROMCAPTURE
+        //    - Draggable, double-click toggles 1x/2x/3x zoom, close button has 5s cooldown, auto-hide 60s idle
+        // =========================================================================
+        private sealed class PiPMirrorForm : Form
+        {
+            private readonly Func<Func<IntPtr, GpuFrame?>?> _frameProviderGetter;
+            private readonly System.Windows.Forms.Timer _refreshTimer;
+            private IntPtr _targetHwnd;
+            private string _title = string.Empty;
+            private int _zoom = 1;
+            private long _cooldownUntilTick;
+            private long _lastFrameTick;
+            private int _framesRendered;
+            private Bitmap? _latestBmp;
+            private bool _dragging;
+            private Point _dragStartScreen;
+            private Point _dragStartLoc;
+            private Rectangle _closeRect;
+            private bool _hovering;
+
+            public PiPMirrorForm(Func<Func<IntPtr, GpuFrame?>?> frameProviderGetter)
+            {
+                _frameProviderGetter = frameProviderGetter;
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                TopMost = true;
+                DoubleBuffered = true;
+                StartPosition = FormStartPosition.Manual;
+                BackColor = Color.FromArgb(12, 18, 32);
+                Size = new Size(320, 200);
+                var wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+                Location = new Point(wa.Right - 340, wa.Top + 20);
+
+                _refreshTimer = new System.Windows.Forms.Timer { Interval = 83 }; // ~12 FPS
+                _refreshTimer.Tick += (_, _) => OnRefreshTick();
+            }
+
+            protected override bool ShowWithoutActivation => true;
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var cp = base.CreateParams;
+                    cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+                    return cp;
+                }
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WM_MOUSEACTIVATE) { m.Result = (IntPtr)MA_NOACTIVATE; return; }
+                base.WndProc(ref m);
+            }
+
+            public void AttachAndShow(IntPtr hwnd, string title, int zoom, bool forceOverrideCooldown)
+            {
+                long now = Environment.TickCount64;
+                if (!forceOverrideCooldown && now < _cooldownUntilTick) return;
+
+                _targetHwnd = hwnd;
+                _title = string.IsNullOrWhiteSpace(title) ? $"HWND {hwnd.ToInt64()}" : title;
+                _zoom = Math.Clamp(zoom, 1, 3);
+                _lastFrameTick = now;
+                ApplyZoomBounds(keepAnchorRight: true);
+
+                if (!Visible)
+                {
+                    ShowWindow(Handle, SW_SHOWNOACTIVATE);
+                    SetWindowPos(Handle, HWND_TOPMOST, Left, Top, Width, Height, SWP_NOACTIVATE);
+                }
+                if (!_refreshTimer.Enabled) _refreshTimer.Start();
+                OnRefreshTick();
+            }
+
+            public void HideManual(bool applyCooldown)
+            {
+                _refreshTimer.Stop();
+                if (applyCooldown) _cooldownUntilTick = Environment.TickCount64 + 5000;
+                _targetHwnd = IntPtr.Zero;
+                if (Visible) ShowWindow(Handle, SW_HIDE);
+            }
+
+            public object GetStatusSnapshot()
+            {
+                return new
+                {
+                    ok = true,
+                    active = Visible && _targetHwnd != IntPtr.Zero,
+                    hwnd = _targetHwnd.ToInt64(),
+                    title = _title,
+                    zoom = _zoom,
+                    width = Width,
+                    height = Height,
+                    framesRendered = _framesRendered,
+                    cooldownRemainingMs = Math.Max(0, _cooldownUntilTick - Environment.TickCount64)
+                };
+            }
+
+            private void ApplyZoomBounds(bool keepAnchorRight)
+            {
+                int baseW = _zoom switch { 2 => 520, 3 => 760, _ => 320 };
+                double aspect = 10.0 / 16.0;
+                if (_latestBmp != null && _latestBmp.Width > 0 && _latestBmp.Height > 0)
+                    aspect = Math.Clamp((double)_latestBmp.Height / _latestBmp.Width, 0.42, 1.35);
+                int targetH = Math.Clamp((int)Math.Round(baseW * aspect) + 26, 156, 680);
+                int oldRight = Right;
+                Size = new Size(baseW, targetH);
+                if (keepAnchorRight)
+                {
+                    var wa = Screen.FromPoint(Location).WorkingArea;
+                    int nx = Math.Clamp(oldRight - baseW, wa.Left + 8, wa.Right - baseW - 8);
+                    int ny = Math.Clamp(Top, wa.Top + 8, wa.Bottom - targetH - 8);
+                    Location = new Point(nx, ny);
+                }
+            }
+
+            private void OnRefreshTick()
+            {
+                if (_targetHwnd == IntPtr.Zero || !Win32Input.IsWindow(_targetHwnd))
+                {
+                    HideManual(applyCooldown: false);
+                    return;
+                }
+                long now = Environment.TickCount64;
+                if (now - _lastFrameTick > 60_000)
+                {
+                    HideManual(applyCooldown: false);
+                    return;
+                }
+
+                var provider = _frameProviderGetter();
+                if (provider == null) return;
+                try
+                {
+                    var frame = provider(_targetHwnd);
+                    if (frame != null && frame.Width > 0 && frame.Height > 0 && frame.Bgra.Length >= frame.Width * frame.Height * 4)
+                    {
+                        var bmp = new Bitmap(frame.Width, frame.Height, PixelFormat.Format32bppArgb);
+                        var bd = bmp.LockBits(new Rectangle(0, 0, frame.Width, frame.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                        try
+                        {
+                            int rowBytes = frame.Width * 4;
+                            if (bd.Stride == rowBytes)
+                                Marshal.Copy(frame.Bgra, 0, bd.Scan0, rowBytes * frame.Height);
+                            else
+                            {
+                                for (int y = 0; y < frame.Height; y++)
+                                    Marshal.Copy(frame.Bgra, y * rowBytes, IntPtr.Add(bd.Scan0, y * bd.Stride), rowBytes);
+                            }
+                        }
+                        finally { bmp.UnlockBits(bd); }
+
+                        var prev = _latestBmp;
+                        _latestBmp = bmp;
+                        prev?.Dispose();
+                        _framesRendered++;
+                        _lastFrameTick = now;
+                        if (_framesRendered == 1) ApplyZoomBounds(keepAnchorRight: true);
+                        Invalidate();
+                    }
+                }
+                catch { }
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.Clear(Color.FromArgb(10, 16, 28));
+
+                // Top header strip (26px)
+                const int barH = 26;
+                using (var barBg = new SolidBrush(Color.FromArgb(15, 23, 42)))
+                    g.FillRectangle(barBg, 0, 0, Width, barH);
+                using (var dot = new SolidBrush(Color.FromArgb(16, 185, 129)))
+                    g.FillEllipse(dot, 10, 9, 8, 8);
+                using (var font = new Font("Microsoft YaHei UI", 8.0f, FontStyle.Bold))
+                using (var txtBrush = new SolidBrush(Color.FromArgb(226, 232, 240)))
+                {
+                    string header = $"PiP {_zoom}× · {_title}";
+                    if (header.Length > 34) header = header.Substring(0, 34) + "…";
+                    g.DrawString(header, font, txtBrush, 24, 5);
+                }
+
+                // Close button (top-right)
+                _closeRect = new Rectangle(Width - 24, 4, 18, 18);
+                using (var cBg = new SolidBrush(_hovering ? Color.FromArgb(185, 28, 28) : Color.FromArgb(51, 65, 85)))
+                    g.FillEllipse(cBg, _closeRect);
+                using (var xPen = new Pen(Color.White, 1.5f))
+                {
+                    g.DrawLine(xPen, _closeRect.X + 5, _closeRect.Y + 5, _closeRect.Right - 5, _closeRect.Bottom - 5);
+                    g.DrawLine(xPen, _closeRect.Right - 5, _closeRect.Y + 5, _closeRect.X + 5, _closeRect.Bottom - 5);
+                }
+
+                // Live GPU frame preview
+                var body = new Rectangle(1, barH, Math.Max(1, Width - 2), Math.Max(1, Height - barH - 1));
+                if (_latestBmp != null)
+                {
+                    g.DrawImage(_latestBmp, body);
+                }
+                else
+                {
+                    using var waitFont = new Font("Microsoft YaHei UI", 9.0f);
+                    using var muted = new SolidBrush(Color.FromArgb(148, 163, 184));
+                    g.DrawString("WGC GPU 采集中…", waitFont, muted, 16, barH + 16);
+                }
+
+                // Crisp emerald-cyan 1px border
+                using var border = new Pen(Color.FromArgb(16, 185, 129), 1.5f);
+                g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+            }
+
+            protected override void OnMouseEnter(EventArgs e) { _hovering = true; Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { _hovering = false; Invalidate(); base.OnMouseLeave(e); }
+
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    if (_closeRect.Contains(e.Location))
+                    {
+                        HideManual(applyCooldown: true);
+                        return;
+                    }
+                    _dragging = true;
+                    _dragStartScreen = Cursor.Position;
+                    _dragStartLoc = Location;
+                }
+                base.OnMouseDown(e);
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                if (_dragging)
+                {
+                    var cur = Cursor.Position;
+                    Location = new Point(_dragStartLoc.X + (cur.X - _dragStartScreen.X), _dragStartLoc.Y + (cur.Y - _dragStartScreen.Y));
+                }
+                base.OnMouseMove(e);
+            }
+
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
+                _dragging = false;
+                base.OnMouseUp(e);
+            }
+
+            protected override void OnMouseDoubleClick(MouseEventArgs e)
+            {
+                if (!_closeRect.Contains(e.Location))
+                {
+                    _zoom = _zoom >= 3 ? 1 : _zoom + 1;
+                    ApplyZoomBounds(keepAnchorRight: true);
+                    Invalidate();
+                }
+                base.OnMouseDoubleClick(e);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    _refreshTimer.Stop();
+                    _refreshTimer.Dispose();
+                    _latestBmp?.Dispose();
+                }
+                base.Dispose(disposing);
             }
         }
 

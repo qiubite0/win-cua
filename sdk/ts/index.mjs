@@ -175,4 +175,15 @@ export class WinCuaClient {
   }
   pruneCaptures(keep = 80, maxMB = 30) { return this.call("prune_captures", { keep, maxMB }); }
   restoreAllGhostWindows() { return this.call("ghost_restore_all"); }
+  pipShow(hwnd, opts = {}) { return this.call("pip_control", { action: "show", hwnd, title: opts.title ?? null, zoom: opts.zoom ?? 1 }); }
+  pipHide() { return this.call("pip_control", { action: "hide" }); }
+  pipStatus() { return this.call("pip_control", { action: "status" }); }
+  oracleStatus() { return this.call("route_oracle_status"); }
+  oracleReset() { return this.call("route_oracle_reset"); }
+  recipeStart(id, description = "", process = null) { return this.call("recipe_record_start", { id, description, process }); }
+  recipeStop(save = true) { return this.call("recipe_record_stop", { save }); }
+  recipeList() { return this.call("recipe_list"); }
+  recipeRun(id, vars = {}, opts = {}) { return this.call("recipe_run", { id, vars, hwnd: opts.hwnd ?? null }, 90000); }
+  recipeDelete(id) { return this.call("recipe_delete", { id }); }
+  act(hwnd, opts = {}) { return this.call("act", { hwnd, ...opts }); }
 }

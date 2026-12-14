@@ -319,6 +319,10 @@ namespace WinCuaDriver
                 var child = ChildWindowFromPointEx(current, clientPt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT);
                 if (child == IntPtr.Zero || child == current)
                 {
+                    child = ChildWindowFromPointEx(current, clientPt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
+                }
+                if (child == IntPtr.Zero || child == current)
+                {
                     childClientX = clientPt.X;
                     childClientY = clientPt.Y;
                     return current;
@@ -378,10 +382,90 @@ namespace WinCuaDriver
             return true;
         }
 
+        public static bool IsPasswordEditControl(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
+            try
+            {
+                const int GWL_STYLE = -16;
+                const int ES_PASSWORD = 0x0020;
+                int style = GetWindowLongW(hwnd, GWL_STYLE);
+                return (style & ES_PASSWORD) != 0;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Zero-disk in-memory PrintWindow fallback returning a GpuFrame-compatible BGRA buffer
+        /// for headless/RDP/sandbox/legacy Win10 environments where DWM WGC is unavailable.
+        /// </summary>
+        public static GpuFrame? CaptureWindowToBgraFrame(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd) || IsIconic(hwnd)) return null;
+            if (!GetWindowRect(hwnd, out var r)) return null;
+            int w = r.Right - r.Left;
+            int h = r.Bottom - r.Top;
+            if (w <= 0 || h <= 0 || w > 12000 || h > 12000) return null;
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                using var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    var hdc = g.GetHdc();
+                    try
+                    {
+                        if (!PrintWindow(hwnd, hdc, 2))
+                            PrintWindow(hwnd, hdc, 0);
+                    }
+                    finally { g.ReleaseHdc(hdc); }
+                }
+
+                var bgra = new byte[w * h * 4];
+                var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                try
+                {
+                    int rowBytes = w * 4;
+                    if (bd.Stride == rowBytes)
+                        Marshal.Copy(bd.Scan0, bgra, 0, bgra.Length);
+                    else
+                    {
+                        for (int y = 0; y < h; y++)
+                            Marshal.Copy(IntPtr.Add(bd.Scan0, y * bd.Stride), bgra, y * rowBytes, rowBytes);
+                    }
+                }
+                finally { bmp.UnlockBits(bd); }
+
+                return new GpuFrame
+                {
+                    Width = w,
+                    Height = h,
+                    Bgra = bgra,
+                    FrameSeq = Environment.TickCount64,
+                    CapturedAtTick = Environment.TickCount64,
+                    IsFreshGpuFrame = true,
+                    ElapsedMs = sw.ElapsedMilliseconds,
+                    Engine = "Win32.PrintWindowRAM"
+                };
+            }
+            catch { return null; }
+        }
+
+        public static IntPtr GetCurrentForegroundWindow() => GetForegroundWindow();
+
         public static void BackgroundClick(IntPtr rootHwnd, int relX, int relY, string button = "left", int clicks = 1)
         {
             var target = ResolveChildAtWindowRelativePoint(rootHwnd, relX, relY, out var cx, out var cy);
-            var lParam = MakeLParam(cx, cy);
+            BackgroundClickControl(target, cx, cy, button, clicks);
+        }
+
+        public static void BackgroundClickControl(IntPtr target, int cx, int cy, string button = "left", int clicks = 1)
+        {
+            if (target == IntPtr.Zero || !IsWindow(target)) return;
+            var lParam = MakeLParam(Math.Max(1, cx), Math.Max(1, cy));
+            GetWindowRect(target, out var tRect);
+            var screenLParam = MakeLParam(tRect.Left + Math.Max(1, cx), tRect.Top + Math.Max(1, cy));
 
             uint downMsg, upMsg, dblMsg, wParam;
             if (string.Equals(button, "right", StringComparison.OrdinalIgnoreCase))
@@ -406,9 +490,17 @@ namespace WinCuaDriver
                 wParam = MK_LBUTTON;
             }
 
+            // Full synthetic leaf-HWND hover + hit-test + cursor + press sequence (improves Electron/Chromium/DirectUI/Qt/WinForms background reliability)
+            const uint WM_NCHITTEST_MSG = 0x0084;
+            const uint WM_SETCURSOR_MSG = 0x0020;
+            const int HTCLIENT_VAL = 1;
+            SendMessageTimeout(target, WM_NCHITTEST_MSG, IntPtr.Zero, screenLParam, SMTO_ABORTIFHUNG, 30, out _);
+            PostMessage(target, WM_SETCURSOR_MSG, target, MakeLParam(HTCLIENT_VAL, (int)WM_MOUSEMOVE));
             PostMessage(target, WM_MOUSEMOVE, IntPtr.Zero, lParam);
+            Thread.Sleep(2);
             for (int i = 0; i < Math.Max(1, clicks); i++)
             {
+                PostMessage(target, WM_SETCURSOR_MSG, target, MakeLParam(HTCLIENT_VAL, (int)(i == 1 ? dblMsg : downMsg)));
                 if (i == 1)
                 {
                     PostMessage(target, dblMsg, (IntPtr)wParam, lParam);
@@ -417,7 +509,7 @@ namespace WinCuaDriver
                 {
                     PostMessage(target, downMsg, (IntPtr)wParam, lParam);
                 }
-                Thread.Sleep(2);
+                Thread.Sleep(4);
                 PostMessage(target, upMsg, IntPtr.Zero, lParam);
                 if (i + 1 < clicks) Thread.Sleep(10);
             }

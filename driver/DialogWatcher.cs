@@ -215,11 +215,13 @@ namespace WinCuaDriver
             if (_disposed || hwnd == IntPtr.Zero) return;
             if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF) return;
 
+            long evKey = hwnd.ToInt64();
+            _hwndDirtyGen.AddOrUpdate(evKey, 1, (_, v) => v + 1);
             if (eventType == EVENT_OBJECT_DESTROY)
             {
-                long key = hwnd.ToInt64();
-                if (_hotDialogs.TryRemove(key, out var deadRec)) ReleaseHotDialogCom(deadRec);
-                _handledCooldown.TryRemove(key, out _);
+                if (_hotDialogs.TryRemove(evKey, out var deadRec)) ReleaseHotDialogCom(deadRec);
+                _handledCooldown.TryRemove(evKey, out _);
+                _hwndDirtyGen.TryRemove(evKey, out _);
                 return;
             }
 
@@ -230,6 +232,19 @@ namespace WinCuaDriver
 
             // Enqueue non-blockingly for MTA background inspection + AutoPilot evaluation
             _eventQueue.TryAdd((hwnd, eventType, Environment.TickCount64));
+        }
+
+        private readonly ConcurrentDictionary<long, long> _hwndDirtyGen = new ConcurrentDictionary<long, long>();
+
+        public long GetWindowDirtyGen(IntPtr hwnd)
+        {
+            return _hwndDirtyGen.TryGetValue(hwnd.ToInt64(), out var gen) ? gen : 0;
+        }
+
+        public long MarkWindowDirty(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return 0;
+            return _hwndDirtyGen.AddOrUpdate(hwnd.ToInt64(), 1, (_, v) => v + 1);
         }
 
         private void ProcessEventsLoop()

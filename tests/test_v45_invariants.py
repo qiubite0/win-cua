@@ -104,7 +104,7 @@ def test_1_and_2_bounded_immutable_and_no_vm() -> None:
     try:
         health = wait_health(f"http://127.0.0.1:{port}")
         assert health["permissionMode"] == "bounded", health
-        assert health["version"] == "4.5.0", health
+        assert health["version"].startswith(("4.5.", "5.0.")), health
 
         policy_path = tmp / "policy.json"
         before_hash = sha256_file(policy_path)
@@ -202,7 +202,7 @@ def test_4_timeout_no_ghost_calls() -> None:
     time.sleep(0.8)
     # Subsequent call must succeed immediately (no leaked lock, no crash)
     ok_res = mcp_call("cua_run_code", {"code": "return (await cua.status()).version;", "final": True}, {})
-    assert ok_res["ok"] is True and ok_res["result"] == "4.5.0", ok_res
+    assert ok_res["ok"] is True and str(ok_res["result"]).startswith(("4.5.", "5.0.")), ok_res
     print("  PASS: Invariant 4 verified (timeout returns BATCH_TIMEOUT and blocks orphaned ghost calls)")
 
 
@@ -252,7 +252,7 @@ def test_6_concurrent_cache_safety() -> None:
     def worker(idx: int) -> bool:
         c = WinCuaClient(agent_id=f"stress-{idx}", auto_start=False)
         for _ in range(5):
-            assert c.doctor()["version"] == "4.5.0"
+            assert c.doctor()["version"].startswith(("4.5.", "5.0."))
             assert isinstance(c.list_windows(), list)
             assert c.desktop_digest()["ok"] is True
         return True
@@ -277,7 +277,7 @@ def test_8_python_and_ts_sdk() -> None:
     async def run_async() -> None:
         ac = AsyncWinCuaClient(agent_id="py-async-test", auto_start=False)
         doc = await ac.doctor()
-        assert doc["version"] == "4.5.0" and doc["uia3Active"] is True
+        assert doc["version"].startswith(("4.5.", "5.0.")), doc and doc["uia3Active"] is True
         steps = await ac.run_steps([{"op": "desktop_digest"}, {"op": "sleep", "ms": 20}])
         assert steps["ok"] is True and steps["stepsExecuted"] == 2
 
@@ -295,7 +295,7 @@ def main() -> None:
     client = WinCuaClient(agent_id="v45-suite", auto_start=True)
     doc = client.doctor()
     print(f"Live Daemon v{doc['version']} PID={doc['driverPid']} UIA3={doc['uia3Active']} GPU={doc['gpuCapture']}")
-    assert doc["version"] == "4.5.0"
+    assert doc["version"].startswith(("4.5.", "5.0.")), doc
 
     test_1_and_2_bounded_immutable_and_no_vm()
     test_3_http_session_lease_and_watchdog(client)

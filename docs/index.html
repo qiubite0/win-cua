@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinCUA v4.5 — 不抢鼠标、不怕遮挡、永不误删的 Windows AI 桌面外骨骼</title>
-  <meta name="description" content="WinCUA v4.5：WGC+D3D11 63.5 FPS 零遮挡、Ghost Mode 隐身、0–16ms 弹窗自治、Bounded 不可变安全清单（JSON/YAML）、零依赖 Python/TS SDK、合成虚拟光标与 8 项不变量实机验证。" />
-  <meta property="og:title" content="WinCUA v4.5 — 不抢鼠标、不怕遮挡、永不误删的 Windows AI 桌面外骨骼" />
-  <meta property="og:description" content="大白话看懂价值，专业小字见真章：63.5 FPS 隔墙透视 · 单屏幽灵隐身 · 5 弹窗 316ms · 给 Codex / Claude / Antigravity 装上 OS 内核级手脚" />
-  <meta property="og:image" content="https://qiubite0.github.io/win-cua/assets/features-deep-v4.5.png" />
+  <title>WinCUA v5.0 — 端侧闭环 Windows AI 桌面外骨骼（因果自愈 · 影子图 · GPU ROI · 0-Token 蓝图 · 原生 PiP）</title>
+  <meta name="description" content="WinCUA v5.0：融合 DSH 确定性内核精华与 Windows WGC+D3D11 63.5 FPS 物理优势。因果三通道自愈 + RouteOracle、Shadow UI 图 <1ms 热命中、色彩感知 GPU ROI 省 92.2% 像素、0-Token 语义蓝图飞轮、WGC 12 FPS 原生悬浮 PiP 与 15/15 实机不变量验证。" />
+  <meta property="og:title" content="WinCUA v5.0 — 端侧闭环 Windows AI 桌面外骨骼" />
+  <meta property="og:description" content="不抢鼠标 · 63.5 FPS 隔墙透视 · 因果三通道自愈 · Shadow 图 <1ms 热命中 · GPU ROI 像素 -92.2% · 0-Token 蓝图复跑 · WGC 12 FPS 原生悬浮小窗" />
+  <meta property="og:image" content="https://qiubite0.github.io/win-cua/assets/summary-v5.0.png" />
   <meta property="og:type" content="website" />
   <style>
     :root {
       --bg: #050812;
-      --panel: rgba(15, 23, 42, 0.80);
+      --panel: rgba(15, 23, 42, 0.82);
       --border: rgba(148, 163, 184, 0.18);
       --border-glow: rgba(56, 189, 248, 0.45);
       --text: #e2e8f0;
@@ -39,51 +39,51 @@
     }
     a { color: var(--primary); text-decoration: none; }
     a:hover { text-decoration: underline; }
-    .container { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
 
     nav {
       position: sticky; top: 0; z-index: 30;
       backdrop-filter: blur(16px);
-      background: rgba(5, 8, 18, 0.86);
+      background: rgba(5, 8, 18, 0.88);
       border-bottom: 1px solid var(--border);
     }
     .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 64px; }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 850; font-size: 18px; color: #fff; }
     .brand:hover { text-decoration: none; }
     .ver-badge {
-      font-size: 11px; font-weight: 800; padding: 2px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 800; padding: 2px 10px; border-radius: 999px;
       background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(14, 165, 233, 0.30));
-      border: 1px solid rgba(52, 211, 153, 0.50); color: #a7f3d0;
+      border: 1px solid rgba(52, 211, 153, 0.55); color: #a7f3d0;
     }
     .nav-links { display: flex; gap: 20px; font-size: 14px; }
     .nav-links a { color: var(--muted); transition: color .2s; }
     .nav-links a:hover { color: #fff; text-decoration: none; }
 
-    .hero { padding: 66px 0 36px; text-align: center; }
+    .hero { padding: 60px 0 34px; text-align: center; }
     .pill {
       display: inline-flex; align-items: center; gap: 8px;
       padding: 6px 16px; border-radius: 999px;
       background: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(56, 189, 248, 0.18));
       border: 1px solid rgba(52, 211, 153, 0.45);
       color: #d1fae5; font-size: 13px; font-weight: 650;
-      margin-bottom: 20px;
+      margin-bottom: 18px;
     }
     .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
     h1 {
-      font-size: clamp(32px, 5vw, 56px);
+      font-size: clamp(32px, 4.8vw, 54px);
       line-height: 1.14; font-weight: 900; letter-spacing: -0.025em;
       background: linear-gradient(135deg, #ffffff 18%, #7dd3fc 52%, #c084fc 78%, #34d399 100%);
       -webkit-background-clip: text; -webkit-text-fill-color: transparent;
       margin-bottom: 16px;
     }
-    .hero-sub { max-width: 860px; margin: 0 auto 10px; font-size: 17.5px; color: #e2e8f0; }
-    .hero-sub strong { color: #ffffff; }
+    .hero-sub { max-width: 880px; margin: 0 auto 10px; font-size: 17.2px; color: #e2e8f0; }
+    .hero-sub strong { color: #6ee7b7; }
     .hero-tech {
-      max-width: 880px; margin: 0 auto 28px;
+      max-width: 920px; margin: 0 auto 26px;
       font-size: 12.6px; color: var(--muted);
       font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
     }
-    .cta-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin-bottom: 38px; }
+    .cta-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin-bottom: 34px; }
     .btn {
       display: inline-flex; align-items: center; gap: 8px;
       padding: 13px 24px; border-radius: 12px; font-weight: 700; font-size: 15px;
@@ -93,26 +93,26 @@
     .btn:hover { text-decoration: none; transform: translateY(-1px); }
     .btn-primary {
       background: linear-gradient(135deg, #059669, #0284c7);
-      color: #fff; box-shadow: 0 10px 32px rgba(16, 185, 129, 0.32);
+      color: #fff; box-shadow: 0 10px 32px rgba(16, 185, 129, 0.34);
     }
-    .btn-ghost { background: rgba(30, 41, 59, 0.75); border-color: var(--border); color: #f8fafc; }
+    .btn-ghost { background: rgba(30, 41, 59, 0.78); border-color: var(--border); color: #f8fafc; }
     .btn-ghost:hover { background: rgba(51, 65, 85, 0.92); }
 
     .visual-frame {
-      margin: 0 auto 38px;
+      margin: 0 auto 36px;
       border-radius: 20px;
       overflow: hidden;
       border: 1px solid rgba(125, 211, 252, 0.28);
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.64);
       background: #070c18;
     }
     .visual-frame img { display: block; width: 100%; height: auto; }
     .visual-caption {
-      padding: 10px 18px; font-size: 12.5px; color: var(--muted);
-      background: rgba(15, 23, 42, 0.92); border-top: 1px solid var(--border); text-align: center;
+      padding: 11px 18px; font-size: 12.6px; color: var(--muted);
+      background: rgba(15, 23, 42, 0.94); border-top: 1px solid var(--border); text-align: center;
     }
 
-    .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 36px; }
+    .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 34px; }
     .stat-card {
       background: var(--panel); border: 1px solid var(--border);
       border-radius: 16px; padding: 18px 14px; text-align: center;
@@ -123,29 +123,29 @@
     .stat-label { font-size: 12.8px; color: #e2e8f0; font-weight: 650; margin-top: 4px; }
     .stat-tech { font-size: 11px; color: var(--muted); margin-top: 3px; font-family: Consolas, monospace; }
 
-    section { padding: 48px 0; }
+    section { padding: 46px 0; }
     .sec-title { font-size: 30px; font-weight: 900; color: #fff; margin-bottom: 8px; text-align: center; }
-    .sec-desc { color: #cbd5e1; text-align: center; max-width: 820px; margin: 0 auto 6px; font-size: 15.5px; }
-    .sec-tech { color: var(--muted); text-align: center; max-width: 820px; margin: 0 auto 30px; font-size: 12.4px; font-family: Consolas, monospace; }
+    .sec-desc { color: #cbd5e1; text-align: center; max-width: 860px; margin: 0 auto 6px; font-size: 15.5px; }
+    .sec-tech { color: var(--muted); text-align: center; max-width: 860px; margin: 0 auto 28px; font-size: 12.4px; font-family: Consolas, monospace; }
 
-    /* Solved Pain-Point Cards (Plain Language + Tech Small Print) */
-    .solve-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; margin-bottom: 36px; }
+    .solve-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; margin-bottom: 34px; }
     .solve-card {
       background: var(--panel); border: 1px solid var(--border);
       border-left: 4px solid var(--c, #34d399);
       border-radius: 16px; padding: 22px 24px;
       display: flex; flex-direction: column; gap: 10px;
     }
+    .solve-card.wide { grid-column: 1 / -1; }
     .solve-pain {
       display: inline-block; align-self: flex-start;
       font-size: 12px; font-weight: 750; padding: 3px 10px; border-radius: 999px;
-      background: rgba(244, 63, 94, 0.14); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.34);
+      background: rgba(56, 189, 248, 0.14); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.36);
     }
     .solve-card h3 { font-size: 19px; font-weight: 900; color: #ffffff; }
     .solve-plain { font-size: 14.4px; color: #e2e8f0; line-height: 1.6; }
     .solve-plain strong { color: #6ee7b7; }
     .solve-spec {
-      background: rgba(8, 14, 28, 0.84);
+      background: rgba(8, 14, 28, 0.86);
       border: 1px solid rgba(148, 163, 184, 0.16);
       border-radius: 10px;
       padding: 9px 12px;
@@ -155,7 +155,6 @@
     }
     .solve-spec b { color: #7dd3fc; font-family: Consolas, monospace; font-weight: 700; }
 
-    /* Codex vs WinCUA Spotlight Box */
     .duo-box {
       background: linear-gradient(145deg, rgba(14, 34, 54, 0.90), rgba(16, 24, 48, 0.92));
       border: 1px solid rgba(56, 189, 248, 0.38);
@@ -266,13 +265,13 @@
           <circle cx="96" cy="86" r="14" fill="#10B981" stroke="#FFFFFF" stroke-width="3"/>
           <path d="M90 86 L94 90 L102 82" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
-        WinCUA <span class="ver-badge">v4.5 OS-Kernel</span>
+        WinCUA <span class="ver-badge">v5.0 Closed-Loop</span>
       </a>
       <div class="nav-links">
-        <a href="#solved">真正解决什么</a>
-        <a href="#features">核心深析</a>
-        <a href="#compare">对比 Codex CUA</a>
-        <a href="#benchmark">真机实测</a>
+        <a href="#breakthrough">五大破圈内核</a>
+        <a href="#features">架构深析</a>
+        <a href="#compare">对比 DSH / Codex</a>
+        <a href="#benchmark">15 项实测</a>
         <a href="#examples">代码范例</a>
         <a href="#install">30 秒安装</a>
         <a href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">GitHub</a>
@@ -282,196 +281,215 @@
 
   <main class="container">
     <section class="hero">
-      <div class="pill"><span class="pill-dot"></span> WinCUA v4.5.0 开源发布 · 给任意 AI 装上带不可变安全边界与 Py/TS SDK 的 Windows 桌面外骨骼</div>
-      <h1>让 AI 在后台隐身帮你干活<br/>不抢鼠标 · 不怕遮挡 · 永不误删</h1>
+      <div class="pill"><span class="pill-dot"></span> WinCUA v5.0.0 破圈发布 · 从「开环木偶」跃迁为「端侧闭环 Windows OS 代理内核」</div>
+      <h1>不抢鼠标 · 因果自愈 · 0-Token 飞轮<br/>给任意 AI 装上 Windows 端侧闭环外骨骼</h1>
       <p class="hero-sub">
-        彻底解决传统 AI 控电脑<strong>「一干活就霸占鼠标、窗口一挡就失明、弹个框卡半分钟、手滑怕删文件」</strong>四大死穴。
-        你照常在前台办公摸鱼，AI 通过 Windows 系统底层内核在后台极速完成 Revit、AutoCAD、Excel、微信和任意闭源软件任务。
+        深度融合 <strong>DSH Computer Use 确定性原语</strong> 与 <strong>Windows WGC 63.5 FPS / Ghost 隐身 / COM 物理优势</strong>：
+        假点击驱动内自动升级、静态窗口 Shadow UI 图 <strong>&lt;1 ms 热命中</strong>、色彩感知 GPU ROI <strong>省 92.2% 像素</strong>、高频流程<strong>第 2 次起 0 Token 秒跑</strong>，更有 WGC 12 FPS 原生悬浮小窗随时透视隐身后台。
       </p>
       <div class="hero-tech">
-        底层规格：WGC+D3D11 纯 COM vtable 63.5 FPS（7.7× PrintWindow） · Ghost Mode(alpha=1 穿透) 35ms 捕获 · SetWinEventHook(&lt;1ms) + DialogAutoPilot 0 LLM · DangerGuard 中英硬拦截 · 0 npm / 0 NuGet
+        底层规格：Causal 3-Channel + RouteOracle · Shadow UI Graph(246×) + 三阶回绑 · 32×32×3 RGB ROI(-92.2%) · 0-Token Recipes · WGC 12 FPS PiP · [secure] 根脱敏 · 15/15 实机不变量全绿
       </div>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/qiubite0/win-cua/releases/latest">⬇ 下载 v4.5.0 一键安装包</a>
+        <a class="btn btn-primary" href="https://github.com/qiubite0/win-cua/releases/latest">⬇ 下载 v5.0.0 一键安装包</a>
         <a class="btn btn-ghost" href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">★ 查看 GitHub 源码</a>
+      </div>
+
+      <div class="visual-frame">
+        <img src="assets/summary-v5.0.png" alt="WinCUA v5.0 一图流总结大图：五大破圈内核、真机实测与生态总览" />
+        <div class="visual-caption">WinCUA v5.0 一图流总结大图（3200×2000 2× Retina）：5 大破圈指标 · 开环 vs 闭环范式跃迁 · 五大核心引擎 · 工业生态与 15/15 实机验收</div>
       </div>
 
       <div class="stats">
         <div class="stat-card">
+          <div class="stat-num">&lt;1<span> ms</span></div>
+          <div class="stat-label">Shadow UI 图零脏热命中</div>
+          <div class="stat-tech">123ms → 0.0ms avg · 246×</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">-92.2<span>%</span></div>
+          <div class="stat-label">色彩感知 GPU ROI 像素缩减</div>
+          <div class="stat-tech">25.3KB → 2.8KB · 体积 -89%</div>
+        </div>
+        <div class="stat-card">
           <div class="stat-num">63.5<span> FPS</span></div>
           <div class="stat-label">窗口被遮挡也能隔墙看清</div>
-          <div class="stat-tech">WGC+D3D11 · 15.75ms/帧 · 7.7×</div>
+          <div class="stat-tech">WGC+D3D11 · 15.75ms/帧</div>
         </div>
         <div class="stat-card">
-          <div class="stat-num">35<span> ms</span></div>
-          <div class="stat-label">单屏隐身窗照常高清截屏</div>
-          <div class="stat-tech">Ghost Mode alpha=1 + 穿透</div>
+          <div class="stat-num">0<span> Token</span></div>
+          <div class="stat-label">自动蒸馏语义蓝图本地秒跑</div>
+          <div class="stat-tech">实测 2 步复跑 403ms · 自愈</div>
         </div>
         <div class="stat-card">
-          <div class="stat-num">0.3<span> 秒</span></div>
-          <div class="stat-label">连杀 5 个软件弹窗不卡顿</div>
-          <div class="stat-tech">5×#32770 316ms · 0 次 LLM</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-num">100<span>%</span></div>
-          <div class="stat-label">高危删除/支付底层硬锁死</div>
-          <div class="stat-tech">DangerGuard · 须 force:true</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-num">0<span> 依赖</span></div>
-          <div class="stat-label">双击 30 秒接入 5 大 AI</div>
-          <div class="stat-tech">0 npm · 0 NuGet · 跨机即用</div>
+          <div class="stat-num">15<span>/15</span></div>
+          <div class="stat-label">端到端实机不变量全通过</div>
+          <div class="stat-tech">v4.5 (8/8) + v5.0 (7/7)</div>
         </div>
       </div>
     </section>
 
-    <!-- Section 1: What It Actually Solves -->
-    <section id="solved">
-      <h2 class="sec-title">WinCUA 真正解决了哪 4 个要命的痛点？</h2>
-      <p class="sec-desc">用大白话讲清你每天遇到的烦心事，小字附上可供工程师查验的底层技术机制。</p>
-      <p class="sec-tech">All metrics verified live on Windows 11 x64 + occluded Autodesk Revit 2018 (1780×1190)</p>
+    <!-- Section 1: 5 Breakthrough Engines -->
+    <section id="breakthrough">
+      <h2 class="sec-title">WinCUA v5.0 五大破圈引擎：以点带面击穿传统 CUA 天花板</h2>
+      <p class="sec-desc">不止是打安全补丁，而是把桌面代理从「冷扫树→传整屏→盲点重试」的开环木偶升级为端侧闭环引擎。</p>
+      <p class="sec-tech">All v5.0 metrics verified live via test_v50_breakthrough.py + test_v45_invariants.py (0 warnings, 0 errors)</p>
 
       <div class="solve-grid">
-        <div class="solve-card" style="--c:#34d399;">
-          <span class="solve-pain">痛点 1：AI 一干活就抢鼠标，窗口一被挡住就变瞎</span>
-          <h3>解决：单屏也能「边办公、边让 AI 后台隐身跑软件」</h3>
-          <p class="solve-plain">哪怕目标软件被你压在最底层，WinCUA 也能<strong>隔墙透视</strong>以 63.5 帧看清画面；甚至可以把 AI 操控的窗口一键设为<strong>人眼完全看不见、鼠标直接穿透</strong>的幽灵态，彻底把电脑还给你。</p>
-          <div class="solve-spec">专业底层：<b>WGC + D3D11</b> 纯 COM vtable 逐窗捕获（无黄框无光标，15.75ms/帧）+ <b>WS_EX_LAYERED(alpha=1) | WS_EX_TRANSPARENT</b> 幽灵窗（实测 WinUI3 记事本 35ms 原画还原）+ 终极模式仅点灵动岛急停才停。</div>
-        </div>
-
         <div class="solve-card" style="--c:#38bdf8;">
-          <span class="solve-pain">痛点 2：Revit/CAD/安装器疯狂弹窗，AI 傻等几十秒还烧钱</span>
-          <h3>解决：本地弹窗自动驾驶，5 个连环弹窗 0.3 秒静默清场</h3>
-          <p class="solve-plain">遇到模型升级、族覆盖、安装器「下一步」、警告忽略等日常弹窗，<strong>无需上传截图等大模型慢吞吞思考</strong>，本地规则当场毫秒秒杀，事后给你一张完整审计清单。</p>
-          <div class="solve-spec">专业底层：内核 <b>SetWinEventHook(&lt;1ms)</b> 事件推送 + <b>Win32 2ms 旁路</b> + 异步 <b>PostMessage(WM_COMMAND)</b>；内置 <b>revitSafe / installerNext / officeSafe / browserNoise</b> 四大双语安全预设，实测 5 连模态弹窗 316ms、0 次 LLM 往返。</div>
+          <span class="solve-pain">破圈核 1 · 根治 Electron / 微信 / Revit 静默假点击</span>
+          <h3>因果闭环自愈引擎 + RouteOracle 路由自学习</h3>
+          <p class="solve-plain">每次动作后在驱动内毫秒校验 <strong>UIA 状态 + SetWinEvent 事件 + 32×32×3 GPU 色彩差分</strong>；抓到假点击当场自动升级通道（<strong>0 LLM 往返</strong>），并记住该软件的最佳路由；危险/提交语义禁自动重试，杜绝重复提交。</p>
+          <div class="solve-spec">底层通道：<b>L0 WM_COMMAND/COM → L1 UIA3 → L1.5 LegacyIAccessible → L2 递归叶子子窗完整鼠标链</b>，学习结果持久化至 <b>state/route-oracle.json</b>。</div>
         </div>
 
-        <div class="solve-card" style="--c:#f43f5e;">
-          <span class="solve-pain">痛点 3：最怕 AI 抽风把文件删了、把钱付了、把微信发错人</span>
-          <h3>解决：驱动级防误触死锁，没你点头高危按钮根本按不动</h3>
-          <p class="solve-plain">不靠写提示词“祈祷大模型小心”，而是直接在底层驱动锁死<strong>永久删除、格式化、确认支付、微信发送</strong>等高危动作——哪怕大模型出现幻觉，底层也会硬拦截报错。</p>
-          <div class="solve-spec">专业底层：<b>DangerGuard</b> 驱动层中英文语义硬拦截（命中即抛 <b>DANGER_ACTION_BLOCKED</b>，仅显式传 <b>{ force: true }</b> 放行，在 AutoPilot 内同样强制生效）+ 微信适配器强制 <b>confirm: true</b>。</div>
+        <div class="solve-card" style="--c:#34d399;">
+          <span class="solve-pain">破圈核 2 · 砍掉重复冷扫树与飘移误点</span>
+          <h3>常驻 Shadow UI 图（&lt;1 ms 热命中）+ 三阶确定性回绑</h3>
+          <p class="solve-plain">复用内核 <strong>SetWinEventHook</strong> 脏代号与 GPU 零变化校验，未变窗口直接热命中常驻影子图；单次 <strong>win.act()</strong> 原子完成「三阶解析→执行→因果验真→稳态 diff 返回」，把 4 轮 LLM 交互压成 1 次 RPC。</p>
+          <div class="solve-spec">防错底线：<b>obsId + targetHandle</b>（过期拒 <b>STALE_OBSERVATION</b>），同 PID 同窗 <b>exact(1.0) → AutomationId(0.95) → 4级祖先指纹(0.85)</b>，多候选拒 <b>AMBIGUOUS_TARGET</b>。</div>
         </div>
 
-        <div class="solve-card" style="--c:#c084fc;">
-          <span class="solve-pain">痛点 4：固定重复操作每次重烧 Token，后台黑盒干活不放心</span>
-          <h3>解决：一次录制永久 0 费用复跑 + 浏览器实时直播监工</h3>
-          <p class="solve-plain">跑通一次的流程存成参数化宏，下次换个参数<strong>一分钱大模型 Token 不花</strong>直接秒跑；浏览器自带监控室像看直播一样看 AI 干活，还能用鼠标指哪、1 秒吐出定位代码。</p>
-          <div class="solve-spec">专业底层：<b>cua.macro</b>（<b>{{var}}</b> 变量模板）+ 三源事件触发器（<b>window / clipboard &lt;1ms / visual</b> 零落盘 GPU 差分）+ 守护进程内嵌 <b>GET /studio</b> 与 <b>GET /stream</b> MJPEG 流 + <b>wincua pick</b>。</div>
+        <div class="solve-card" style="--c:#a855f7;">
+          <span class="solve-pain">破圈核 3 · 超越 DSH 灰度网格，省 90% 视觉 Token</span>
+          <h3>色彩感知 GPU 脏块 ROI 差分视觉</h3>
+          <p class="solve-plain">将传统 1 字节灰度网格升级为 <strong>32×32×3 RGB 色彩网格（3 KB L1 缓存）</strong>，攻克 <strong>Lime ↔ DeepSkyBlue</strong> 等亮度彩色高亮盲区；只裁变化区域原分辨率切片发送，视觉 Token 直降 70–92% 且小字更锐利。</p>
+          <div class="solve-spec">真机实测：<b>760×500 (25,316 B) → 207×143 (2,792 B)</b>，像素 <b>-92.2%</b>、体积 <b>-89.0%</b>；桌面走 WGC GPU，RDP/VM/沙箱无缝降级零落盘内存 <b>PrintWindow</b>。</div>
+        </div>
+
+        <div class="solve-card" style="--c:#f59e0b;">
+          <span class="solve-pain">破圈核 4 · 探索 1 次，永久 0 费用本地编译运行</span>
+          <h3>0-Token 语义蓝图自动蒸馏飞轮（cua.recipe）</h3>
+          <p class="solve-plain">跑通一次工作流即自动蒸馏为<strong>去坐标、去 #nodeId 的语义蓝图</strong>（含 <code class="inline">{{var}}</code> 变量槽）；第 2 次起 C# 本地毫秒跑完、不花一分钱 Token；控件重排自动回绑，单步缺失精准外科回退 LLM 修复。</p>
+          <div class="solve-spec">真机实测：2 步参数化填表导出本地复跑 <b>403 ms (0 LLM Token)</b>；模拟控件缺失精准停在 <b>failedStep: 1</b> 并返回 <b>REBIND_FAILED + ROI 截图</b>。</div>
+        </div>
+
+        <div class="solve-card wide" style="--c:#22d3ee;">
+          <span class="solve-pain">破圈核 5 · 后台干活看得见、绝不抢焦点、密码绝不泄密</span>
+          <h3>WGC 12 FPS 原生悬浮 PiP 小窗 + 梯形物理光标 + [secure] 根脱敏</h3>
+          <p class="solve-plain">无需开浏览器，一行 <code class="inline">wincua pip &lt;hwnd&gt;</code> 在右上角呼出无边框置顶小窗实时监看 <strong>Ghost 隐身窗与后台任务</strong>（双击切 1×/2×/3×、点 × 5s 冷却、永不抢焦点、绝不污染截屏）；虚拟光标采用 1600 px/s 梯形加减速轨迹；密码框在 UIA3/Win32 根部硬脱敏为 <strong>[secure]</strong>。</p>
+          <div class="solve-spec">真机实测：Ghost 隐身窗（<b>alpha=1 穿透</b>）在 450 ms 内经原生 <b>PiPMirrorForm</b> 稳定渲染 <b>5 帧 (~11.1 FPS)</b>；密码框 <b>TopSecretPass</b> 在树/文本/HUD/日志中 100% 替换为 <b>[secure]</b>。</div>
         </div>
       </div>
     </section>
 
     <!-- Section 2: Deep Core Features Infographic -->
     <section id="features">
-      <h2 class="sec-title">一张图看懂：WinCUA v4.5 八大核心能力全拆解</h2>
-      <p class="sec-desc">从真实痛点 → 大白话解决方案 → 专业底层参数 → 四类高频适用人群，一图全览。</p>
-      <p class="sec-tech">2x Retina Infographic (2800×2782) · Zero External Dependencies (0 npm / 0 NuGet)</p>
+      <h2 class="sec-title">一张图看懂：WinCUA v5.0 五大破圈内核全链路</h2>
+      <p class="sec-desc">从旧开环痛点到 v5.0 端侧闭环数据流，一图吃透全部底层设计与真机实测结果。</p>
+      <p class="sec-tech">2× Retina Infographic (3200×1800) · Zero External Dependencies (0 npm / 0 NuGet)</p>
       <div class="visual-frame">
-        <img src="assets/features-deep-v4.5.png" alt="WinCUA v4.5 核心功能深度解析图" />
-        <div class="visual-caption">WinCUA v4.5 核心功能深度解析：8 大痛点全击穿 + Bounded 安全清单 / Py·TS SDK / 合成虚拟光标 / WGC 底层对照</div>
+        <img src="assets/features-deep-v5.0.png" alt="WinCUA v5.0 五大破圈内核全拆解图" />
+        <div class="visual-caption">WinCUA v5.0 架构全拆解：因果闭环自愈 + Shadow UI 图 + 色彩感知 GPU ROI + 0-Token 蓝图飞轮 + WGC 12 FPS 原生 PiP</div>
       </div>
     </section>
 
-    <!-- Section 3: Deep Comparison & Codex Computer Use Clarification -->
+    <!-- Section 3: Deep Comparison -->
     <section id="compare">
-      <h2 class="sec-title">全景深度对比：Codex 原生 Computer Use 与主流方案</h2>
-      <p class="sec-desc">正面回答「对比的 Codex 是 Computer Use 吗？」——讲透为什么 WinCUA 不是替代大模型，而是它的 Windows 机械外骨骼。</p>
-      <p class="sec-tech">WinCUA v4.5 vs trycua/cua-driver / OpenAI Codex Computer Use (CUA) / Windows-MCP / CLI-Anything / In-Process MCP</p>
+      <h2 class="sec-title">全景深度对比：WinCUA v5.0 vs DSH / Codex / trycua / Windows-MCP</h2>
+      <p class="sec-desc">正面拆解与 DSH Computer Use.app、Codex Computer Use 的架构差异：吸纳确定性原语，放大 Windows 原生内核优势。</p>
+      <p class="sec-tech">WinCUA v5.0 vs DSH Computer Use.app (macOS) / OpenAI Codex &amp; Claude CUA / trycua / Windows-MCP</p>
 
       <div class="duo-box">
         <div class="duo-head">
-          <h3>直答核心疑问：Codex 对比的正是它的原生 Computer Use</h3>
-          <span class="duo-badge">不是互斥，是「大脑 + 外骨骼」合体</span>
+          <h3>大脑 + Windows 端侧闭环外骨骼 = 降维打击</h3>
+          <span class="duo-badge">吸纳 DSH 精华 · 超越纯视觉 CUA</span>
         </div>
         <div class="duo-cols">
           <div class="duo-col">
-            <h4>🧠 Codex 原生 Computer Use（云端视觉大脑）</h4>
-            <p>走「截全屏 → 大模型看图猜坐标 → 模拟人类点鼠标」循环（含本机 Orca 可见窗控机）。胜在通用跨平台，但在 Windows 重度软件里会<strong>抢焦点、被遮挡就失明、每步等云端推理且烧视觉 Token</strong>。</p>
-            <div class="small-tech">机制：OpenAI Codex App / Responses API 视觉闭环 · 依赖前台可见窗或沙箱 VM · 缺 Win32/COM/WGC 内核通道</div>
+            <h4>🧠 云端模型 &amp; DSH / Codex 规划大脑</h4>
+            <p>擅长复杂任务拆解与跨软件决策，但纯视觉开环控 Windows 容易<strong>抢焦点、被遮挡失明、整屏烧视觉 Token、每次重跑重复花钱</strong>；DSH Computer Use.app 仅限 macOS 且无单屏隐身与 0-Token 蓝图。</p>
+            <div class="small-tech">边界：跨平台推理强，但缺少 Windows WGC/COM/Ghost/AutoPilot 与本地蓝图编译层</div>
           </div>
           <div class="duo-plus">+</div>
           <div class="duo-col">
-            <h4>🦾 WinCUA v4.5（Windows OS 级机械外骨骼）</h4>
-            <p>直接对接 Windows 内核给 Codex / Claude / Antigravity 装上<strong>隔墙透视 63.5 帧 GPU 眼、单屏幽灵隐身手、0–16ms 本地弹窗反射弧与高危误删死锁</strong>，让大脑专心思考、手脚后台极速干活。</p>
-            <div class="small-tech">机制：共享 FIFO 总线接入 5 大 Agent · WGC+D3D11 + UIA 3.0 + COM 直连 + SetWinEventHook + DangerGuard</div>
+            <h4>🦾 WinCUA v5.0（Windows 端侧闭环内核）</h4>
+            <p>直接接管 Windows 底层：<strong>63.5 FPS 隔墙透视 + Shadow 图 &lt;1ms 热命中 + 因果三通道原地自愈 + ROI 省 92% 像素 + 第 2 次起 0-Token 本地复跑 + WGC 12 FPS 原生 PiP</strong>。</p>
+            <div class="small-tech">接入：统一共享总线支持 Antigravity / Claude Code / Codex / DSH / Py·TS SDK / CLI</div>
           </div>
         </div>
         <div class="duo-conclusion">
-          <strong>最佳用法：</strong>安装 WinCUA 时一键勾选接入 Codex / Claude / Antigravity —— <strong>Codex 负责规划决策，WinCUA 负责 Windows 底层隐身执行</strong>，立省 70–85% 视觉 Token 且彻底不抢你鼠标！
+          <strong>最佳组合：</strong>让大模型专注第一次探索与异常处理，把<strong>高频执行、弹窗清场、视觉裁剪与静默假点击自愈</strong>全部下沉到 WinCUA v5.0 端侧内核！
         </div>
       </div>
 
       <div class="visual-frame">
-        <img src="assets/comparison-v4.5-16x9.png" alt="WinCUA v4.5 vs trycua / Codex Computer Use 与主流方案 16:9 深度对比优势全景图" />
-        <div class="visual-caption">16:9 深度对比优势图（3200×1800）：每格上行大白话结论 + 下行专业小字，含 Codex Computer Use 关系拆解与客观边界说明</div>
+        <img src="assets/comparison-v5.0-16x9.png" alt="WinCUA v5.0 vs DSH / Codex / trycua / Windows-MCP 16:9 深度对比全景图" />
+        <div class="visual-caption">16:9 深度对比矩阵（3200×1800）：八大核心工程维度逐项实证对照</div>
       </div>
     </section>
 
-    <!-- Section 4: Benchmarks & Architecture -->
+    <!-- Section 4: Benchmarks -->
     <section id="benchmark">
-      <h2 class="sec-title">真机硬核实测基准 &amp; 架构总览</h2>
-      <p class="sec-desc">拒绝云评测，全部速度、帧率与拦截数据均在 Windows 11 + 活体非前台 Autodesk Revit 2018 真机端到端采集。</p>
-      <p class="sec-tech">Revit 2018 3D Full-MEP View (1780×1190, Non-Foreground) · 30-Frame Average</p>
+      <h2 class="sec-title">真机硬核实测基准 &amp; 15 项不变量全量验收</h2>
+      <p class="sec-desc">拒绝估算和纸面跑分，以下全部性能与安全结果均由开源测试套件在 Windows 11 x64 实机自动跑出。</p>
+      <p class="sec-tech">dotnet build Release (0 warnings / 0 errors) · test_v45_invariants.py (8/8) + test_v50_breakthrough.py (7/7)</p>
       <div class="visual-frame">
-        <img src="assets/benchmark-v4.5.png" alt="WinCUA v4.5 真机实测基准与 8 项不变量验收图" />
-        <div class="visual-caption">真机跑分：WGC GPU 63.5 FPS vs PrintWindow 8.3 FPS（7.7×）· Ghost 35ms · 零落盘 0 PNG · 5 连弹窗 316ms · DangerGuard 100% 拦截</div>
+        <img src="assets/benchmark-v5.0.png" alt="WinCUA v5.0 真机实测基准与 15 项不变量全量验收图" />
+        <div class="visual-caption">真机跑分：Shadow 热命中 0.0ms (246×) · GPU ROI 像素 -92.2% / 体积 -89.0% · WGC 63.5 FPS · 5 连弹窗 316ms · 0-Token 蓝图 403ms · 15/15 PASS</div>
       </div>
       <div class="visual-frame">
-        <img src="assets/hero-v4.5.png" alt="WinCUA v4.5 架构总览图" />
-        <div class="visual-caption">WinCUA v4.5 完整系统架构：多端接入层（MCP/Py·TS SDK/CLI）→ 不可变安全与自治调度核 → 零依赖四级原生执行引擎</div>
+        <img src="assets/hero-v5.0.png" alt="WinCUA v5.0 端侧闭环桌面外骨骼架构总览" />
+        <div class="visual-caption">WinCUA v5.0 系统核心架构图（3200×1800 2× Retina）：六大闭环核心能力围绕 WinCuaDaemon v5.0 统一收口，0 npm / 0 NuGet 跨机直跑</div>
       </div>
     </section>
 
     <!-- Section 5: Examples -->
     <section id="examples">
-      <h2 class="sec-title">v4.5 实战代码范例</h2>
-      <p class="sec-desc">单次 <code class="inline">cua_run_code</code> 沙箱批处理或终端 <code class="inline">wincua</code> CLI，一套语法通吃全桌面。</p>
-      <p class="sec-tech">Supports Antigravity · Claude Code · Codex · Cursor · Standalone CLI</p>
+      <h2 class="sec-title">v5.0 实战代码范例</h2>
+      <p class="sec-desc">单次 <code class="inline">cua_run_code</code>、<code class="inline">wincua</code> CLI 或零依赖 Python/TS SDK，一套内核原语通吃全桌面。</p>
+      <p class="sec-tech">Supports Antigravity · Claude Code · Codex · DSH · Python/TS SDK · Standalone CLI</p>
       <div class="tabs">
-        <button class="tab-btn active" onclick="switchTab('tab-gpu', this)">🚀 隔墙 GPU + 幽灵隐身</button>
-        <button class="tab-btn" onclick="switchTab('tab-guard', this)">🛡️ 弹窗预设 + 0 费用宏</button>
+        <button class="tab-btn active" onclick="switchTab('tab-causal', this)">⚡ 单 RPC 因果自愈 + ROI</button>
+        <button class="tab-btn" onclick="switchTab('tab-recipe', this)">🔄 0-Token 蓝图 + WGC PiP</button>
         <button class="tab-btn" onclick="switchTab('tab-com', this)">COM 零鼠标 Excel &amp; CAD</button>
-        <button class="tab-btn" onclick="switchTab('tab-cli', this)">全局 wincua CLI</button>
+        <button class="tab-btn" onclick="switchTab('tab-cli', this)">全局 wincua v5.0 CLI</button>
       </div>
 
-      <div id="tab-gpu" class="tab-panel active">
+      <div id="tab-causal" class="tab-panel active">
         <div class="code-box">
           <div class="code-header">
-            <span>WGC 63.5 FPS 隔墙截帧 + 零落盘等待 + 单屏 Ghost Mode 幽灵隐身</span>
-            <button class="copy-btn" onclick="copyText('code-gpu', this)">复制代码</button>
+            <span>Shadow UI 图 &lt;1ms 热命中 + 单 RPC 因果自愈闭环 + 色彩感知 GPU 脏块 ROI 截图</span>
+            <button class="copy-btn" onclick="copyText('code-causal', this)">复制代码</button>
           </div>
-          <pre id="code-gpu"><span class="kw">const</span> revit = <span class="kw">await</span> cua.<span class="fn">findWindow</span>({ process: <span class="str">"revit"</span> });
-<span class="kw">const</span> bench = <span class="kw">await</span> revit.<span class="fn">benchmarkCapture</span>(30);                  <span class="cmt">// WGC 63.5 FPS vs PrintWindow 8.3 FPS</span>
-<span class="kw">const</span> stable = <span class="kw">await</span> revit.<span class="fn">waitVisualStable</span>({ stableMs: 400 });  <span class="cmt">// 0 磁盘文件写入</span>
+          <pre id="code-causal"><span class="kw">const</span> win = <span class="kw">await</span> cua.<span class="fn">findWindow</span>({ process: <span class="str">"revit"</span> });
+<span class="kw">const</span> st = <span class="kw">await</span> win.<span class="fn">state</span>(); <span class="cmt">// 无脏事件+GPU零变化时 &lt;1ms 热命中，自动带 observationId 与 [secure] 脱敏</span>
 
-<span class="cmt">// Ghost Mode：窗口对人眼完全透明且鼠标穿透，但 WGC GPU 照常 35ms 清晰截屏</span>
-<span class="kw">const</span> note = <span class="kw">await</span> cua.<span class="fn">findWindow</span>({ process: <span class="str">"notepad"</span> });
-<span class="kw">await</span> note.<span class="fn">enterGhostMode</span>({ alpha: 1, clickThrough: <span class="kw">true</span> });
-<span class="kw">const</span> shot = <span class="kw">await</span> note.<span class="fn">screenshot</span>({ format: <span class="str">"jpeg"</span>, quality: 85, useGpu: <span class="kw">true</span> });
-<span class="kw">await</span> note.<span class="fn">exitGhostMode</span>();
+<span class="cmt">// 单次 RPC 原子闭环：三阶回绑 → 执行 → 三通道因果验真(假点击原地升级) → 返回稳态后置 diff</span>
+<span class="kw">const</span> res = <span class="kw">await</span> win.<span class="fn">act</span>({
+  op: <span class="str">"click"</span>, role: <span class="str">"Button"</span>, name: <span class="str">"导出明细表"</span>,
+  verifyEffect: <span class="kw">true</span>, selfHeal: <span class="kw">true</span>, returnDiff: <span class="kw">true</span>
+});
+
+<span class="cmt">// 仅裁剪变化区域原分辨率切片（实测像素 -92.2%，体积 -89.0%）</span>
+<span class="kw">const</span> roi = <span class="kw">await</span> win.<span class="fn">screenshot</span>({ format: <span class="str">"jpeg"</span>, roiDiff: <span class="kw">true</span>, attach: <span class="kw">true</span> });
 cua.<span class="fn">done</span>();
-<span class="kw">return</span> { speedup: bench.speedupFactor, zeroDisk: stable.zeroDisk, shot: shot.method };</pre>
+<span class="kw">return</span> { res, roi, oracle: <span class="kw">await</span> cua.oracle.<span class="fn">status</span>() };</pre>
         </div>
       </div>
 
-      <div id="tab-guard" class="tab-panel">
+      <div id="tab-recipe" class="tab-panel">
         <div class="code-box">
           <div class="code-header">
-            <span>4 大双语弹窗预设 + 零 LLM 参数化宏 + 三源事件触发器</span>
-            <button class="copy-btn" onclick="copyText('code-guard', this)">复制代码</button>
+            <span>Ghost 隐身窗 + WGC 12 FPS 原生悬浮 PiP + 0-Token 语义蓝图蒸馏与复跑</span>
+            <button class="copy-btn" onclick="copyText('code-recipe', this)">复制代码</button>
           </div>
-          <pre id="code-guard"><span class="kw">await</span> cua.autopilot.<span class="fn">armPreset</span>(<span class="str">"revitSafe"</span>); <span class="cmt">// revitSafe / installerNext / officeSafe / browserNoise</span>
+          <pre id="code-recipe"><span class="kw">const</span> win = <span class="kw">await</span> cua.<span class="fn">findWindow</span>({ process: <span class="str">"notepad"</span> });
+<span class="kw">await</span> win.<span class="fn">enterGhostMode</span>({ alpha: 1, clickThrough: <span class="kw">true</span> });
+<span class="kw">await</span> cua.pip.<span class="fn">show</span>(win.hwnd, { title: <span class="str">"Ghost 实时监看"</span>, zoom: 1 }); <span class="cmt">// 永不抢焦，双击切 1×/2×/3×</span>
 
-cua.macro.<span class="fn">save</span>(<span class="str">"revit_wait"</span>, [
-  { op: <span class="str">"findWindow"</span>, process: <span class="str">"{{proc}}"</span> },
-  { op: <span class="str">"waitVisualStable"</span>, opts: { stableMs: 300, intervalMs: 60 } }
-]);
-<span class="kw">const</span> macroRes = <span class="kw">await</span> cua.macro.<span class="fn">run</span>(<span class="str">"revit_wait"</span>, { proc: <span class="str">"revit"</span> });
+<span class="cmt">// 第 1 次录制并蒸馏去坐标语义配方（支持 {{var}} 变量槽）</span>
+<span class="kw">await</span> cua.recipe.<span class="fn">startRecording</span>(<span class="str">"export_bom"</span>, <span class="str">"填写项目名并导出"</span>);
+<span class="kw">await</span> win.<span class="fn">setValue</span>({ automationId: <span class="str">"txtProject"</span> }, <span class="str">"{{projectName}}"</span>);
+<span class="kw">await</span> win.<span class="fn">click</span>({ automationId: <span class="str">"btnExport"</span> }, { verifyEffect: <span class="kw">true</span>, selfHeal: <span class="kw">true</span> });
+<span class="kw">await</span> cua.recipe.<span class="fn">stopRecording</span>(<span class="kw">true</span>);
 
-<span class="kw">await</span> cua.triggers.<span class="fn">add</span>({ id: <span class="str">"clip-url"</span>, kind: <span class="str">"clipboard"</span>, pattern: <span class="str">"https://"</span> });
+<span class="cmt">// 第 2 次起纯 C# 本地 0-Token 秒跑（UI 控件重排自动三阶回绑）</span>
+<span class="kw">const</span> replay = <span class="kw">await</span> cua.recipe.<span class="fn">run</span>(<span class="str">"export_bom"</span>, { projectName: <span class="str">"MEP-B12"</span> }, { hwnd: win.hwnd });
+<span class="kw">await</span> cua.pip.<span class="fn">hide</span>();
+<span class="kw">await</span> win.<span class="fn">exitGhostMode</span>();
 cua.<span class="fn">done</span>();
-<span class="kw">return</span> { macroRes, studioUrl: cua.<span class="fn">studioUrl</span>() };</pre>
+<span class="kw">return</span> replay;</pre>
         </div>
       </div>
 
@@ -496,15 +514,15 @@ cua.<span class="fn">done</span>();
       <div id="tab-cli" class="tab-panel">
         <div class="code-box">
           <div class="code-header">
-            <span>全局 wincua v4.5 CLI — 任意终端、Python、TypeScript、n8n 或外部 Agent 一行直调</span>
+            <span>全局 wincua v5.0 CLI — 终端、Python、TypeScript、n8n 或任意 Agent 一行直调</span>
             <button class="copy-btn" onclick="copyText('code-cli', this)">复制命令</button>
           </div>
-          <pre id="code-cli">wincua status                 <span class="cmt"># 查看 WGC GPU 引擎、UIA 3.0、UIPI 提权与队列</span>
-wincua digest                 <span class="cmt"># &lt;200 Token 全局桌面摘要</span>
-wincua pick 2000              <span class="cmt"># 2 秒后拾取鼠标下控件并输出定位代码</span>
-wincua bench 459944 30        <span class="cmt"># 跑 WGC GPU vs PrintWindow 30 帧基准</span>
-wincua studio                 <span class="cmt"># 在浏览器打开内嵌 Live Studio 实时监控台</span>
-wincua ghost-restore          <span class="cmt"># 一键还原全部幽灵隐身窗口</span>
+          <pre id="code-cli">wincua doctor                 <span class="cmt"># 全链路体检（.NET 9 / UIA3 / WGC GPU / 安全边界）</span>
+wincua pip 459944 1           <span class="cmt"># 呼出原生 WGC 12 FPS 非抢焦悬浮 PiP 小窗（off 关闭）</span>
+wincua oracle                 <span class="cmt"># 查看 RouteOracle 自学习路由表（oracle reset 重置）</span>
+wincua recipe list            <span class="cmt"># 列出已自动蒸馏的 0-Token 语义蓝图</span>
+wincua recipe run export_bom projectName=B12  <span class="cmt"># 本地 0-Token 秒跑蓝图</span>
+wincua studio                 <span class="cmt"># 一次性票据鉴权打开 Live Studio 实时监控台</span>
 wincua stop                   <span class="cmt"># 紧急终止全部任务（同步还原幽灵窗）</span></pre>
         </div>
       </div>
@@ -513,23 +531,23 @@ wincua stop                   <span class="cmt"># 紧急终止全部任务（同
     <!-- Section 6: Install -->
     <section id="install">
       <h2 class="sec-title">30 秒全生态一键安装（零依赖跨机即用）</h2>
-      <p class="sec-desc">支持 Windows 10 (1903+) / 11 (x64)，旧系统自动无缝降级 PrintWindow，无需配置 Python 虚拟环境。</p>
+      <p class="sec-desc">支持 Windows 10 (1903+) / 11 (x64)，RDP / VM / 旧系统自动无缝降级零落盘内存 PrintWindow。</p>
       <p class="sec-tech">Requires Node.js 18+ &amp; .NET 9 Desktop Runtime (or auto-builds with any .NET 6/8/9/10 SDK)</p>
       <div class="steps">
         <div class="step">
           <div class="step-num">1</div>
-          <h4>下载 v4.5 便携包</h4>
-          <p>从 <a href="https://github.com/qiubite0/win-cua/releases/latest">GitHub Releases</a> 下载 <code class="inline">win-cua-v4.5.0.zip</code> 并解压。</p>
+          <h4>下载 v5.0 便携包</h4>
+          <p>从 <a href="https://github.com/qiubite0/win-cua/releases/latest">GitHub Releases</a> 下载 <code class="inline">win-cua-v5.0.0.zip</code> 并解压。</p>
         </div>
         <div class="step">
           <div class="step-num">2</div>
           <h4>双击全生态接入</h4>
-          <p>双击 <code class="inline">一键安装.bat</code>，自动接入 <strong>Antigravity + Claude Code + Codex + 全局 wincua CLI</strong> 并完成 WGC GPU 自检。</p>
+          <p>双击 <code class="inline">一键安装.bat</code>，自动接入 <strong>Antigravity + Claude Code + Codex + 全局 wincua CLI</strong> 并完成 v5.0 内核自检。</p>
         </div>
         <div class="step">
           <div class="step-num">3</div>
-          <h4>打开 Live Studio 监工</h4>
-          <p>运行 <code class="inline">wincua studio</code> 在浏览器实时观看 AI 后台操作，或运行 <code class="inline">scripts\Enable-AdminDaemon.ps1</code> 穿透管理员版软件。</p>
+          <h4>开启 PiP 监工与蓝图飞轮</h4>
+          <p>运行 <code class="inline">wincua pip &lt;hwnd&gt;</code> 实时透视隐身窗，或用 <code class="inline">cua.recipe</code> 将高频桌面任务沉淀为 0-Token 本地蓝图。</p>
         </div>
       </div>
 
@@ -547,7 +565,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1</pre>
 
   <footer>
     <div class="container">
-      WinCUA v4.5.0 · Open-sourced under <a href="https://github.com/qiubite0/win-cua/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> by <a href="https://github.com/qiubite0" target="_blank" rel="noopener">qiubite0</a>
+      WinCUA v5.0.0 · Open-sourced under <a href="https://github.com/qiubite0/win-cua/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> by <a href="https://github.com/qiubite0" target="_blank" rel="noopener">qiubite0</a>
     </div>
   </footer>
 

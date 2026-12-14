@@ -1,12 +1,12 @@
 {
   "name": "win-cua",
-  "displayName": "WinCUA v4.5 (OS-Native Autonomous Desktop Kernel)",
-  "version": "4.5.0",
-  "description": "Windows-native v4.5 Autonomous Desktop Kernel: WGC + D3D11 60-120 FPS zero-occlusion GPU capture, Ghost Mode, SetWinEventHook + zero-LLM DialogAutoPilot, immutable bounded Capability Manifests, DangerGuard, declarative run_steps, zero-dep Python/TS SDKs, synthetic virtual cursor + WDA_EXCLUDEFROMCAPTURE HUD, and XSS-hardened Live Studio.",
+  "displayName": "WinCUA v5.0 (OS-Native Closed-Loop Desktop Kernel)",
+  "version": "5.0.0",
+  "description": "Windows-native v5.0 Closed-Loop Autonomous Desktop Kernel: Causal 3-channel self-healing execution + RouteOracle, Shadow UI Graph (<2ms zero-dirty hit) + 3-tier deterministic rebind, GPU Dirty-ROI Delta Vision (-70~90% tokens), 0-Token Auto-Distilled Semantic Recipes, WGC 12 FPS native non-activating PiP mirror (Ghost-capable) + trapezoidal physics cursor, [secure] root password redaction, WGC+D3D11 63.5 FPS, SetWinEventHook DialogAutoPilot, and 0 npm/NuGet deps.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Run cua.desktopDigest() and open WinCUA v4.0 Live Studio",
-    "Arm revitSafe or installerNext AutoPilot preset and benchmark WGC GPU vs PrintWindow",
-    "Use Ghost Mode, smartClick, or 0-Token macros across Revit / CAD / Excel / WeChat / Browser"
+    "Run cua.desktopDigest() and open WGC PiP preview or Live Studio",
+    "Use win.act({ role, name, verifyEffect: true, selfHeal: true, returnDiff: true }) for single-RPC closed-loop control",
+    "Distill a recurring Revit / CAD / Excel / WeChat workflow into a 0-Token self-healing recipe via cua.recipe"
   ]
 }

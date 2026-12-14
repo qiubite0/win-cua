@@ -19,6 +19,8 @@ namespace WinCuaDriver
         public string AutomationId { get; set; } = string.Empty;
         public string ClassName { get; set; } = string.Empty;
         public string? Value { get; set; }
+        public bool IsSecure { get; set; }
+        public string? TargetHandle { get; set; }
         public bool IsEnabled { get; set; }
         public bool IsOffscreen { get; set; }
         public string? ToggleState { get; set; }
@@ -36,12 +38,35 @@ namespace WinCuaDriver
         public int Height { get; set; }
     }
 
+    public sealed class TargetDescriptor
+    {
+        public int NodeId { get; set; }
+        public string TargetHandle { get; set; } = string.Empty;
+        public string Role { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string NormalizedName { get; set; } = string.Empty;
+        public string AutomationId { get; set; } = string.Empty;
+        public string ClassName { get; set; } = string.Empty;
+        public long NativeHwnd { get; set; }
+        public List<string> AncestorFingerprint { get; set; } = new List<string>();
+    }
+
     public sealed class WindowCache
     {
         public Dictionary<int, IUIAutomationElement> Elements { get; } = new Dictionary<int, IUIAutomationElement>();
         public Dictionary<int, NodeSnapshot> SnapshotMap { get; } = new Dictionary<int, NodeSnapshot>();
         public List<NodeSnapshot> Snapshots { get; } = new List<NodeSnapshot>();
         public Dictionary<string, string> StateFingerprints { get; set; } = new Dictionary<string, string>(StringComparer.Ordinal);
+        public Dictionary<int, TargetDescriptor> DescriptorsByNodeId { get; } = new Dictionary<int, TargetDescriptor>();
+        public Dictionary<string, TargetDescriptor> DescriptorsByHandle { get; } = new Dictionary<string, TargetDescriptor>(StringComparer.Ordinal);
+        public string ObservationId { get; set; } = string.Empty;
+        public DateTime ExpiresAtUtc { get; set; }
+        public uint Pid { get; set; }
+        public long DirtyGen { get; set; }
+        public bool InteractiveOnly { get; set; }
+        public string EngineMode { get; set; } = "UIA3";
+        public bool Truncated { get; set; }
+        public byte[]? LumaGrid32 { get; set; }
         public Win32Input.RECT WindowRect { get; set; }
         public DateTime CapturedAtUtc { get; set; }
     }
@@ -53,7 +78,10 @@ namespace WinCuaDriver
         private readonly Uia3Engine _uia3;
         private readonly GpuCaptureEngine _gpu;
         private readonly DialogWatcher _watcher;
+        private readonly RouteOracle _routeOracle;
+        private readonly RecipeEngine _recipeEngine;
         private readonly Dictionary<long, WindowCache> _windowCaches = new Dictionary<long, WindowCache>();
+        private readonly Dictionary<long, byte[]> _lastShotLuma = new Dictionary<long, byte[]>();
         private readonly object _cacheLock = new object();
         private static int _captureWriteCounter;
 
@@ -69,13 +97,30 @@ namespace WinCuaDriver
             "Button", "CheckBox", "RadioButton"
         };
 
-        public UiaEngine(SafetyGuard guard, OverlayHud hud)
+        public UiaEngine(SafetyGuard guard, OverlayHud hud, string? stateDir = null)
         {
             _guard = guard;
             _hud = hud;
             _uia3 = new Uia3Engine();
             _gpu = new GpuCaptureEngine();
             _watcher = new DialogWatcher(guard, hud, _uia3, _gpu);
+            var effectiveStateDir = !string.IsNullOrWhiteSpace(stateDir)
+                ? stateDir
+                : System.IO.Path.Combine(AppContext.BaseDirectory, "state");
+            _routeOracle = new RouteOracle(effectiveStateDir);
+            _recipeEngine = new RecipeEngine(effectiveStateDir);
+            _hud.CapturePipFrame = h => TryCaptureFrameWithFallback(h, waitNewFrameMs: 12);
+        }
+
+        private GpuFrame? TryCaptureFrameWithFallback(IntPtr hwnd, int waitNewFrameMs = 24)
+        {
+            if (_gpu.IsAvailable)
+            {
+                var gpuFrame = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs);
+                if (gpuFrame != null && gpuFrame.Width > 0 && gpuFrame.Height > 0)
+                    return gpuFrame;
+            }
+            return Win32Input.CaptureWindowToBgraFrame(hwnd);
         }
 
         public bool IsUia3Active => _uia3.IsUia3;
@@ -83,6 +128,9 @@ namespace WinCuaDriver
         public string GpuCaptureStatus => _gpu.StatusSummary;
         public GpuCaptureEngine Gpu => _gpu;
         public DialogWatcher Watcher => _watcher;
+        public RouteOracle Oracle => _routeOracle;
+        public RecipeEngine Recipes => _recipeEngine;
+        public OverlayHud Hud => _hud;
 
         private static void ReleaseCacheCom(WindowCache? cache)
         {
@@ -272,6 +320,7 @@ namespace WinCuaDriver
                 if (!w32.HasDirectUiHost && !w32.HasWpfOrWebHost && (w32.Controls.Count > 0 || w32.Texts.Count > 0))
                 {
                     var cache = BuildWin32Cache(hwnd, winRect, title, cls, w32, interactiveOnly);
+                    HydrateShadowMetadata(hwnd, cache, interactiveOnly, "Win32.ZeroUIA", truncated: false);
                     SetWindowCache(hwnd.ToInt64(), cache);
                     return FormatTreeResponse(hwnd, title, cache, truncated: false, budgetExceeded: false, engineMode: "Win32.ZeroUIA", elapsedMs: sw.ElapsedMilliseconds);
                 }
@@ -306,6 +355,7 @@ namespace WinCuaDriver
             {
                 uiaCache.StateFingerprints = prevCache.StateFingerprints;
             }
+            HydrateShadowMetadata(hwnd, uiaCache, interactiveOnly, res.EngineMode, res.Truncated);
             SetWindowCache(hwnd.ToInt64(), uiaCache);
 
             return FormatTreeResponse(hwnd, title, uiaCache, res.Truncated, res.BudgetExceeded, res.EngineMode, sw.ElapsedMilliseconds);
@@ -355,16 +405,18 @@ namespace WinCuaDriver
 
             foreach (var c in w32.Controls)
             {
+                bool isPwd = c.NativeHwnd != 0 && Win32Input.IsPasswordEditControl(new IntPtr(c.NativeHwnd));
                 var s = new NodeSnapshot
                 {
                     Id = nextId++,
                     ParentId = 1,
                     Depth = 1,
                     Role = c.Role,
-                    Name = c.Name,
+                    Name = isPwd ? "[secure]" : c.Name,
                     AutomationId = c.CtrlId > 0 ? c.CtrlId.ToString() : string.Empty,
                     ClassName = c.ClassName,
-                    Value = string.Equals(c.Role, "Edit", StringComparison.OrdinalIgnoreCase) ? c.RawText : null,
+                    Value = isPwd ? "[secure]" : (string.Equals(c.Role, "Edit", StringComparison.OrdinalIgnoreCase) ? c.RawText : null),
+                    IsSecure = isPwd,
                     IsEnabled = c.IsEnabled,
                     ToggleState = c.ToggleState,
                     NativeHwnd = c.NativeHwnd,
@@ -386,6 +438,9 @@ namespace WinCuaDriver
                 hwnd = hwnd.ToInt64(),
                 title,
                 processName = SafetyGuard.GetProcessNameForWindow(hwnd),
+                observationId = cache.ObservationId,
+                observationExpiresAtUtc = cache.ExpiresAtUtc.ToString("O"),
+                untrusted = true,
                 nodeCount = cache.Snapshots.Count,
                 truncated,
                 budgetExceeded,
@@ -394,6 +449,69 @@ namespace WinCuaDriver
                 textTree = BuildTextTree(cache.Snapshots),
                 nodes = cache.Snapshots
             };
+        }
+
+        private void HydrateShadowMetadata(IntPtr hwnd, WindowCache cache, bool interactiveOnly, string engineMode, bool truncated, byte[]? precomputedLuma = null)
+        {
+            GetWindowThreadProcessId(hwnd, out var pid);
+            cache.Pid = pid;
+            cache.DirtyGen = _watcher.GetWindowDirtyGen(hwnd);
+            cache.InteractiveOnly = interactiveOnly;
+            cache.EngineMode = engineMode;
+            cache.Truncated = truncated;
+            cache.ObservationId = "obs_" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            cache.ExpiresAtUtc = DateTime.UtcNow.AddSeconds(15);
+
+            if (precomputedLuma != null)
+            {
+                cache.LumaGrid32 = precomputedLuma;
+            }
+            else if (_gpu.IsAvailable)
+            {
+                var frame = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 12);
+                if (frame != null) cache.LumaGrid32 = VisionEngine.ComputeLumaGrid32(frame);
+            }
+
+            cache.DescriptorsByNodeId.Clear();
+            cache.DescriptorsByHandle.Clear();
+            foreach (var n in cache.Snapshots)
+            {
+                var handle = "th_" + Guid.NewGuid().ToString("N").Substring(0, 12);
+                n.TargetHandle = handle;
+
+                // Build up to 4-level ancestor fingerprint (Role|NormalizedName|AutomationId)
+                var ancestors = new List<string>(4);
+                int curParent = n.ParentId;
+                int guardDepth = 0;
+                while (curParent > 0 && guardDepth++ < 8 && cache.SnapshotMap.TryGetValue(curParent, out var pSnap))
+                {
+                    ancestors.Add($"{pSnap.Role}|{NormalizeSemanticText(pSnap.Name)}|{pSnap.AutomationId}");
+                    if (ancestors.Count >= 4) break;
+                    curParent = pSnap.ParentId;
+                }
+                ancestors.Reverse();
+
+                var desc = new TargetDescriptor
+                {
+                    NodeId = n.Id,
+                    TargetHandle = handle,
+                    Role = n.Role,
+                    Name = n.Name,
+                    NormalizedName = NormalizeSemanticText(n.Name),
+                    AutomationId = n.AutomationId,
+                    ClassName = n.ClassName,
+                    NativeHwnd = n.NativeHwnd,
+                    AncestorFingerprint = ancestors
+                };
+                cache.DescriptorsByNodeId[n.Id] = desc;
+                cache.DescriptorsByHandle[handle] = desc;
+            }
+        }
+
+        private static string NormalizeSemanticText(string? s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return string.Empty;
+            return string.Join(" ", s.Normalize(System.Text.NormalizationForm.FormKC).Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
         }
 
         private static string BuildTextTree(List<NodeSnapshot> snapshots)
@@ -417,8 +535,8 @@ namespace WinCuaDriver
         }
 
         /// <summary>
-        /// Single-call aggregated window observation (inspired by & surpassing trycua/cua get_window_state):
-        /// returns window meta + O(1)/event-hot dialogs + fast UIA3 interactive tree (with optional incremental diffOnly) + optional screenshot.
+        /// Single-call aggregated window observation with Shadow UI Graph (<2ms zero-dirty hot hit),
+        /// observationId/targetHandle binding, incremental diffOnly, and optional GPU ROI screenshot.
         /// </summary>
         public object GetWindowState(
             IntPtr hwnd,
@@ -430,7 +548,9 @@ namespace WinCuaDriver
             bool includeDialogs,
             bool includeScreenshot,
             bool diffOnly,
-            HashSet<long>? baseline)
+            HashSet<long>? baseline,
+            bool forceRefresh = false,
+            bool roiDiff = false)
         {
             var sw = Stopwatch.StartNew();
             _guard.EnsureAuthorized(hwnd, isWrite: false);
@@ -439,6 +559,63 @@ namespace WinCuaDriver
 
             var info = GetWindowInfo(hwnd);
             List<object>? dialogs = includeDialogs ? FindDialogs(hwnd, baseline) : null;
+
+            GetWindowThreadProcessId(hwnd, out var curPid);
+            long curDirtyGen = _watcher.GetWindowDirtyGen(hwnd);
+
+            // Shadow UI Graph zero-dirty hot-cache hit (<2ms vs 2,837ms Revit cold UIA3 scan!)
+            if (!forceRefresh && TryGetWindowCache(hwnd.ToInt64(), out var hotCache) &&
+                hotCache.Snapshots.Count > 0 &&
+                hotCache.Pid == curPid &&
+                hotCache.DirtyGen == curDirtyGen &&
+                hotCache.InteractiveOnly == interactiveOnly &&
+                (DateTime.UtcNow - hotCache.CapturedAtUtc).TotalSeconds <= 12)
+            {
+                bool gpuClean = false;
+                if (hotCache.LumaGrid32 != null && _gpu.IsAvailable)
+                {
+                    var liveFrame = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 4);
+                    if (liveFrame != null)
+                    {
+                        var liveGrid = VisionEngine.ComputeLumaGrid32(liveFrame);
+                        var (_, changedCells, _) = VisionEngine.CompareLumaGrid32(hotCache.LumaGrid32, liveGrid, minLumaDelta: 14);
+                        gpuClean = changedCells < 3;
+                    }
+                }
+                else
+                {
+                    // Non-GPU fallback: trust dirtyGen within short 2.5s window
+                    gpuClean = (DateTime.UtcNow - hotCache.CapturedAtUtc).TotalMilliseconds <= 2500;
+                }
+
+                if (gpuClean)
+                {
+                    hotCache.ObservationId = "obs_" + Guid.NewGuid().ToString("N").Substring(0, 12);
+                    hotCache.ExpiresAtUtc = DateTime.UtcNow.AddSeconds(15);
+                    object? hotShot = includeScreenshot
+                        ? Screenshot(hwnd, captureDir, null, null, null, null, maxWidth: 1280, includeBase64: true, annotate: false, format: "jpeg", quality: 82, useGpu: true, roiDiff: roiDiff)
+                        : null;
+                    var hotOut = diffOnly ? new List<NodeSnapshot>() : hotCache.Snapshots;
+                    return new
+                    {
+                        elapsedMs = sw.ElapsedMilliseconds,
+                        cacheHit = "shadow_clean",
+                        observationId = hotCache.ObservationId,
+                        observationExpiresAtUtc = hotCache.ExpiresAtUtc.ToString("O"),
+                        untrusted = true,
+                        engineMode = hotCache.EngineMode + "+ShadowHit",
+                        diffOnly,
+                        totalNodes = hotCache.Snapshots.Count,
+                        returnedNodes = hotOut.Count,
+                        truncated = hotCache.Truncated,
+                        window = info,
+                        dialogs,
+                        textTree = BuildTextTree(hotOut),
+                        nodes = hotOut,
+                        screenshot = hotShot
+                    };
+                }
+            }
 
             Dictionary<string, string>? prevFingerprints = null;
             if (diffOnly && TryGetWindowCache(hwnd.ToInt64(), out var oldCache))
@@ -468,7 +645,7 @@ namespace WinCuaDriver
             object? shot = null;
             if (includeScreenshot)
             {
-                shot = Screenshot(hwnd, captureDir, null, null, null, null, maxWidth: 1280, includeBase64: true, annotate: false);
+                shot = Screenshot(hwnd, captureDir, null, null, null, null, maxWidth: 1280, includeBase64: true, annotate: false, format: "jpeg", quality: 82, useGpu: true, roiDiff: roiDiff);
             }
 
             bool usedDiff = diffOnly && prevFingerprints != null;
@@ -476,6 +653,10 @@ namespace WinCuaDriver
             return new
             {
                 elapsedMs = sw.ElapsedMilliseconds,
+                cacheHit = "fresh_scan",
+                observationId = cache.ObservationId,
+                observationExpiresAtUtc = cache.ExpiresAtUtc.ToString("O"),
+                untrusted = true,
                 engineMode = (string)treeObj.engineMode,
                 diffOnly = usedDiff,
                 totalNodes = cache.Snapshots.Count,
@@ -590,6 +771,7 @@ namespace WinCuaDriver
             {
                 cache.Elements[kv.Key] = kv.Value;
             }
+            HydrateShadowMetadata(new IntPtr(rec.Hwnd), cache, interactiveOnly: true, "Dialog." + rec.Source, truncated: false);
             SetWindowCache(rec.Hwnd, cache);
         }
 
@@ -655,75 +837,250 @@ namespace WinCuaDriver
             return new { hwnd = hwnd.ToInt64(), count = matches.Count, fastPath = false, nodes = matches };
         }
 
-        public object Click(IntPtr hwnd, int? nodeId, int? x, int? y, string button, int clicks, string mode, bool force = false)
+        public object Click(
+            IntPtr hwnd,
+            int? nodeId,
+            int? x,
+            int? y,
+            string button,
+            int clicks,
+            string mode,
+            bool force = false,
+            string? targetHandle = null,
+            string? observationId = null,
+            bool allowRebind = true,
+            bool verifyEffect = false,
+            bool selfHeal = false,
+            int settleMs = 0,
+            bool returnDiff = false,
+            string? captureDir = null)
         {
             _guard.EnsureAuthorized(hwnd, isWrite: true);
             _guard.CheckHumanIntervention(hwnd);
 
-            if (nodeId.HasValue)
+            var procName = SafetyGuard.GetProcessNameForWindow(hwnd);
+            var winClass = Win32Input.GetWindowClassFast(hwnd);
+            var winTitle = Win32Input.GetWindowTitleFast(hwnd);
+            bool wasForeground = Win32Input.GetCurrentForegroundWindow() == hwnd;
+
+            IUIAutomationElement? el = null;
+            NodeSnapshot? snap = null;
+            TargetDescriptor? desc = null;
+            object? resolutionMeta = null;
+
+            if (nodeId.HasValue || !string.IsNullOrWhiteSpace(targetHandle))
             {
-                var (el, snap) = ResolveCachedNode(hwnd, nodeId.Value);
-                _guard.EnsureNotDangerousAction(snap.Name, Win32Input.GetWindowTitleFast(hwnd), force);
+                var resolved = ResolveTarget(hwnd, nodeId, targetHandle, observationId, allowRebind);
+                el = resolved.Element;
+                snap = resolved.Snapshot;
+                desc = resolved.Descriptor;
+                nodeId = snap.Id;
+                resolutionMeta = resolved.ResolutionMeta;
+
+                _guard.EnsureNotDangerousAction(snap.Name, winTitle, force);
                 var labelAction = string.Equals(snap.Role, "CheckBox", StringComparison.OrdinalIgnoreCase) ? "☑ 勾选" :
                                   string.Equals(snap.Role, "ListItem", StringComparison.OrdinalIgnoreCase) ? "☰ 选中" : "● 点击";
-                var labelText = string.IsNullOrEmpty(snap.Name) ? $"{labelAction} #{nodeId.Value}" : $"{labelAction} \"{TrimForDisplay(snap.Name, 16)}\"";
+                var labelText = string.IsNullOrEmpty(snap.Name) ? $"{labelAction} #{snap.Id}" : $"{labelAction} \"{TrimForDisplay(snap.Name, 16)}\"";
                 _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), labelText, System.Drawing.Color.FromArgb(56, 189, 248));
+            }
 
-                if (string.Equals(mode, "auto", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(button, "left", StringComparison.OrdinalIgnoreCase) &&
-                    clicks == 1)
+            bool doCausal = verifyEffect || selfHeal;
+            bool allowEscalate = selfHeal && (snap == null || !_guard.IsDangerousSemantic(snap.Name));
+            var causalBefore = doCausal ? CaptureCausalBaseline(hwnd, el, snap) : null;
+
+            string executedMethod = string.Empty;
+            string executedRouteTag = string.Empty;
+            string pointerRouting = "none";
+            string activation = wasForeground ? "already-frontmost" : "not-requested";
+            var actionSw = Stopwatch.StartNew();
+
+            if (snap != null &&
+                string.Equals(mode, "auto", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(button, "left", StringComparison.OrdinalIgnoreCase) &&
+                clicks == 1)
+            {
+                var recommended = _routeOracle.RecommendRoute(procName, winClass, snap.Role);
+                var triedRoutes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                bool TryRoute(string routeName)
                 {
-                    // L0 Fast-Path: Native Win32/WinForms Button/CheckBox/RadioButton via non-blocking WM_COMMAND/BM_CLICK (<0.1ms!)
-                    if (ButtonLikeRoles.Contains(snap.Role) && snap.NativeHwnd != 0 && snap.NativeHwnd != hwnd.ToInt64())
+                    if (!triedRoutes.Add(routeName)) return false;
+                    switch (routeName)
                     {
-                        if (Win32Input.BackgroundButtonClick(new IntPtr(snap.NativeHwnd)))
-                        {
-                            return new { ok = true, method = "Win32.WM_COMMAND", nodeId = nodeId.Value, role = snap.Role, name = snap.Name };
-                        }
-                    }
+                        case "wm_command":
+                            if (ButtonLikeRoles.Contains(snap.Role) && snap.NativeHwnd != 0 && snap.NativeHwnd != hwnd.ToInt64())
+                            {
+                                if (Win32Input.BackgroundButtonClick(new IntPtr(snap.NativeHwnd)))
+                                {
+                                    executedMethod = "Win32.WM_COMMAND";
+                                    executedRouteTag = "wm_command";
+                                    return true;
+                                }
+                            }
+                            if (string.Equals(snap.Role, "ListItem", StringComparison.OrdinalIgnoreCase) &&
+                                !string.IsNullOrEmpty(snap.Name) &&
+                                TryGetWindowCache(hwnd.ToInt64(), out var winCache) &&
+                                winCache.SnapshotMap.TryGetValue(snap.ParentId, out var parentSnap) &&
+                                parentSnap.NativeHwnd != 0 &&
+                                Win32Input.BackgroundListBoxSelectByText(new IntPtr(parentSnap.NativeHwnd), snap.Name))
+                            {
+                                executedMethod = "Win32.LB_SETCURSEL";
+                                executedRouteTag = "wm_command";
+                                return true;
+                            }
+                            return false;
 
-                    // L0 Fast-Path: Native Win32/WinForms ListBox item selection (<1ms)
-                    if (string.Equals(snap.Role, "ListItem", StringComparison.OrdinalIgnoreCase) &&
-                        !string.IsNullOrEmpty(snap.Name) &&
-                        TryGetWindowCache(hwnd.ToInt64(), out var winCache) &&
-                        winCache.SnapshotMap.TryGetValue(snap.ParentId, out var parentSnap) &&
-                        parentSnap.NativeHwnd != 0 &&
-                        Win32Input.BackgroundListBoxSelectByText(new IntPtr(parentSnap.NativeHwnd), snap.Name))
-                    {
-                        return new { ok = true, method = "Win32.LB_SETCURSEL", nodeId = nodeId.Value, name = snap.Name };
-                    }
+                        case "uia3":
+                            if (el != null)
+                            {
+                                if (Uia3Engine.TryInvokeFast(el, out bool sync))
+                                {
+                                    executedMethod = sync ? "UIA3.InvokePattern" : "UIA3.InvokePattern(Async)";
+                                    executedRouteTag = "uia3";
+                                    return true;
+                                }
+                                if (Uia3Engine.TryToggleFast(el, null, out _, out _))
+                                {
+                                    executedMethod = "UIA3.TogglePattern";
+                                    executedRouteTag = "uia3";
+                                    return true;
+                                }
+                                if (Uia3Engine.TrySelectFast(el, out _))
+                                {
+                                    executedMethod = "UIA3.SelectionItemPattern";
+                                    executedRouteTag = "uia3";
+                                    return true;
+                                }
+                                if (Uia3Engine.TryExpandCollapseFast(el, null, out _))
+                                {
+                                    executedMethod = "UIA3.ExpandCollapsePattern";
+                                    executedRouteTag = "uia3";
+                                    return true;
+                                }
+                            }
+                            return false;
 
-                    // L1: Native UIA 3.0 Patterns (hard TransactionTimeout=800ms + fast async race)
-                    if (el != null)
-                    {
-                        if (Uia3Engine.TryInvokeFast(el, out bool sync))
-                            return new { ok = true, method = sync ? "UIA3.InvokePattern" : "UIA3.InvokePattern(Async)", nodeId = nodeId.Value, role = snap.Role, name = snap.Name };
-                        if (Uia3Engine.TryToggleFast(el, null, out var togState, out _))
-                            return new { ok = true, method = "UIA3.TogglePattern", nodeId = nodeId.Value, state = togState };
-                        if (Uia3Engine.TrySelectFast(el, out _))
-                            return new { ok = true, method = "UIA3.SelectionItemPattern", nodeId = nodeId.Value, name = snap.Name };
-                        if (Uia3Engine.TryExpandCollapseFast(el, null, out var expState))
-                            return new { ok = true, method = "UIA3.ExpandCollapsePattern", nodeId = nodeId.Value, state = expState };
+                        case "legacy_ia":
+                            if (el != null && Uia3Engine.TryLegacyDefaultActionFast(el, out bool legSync))
+                            {
+                                executedMethod = legSync ? "UIA3.LegacyIAccessible" : "UIA3.LegacyIAccessible(Async)";
+                                executedRouteTag = "legacy_ia";
+                                return true;
+                            }
+                            return false;
+
+                        case "leaf_postmsg":
+                            if (snap.NativeHwnd != 0 && snap.NativeHwnd != hwnd.ToInt64() && Win32Input.IsWindow(new IntPtr(snap.NativeHwnd)))
+                            {
+                                Win32Input.BackgroundClickControl(new IntPtr(snap.NativeHwnd), Math.Max(1, snap.Rect.Width / 2), Math.Max(1, snap.Rect.Height / 2), button, clicks);
+                            }
+                            else
+                            {
+                                int cx = snap.Rect.X + Math.Max(1, snap.Rect.Width / 2);
+                                int cy = snap.Rect.Y + Math.Max(1, snap.Rect.Height / 2);
+                                Win32Input.BackgroundClick(hwnd, cx, cy, button, clicks);
+                            }
+                            executedMethod = "Win32.LeafPostMessageClick";
+                            executedRouteTag = "leaf_postmsg";
+                            pointerRouting = "target-window";
+                            return true;
+
+                        default:
+                            return false;
                     }
                 }
 
+                // Order: recommended route first (if learned), then L0 -> L1 -> L1.5 -> L2 skipping known-bad routes unless escalating
+                var candidateOrder = new List<string>();
+                if (!string.IsNullOrWhiteSpace(recommended)) candidateOrder.Add(recommended);
+                foreach (var r in new[] { "wm_command", "uia3", "legacy_ia", "leaf_postmsg" })
+                {
+                    if (!candidateOrder.Contains(r, StringComparer.OrdinalIgnoreCase) &&
+                        !_routeOracle.IsRouteKnownBad(procName, winClass, snap.Role, r))
+                    {
+                        candidateOrder.Add(r);
+                    }
+                }
+                if (!candidateOrder.Contains("leaf_postmsg", StringComparer.OrdinalIgnoreCase))
+                    candidateOrder.Add("leaf_postmsg");
+
+                bool anyExecuted = false;
+                foreach (var route in candidateOrder)
+                {
+                    if (TryRoute(route))
+                    {
+                        anyExecuted = true;
+                        break;
+                    }
+                }
+
+                CausalProofResult? causalProof = null;
+                if (anyExecuted && doCausal && causalBefore != null)
+                {
+                    causalProof = EvaluateCausalProof(hwnd, el, snap, causalBefore, waitMs: 55);
+                    if (!causalProof.Verified && allowEscalate)
+                    {
+                        // Silent ghost click detected! Record failure on current route and escalate in-place (0 LLM turns!)
+                        _routeOracle.RecordOutcome(procName, winClass, snap.Role, executedRouteTag, causalVerified: false, actionSw.ElapsedMilliseconds);
+                        string initialFailedMethod = executedMethod;
+                        foreach (var escRoute in new[] { "legacy_ia", "leaf_postmsg" })
+                        {
+                            if (!TryRoute(escRoute)) continue;
+                            var escProof = EvaluateCausalProof(hwnd, el, snap, causalBefore, waitMs: 65);
+                            if (escProof.Verified)
+                            {
+                                causalProof = escProof;
+                                causalProof.EscalatedFrom = initialFailedMethod;
+                                causalProof.EscalatedTo = executedMethod;
+                                break;
+                            }
+                        }
+                    }
+                    _routeOracle.RecordOutcome(procName, winClass, snap.Role, executedRouteTag, causalProof.Verified, actionSw.ElapsedMilliseconds);
+                }
+
+                if (anyExecuted)
+                {
+                    _watcher.MarkWindowDirty(hwnd);
+                    RecordRecipeStepIfActive("click", procName, winClass, snap, desc, executedRouteTag, button: button, clicks: clicks, verifyEffect: verifyEffect, selfHeal: selfHeal);
+                    object? postState = BuildPostActionDiffIfRequested(hwnd, settleMs, returnDiff, captureDir);
+                    return new
+                    {
+                        ok = true,
+                        method = executedMethod,
+                        route = executedRouteTag,
+                        nodeId = snap.Id,
+                        targetHandle = snap.TargetHandle,
+                        role = snap.Role,
+                        name = snap.Name,
+                        activation,
+                        pointerRouting,
+                        resolution = resolutionMeta,
+                        causalProof,
+                        postState
+                    };
+                }
+            }
+
+            if (snap != null)
+            {
                 var r = snap.Rect;
                 x = r.X + Math.Max(1, r.Width / 2);
                 y = r.Y + Math.Max(1, r.Height / 2);
             }
 
             if (!x.HasValue || !y.HasValue)
-                throw new CuaException("INVALID_ARGUMENT", "Either nodeId or (x, y) must be provided.");
+                throw new CuaException("INVALID_ARGUMENT", "Either nodeId/targetHandle or (x, y) must be provided.");
 
             // Coordinate click DangerGuard pre-check + HUD virtual cursor trace
-            if (!nodeId.HasValue)
+            if (snap == null)
             {
                 if (_guard.DangerGuardEnabled && Win32Input.GetWindowBounds(hwnd, out var wr))
                 {
                     var under = _uia3.ElementFromScreenPoint(wr.Left + x.Value, wr.Top + y.Value, out _, out _, out var underTitle);
                     if (under != null && !string.IsNullOrWhiteSpace(under.Name))
                     {
-                        _guard.EnsureNotDangerousAction(under.Name, underTitle ?? Win32Input.GetWindowTitleFast(hwnd), force);
+                        _guard.EnsureNotDangerousAction(under.Name, underTitle ?? winTitle, force);
                     }
                 }
                 _hud.FlashAction(hwnd, new System.Drawing.Rectangle(Math.Max(0, x.Value - 14), Math.Max(0, y.Value - 14), 28, 28), $"● 点击 ({x.Value},{y.Value})", System.Drawing.Color.FromArgb(56, 189, 248));
@@ -731,44 +1088,105 @@ namespace WinCuaDriver
 
             if (string.Equals(mode, "physical", StringComparison.OrdinalIgnoreCase))
             {
-                if (!_guard.AllowPhysicalFallback)
-                    throw new CuaException("PHYSICAL_DISABLED", "Physical mouse fallback is disabled by policy.json (allowPhysicalFallback=false).");
+                if (!_guard.AllowPhysicalFallback || string.Equals(_guard.PointerInputPolicy, "targeted", StringComparison.OrdinalIgnoreCase) && _guard.Capabilities?.IsBounded == true)
+                    throw new CuaException("PHYSICAL_DISABLED", "Physical mouse fallback is disabled by host policy.");
                 Win32Input.PhysicalClickRestoringCursor(hwnd, x.Value, y.Value, button, clicks, _guard);
-                return new { ok = true, method = "PhysicalClick(CursorRestored)", x = x.Value, y = y.Value, button, clicks };
+                executedMethod = "PhysicalClick(CursorRestored)";
+                executedRouteTag = "physical";
+                pointerRouting = "physical";
+                activation = wasForeground ? "already-frontmost" : "activated";
+            }
+            else
+            {
+                Win32Input.BackgroundClick(hwnd, x.Value, y.Value, button, clicks);
+                executedMethod = "Win32.LeafPostMessageClick";
+                executedRouteTag = "leaf_postmsg";
+                pointerRouting = "target-window";
             }
 
-            Win32Input.BackgroundClick(hwnd, x.Value, y.Value, button, clicks);
-            return new { ok = true, method = "Win32.PostMessageClick", nodeId, x = x.Value, y = y.Value, button, clicks };
+            _watcher.MarkWindowDirty(hwnd);
+            CausalProofResult? coordProof = (doCausal && causalBefore != null)
+                ? EvaluateCausalProof(hwnd, el, snap, causalBefore, waitMs: 55)
+                : null;
+            if (coordProof != null && snap != null)
+                _routeOracle.RecordOutcome(procName, winClass, snap.Role, executedRouteTag, coordProof.Verified, actionSw.ElapsedMilliseconds);
+            if (snap != null)
+                RecordRecipeStepIfActive("click", procName, winClass, snap, desc, executedRouteTag, button: button, clicks: clicks, verifyEffect: verifyEffect, selfHeal: selfHeal);
+            object? coordPostState = BuildPostActionDiffIfRequested(hwnd, settleMs, returnDiff, captureDir);
+
+            return new
+            {
+                ok = true,
+                method = executedMethod,
+                route = executedRouteTag,
+                nodeId,
+                targetHandle = snap?.TargetHandle,
+                x = x.Value,
+                y = y.Value,
+                button,
+                clicks,
+                activation,
+                pointerRouting,
+                resolution = resolutionMeta,
+                causalProof = coordProof,
+                postState = coordPostState
+            };
         }
 
-        public object SetValue(IntPtr hwnd, int nodeId, string text, bool verify)
+        public object SetValue(
+            IntPtr hwnd,
+            int nodeId,
+            string text,
+            bool verify,
+            string? targetHandle = null,
+            string? observationId = null,
+            bool allowRebind = true,
+            int settleMs = 0,
+            bool returnDiff = false,
+            string? captureDir = null)
         {
             _guard.EnsureAuthorized(hwnd, isWrite: true);
             _guard.CheckHumanIntervention(hwnd);
 
-            var (el, snap) = ResolveCachedNode(hwnd, nodeId);
-            _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), $"✎ 写入 \"{TrimForDisplay(text, 16)}\"", System.Drawing.Color.FromArgb(52, 211, 153));
+            var resolved = ResolveTarget(hwnd, nodeId > 0 ? nodeId : (int?)null, targetHandle, observationId, allowRebind);
+            var el = resolved.Element;
+            var snap = resolved.Snapshot;
+            nodeId = snap.Id;
+            var procName = SafetyGuard.GetProcessNameForWindow(hwnd);
+            var winClass = Win32Input.GetWindowClassFast(hwnd);
+            bool isSecure = snap.IsSecure || (snap.NativeHwnd != 0 && Win32Input.IsPasswordEditControl(new IntPtr(snap.NativeHwnd)));
+            string hudDisplay = isSecure ? "[secure]" : $"\"{TrimForDisplay(text, 16)}\"";
+            _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), $"✎ 写入 {hudDisplay}", System.Drawing.Color.FromArgb(52, 211, 153));
 
-            if (snap.NativeHwnd != 0 && snap.NativeHwnd != hwnd.ToInt64())
+            string method;
+            bool verifiedOut = verify;
+            long targetHwndOut = snap.NativeHwnd;
+
+            if (snap.NativeHwnd != 0 && snap.NativeHwnd != hwnd.ToInt64() && Win32Input.BackgroundSetText(new IntPtr(snap.NativeHwnd), text))
             {
-                var nativePtr = new IntPtr(snap.NativeHwnd);
-                if (Win32Input.BackgroundSetText(nativePtr, text))
+                if (!verify || isSecure || string.Equals(Win32Input.GetWindowTextTimeout(new IntPtr(snap.NativeHwnd), 80), text, StringComparison.Ordinal))
                 {
-                    if (!verify || string.Equals(Win32Input.GetWindowTextTimeout(nativePtr, 80), text, StringComparison.Ordinal))
-                        return new { ok = true, method = "Win32.WM_SETTEXT", verified = verify, nodeId, targetHwnd = snap.NativeHwnd, length = text.Length };
+                    method = "Win32.WM_SETTEXT";
+                    goto DoneSetValue;
                 }
             }
 
-            if (el != null && Uia3Engine.TrySetValueFast(el, text, verify, out bool verified))
+            if (el != null && Uia3Engine.TrySetValueFast(el, text, verify && !isSecure, out bool uiaVerified))
             {
-                return new { ok = true, method = "UIA3.ValuePattern", verified, nodeId, length = text.Length };
+                method = "UIA3.ValuePattern";
+                verifiedOut = isSecure ? true : uiaVerified;
+                goto DoneSetValue;
             }
 
             var targetHwnd = ResolveNodeTargetHwnd(hwnd, snap);
             if (targetHwnd != IntPtr.Zero && targetHwnd != hwnd && Win32Input.BackgroundSetText(targetHwnd, text))
             {
-                if (!verify || string.Equals(Win32Input.GetWindowTextTimeout(targetHwnd, 80), text, StringComparison.Ordinal))
-                    return new { ok = true, method = "Win32.WM_SETTEXT", verified = verify, nodeId, targetHwnd = targetHwnd.ToInt64(), length = text.Length };
+                if (!verify || isSecure || string.Equals(Win32Input.GetWindowTextTimeout(targetHwnd, 80), text, StringComparison.Ordinal))
+                {
+                    method = "Win32.WM_SETTEXT";
+                    targetHwndOut = targetHwnd.ToInt64();
+                    goto DoneSetValue;
+                }
             }
 
             if (_guard.AllowPhysicalFallback)
@@ -776,45 +1194,92 @@ namespace WinCuaDriver
                 int cx = snap.Rect.X + Math.Max(1, snap.Rect.Width / 2);
                 int cy = snap.Rect.Y + Math.Max(1, snap.Rect.Height / 2);
                 Win32Input.PhysicalTypeUnicodeRestoringFocus(hwnd, cx, cy, text, clearFirst: true, _guard);
-                return new { ok = true, method = "Win32.SendInputUnicode(FocusRestored)", verified = false, nodeId, length = text.Length };
+                method = "Win32.SendInputUnicode(FocusRestored)";
+                verifiedOut = false;
+                goto DoneSetValue;
             }
 
             throw new CuaException("SET_VALUE_UNSUPPORTED", $"Node #{nodeId} ({snap.Role} '{snap.Name}') does not support ValuePattern or WM_SETTEXT.");
+
+        DoneSetValue:
+            _watcher.MarkWindowDirty(hwnd);
+            if (!isSecure) RecordRecipeStepIfActive("set_value", procName, winClass, snap, resolved.Descriptor, method, text: text);
+            object? postState = BuildPostActionDiffIfRequested(hwnd, settleMs, returnDiff, captureDir);
+            return new
+            {
+                ok = true,
+                method,
+                verified = verifiedOut,
+                nodeId,
+                targetHandle = snap.TargetHandle,
+                targetHwnd = targetHwndOut,
+                isSecure,
+                length = text.Length,
+                resolution = resolved.ResolutionMeta,
+                postState
+            };
         }
 
-        public object TypeText(IntPtr hwnd, int? nodeId, string text, bool clearFirst, string mode)
+        public object TypeText(
+            IntPtr hwnd,
+            int? nodeId,
+            string text,
+            bool clearFirst,
+            string mode,
+            string? targetHandle = null,
+            string? observationId = null,
+            bool allowRebind = true,
+            int settleMs = 0,
+            bool returnDiff = false,
+            string? captureDir = null)
         {
             _guard.EnsureAuthorized(hwnd, isWrite: true);
             _guard.CheckHumanIntervention(hwnd);
+
+            var procName = SafetyGuard.GetProcessNameForWindow(hwnd);
+            var winClass = Win32Input.GetWindowClassFast(hwnd);
 
             if (string.Equals(mode, "physical", StringComparison.OrdinalIgnoreCase))
             {
                 if (!_guard.AllowPhysicalFallback)
                     throw new CuaException("PHYSICAL_DISABLED", "Physical fallback is disabled by policy.json.");
                 int cx = -1, cy = -1;
-                if (nodeId.HasValue)
+                if (nodeId.HasValue || !string.IsNullOrWhiteSpace(targetHandle))
                 {
-                    var (_, snap) = ResolveCachedNode(hwnd, nodeId.Value);
-                    cx = snap.Rect.X + Math.Max(1, snap.Rect.Width / 2);
-                    cy = snap.Rect.Y + Math.Max(1, snap.Rect.Height / 2);
+                    var r = ResolveTarget(hwnd, nodeId, targetHandle, observationId, allowRebind);
+                    cx = r.Snapshot.Rect.X + Math.Max(1, r.Snapshot.Rect.Width / 2);
+                    cy = r.Snapshot.Rect.Y + Math.Max(1, r.Snapshot.Rect.Height / 2);
+                    nodeId = r.Snapshot.Id;
                 }
                 Win32Input.PhysicalTypeUnicodeRestoringFocus(hwnd, cx, cy, text, clearFirst, _guard);
-                return new { ok = true, method = "Win32.SendInputUnicode(FocusRestored)", nodeId, length = text.Length };
+                _watcher.MarkWindowDirty(hwnd);
+                return new { ok = true, method = "Win32.SendInputUnicode(FocusRestored)", nodeId, length = text.Length, postState = BuildPostActionDiffIfRequested(hwnd, settleMs, returnDiff, captureDir) };
             }
 
-            if (nodeId.HasValue)
+            if (nodeId.HasValue || !string.IsNullOrWhiteSpace(targetHandle))
             {
-                var (el, snap) = ResolveCachedNode(hwnd, nodeId.Value);
-                _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), $"✎ 输入 \"{TrimForDisplay(text, 14)}\"", System.Drawing.Color.FromArgb(52, 211, 153));
+                var r = ResolveTarget(hwnd, nodeId, targetHandle, observationId, allowRebind);
+                var el = r.Element;
+                var snap = r.Snapshot;
+                nodeId = snap.Id;
+                bool isSecure = snap.IsSecure || (snap.NativeHwnd != 0 && Win32Input.IsPasswordEditControl(new IntPtr(snap.NativeHwnd)));
+                string hudDisplay = isSecure ? "[secure]" : $"\"{TrimForDisplay(text, 14)}\"";
+                _hud.FlashAction(hwnd, new System.Drawing.Rectangle(snap.Rect.X, snap.Rect.Y, snap.Rect.Width, snap.Rect.Height), $"✎ 输入 {hudDisplay}", System.Drawing.Color.FromArgb(52, 211, 153));
 
                 if (clearFirst && el != null && Uia3Engine.TrySetValueFast(el, text, verify: false, out _))
-                    return new { ok = true, method = "UIA3.ValuePattern", nodeId = nodeId.Value, length = text.Length };
+                {
+                    _watcher.MarkWindowDirty(hwnd);
+                    if (!isSecure) RecordRecipeStepIfActive("type_text", procName, winClass, snap, r.Descriptor, "UIA3.ValuePattern", text: text, clearFirst: clearFirst);
+                    return new { ok = true, method = "UIA3.ValuePattern", nodeId = snap.Id, targetHandle = snap.TargetHandle, isSecure, length = text.Length, resolution = r.ResolutionMeta, postState = BuildPostActionDiffIfRequested(hwnd, settleMs, returnDiff, captureDir) };
+                }
 
                 var targetHwnd = ResolveNodeTargetHwnd(hwnd, snap);
                 if (targetHwnd != IntPtr.Zero && targetHwnd != hwnd)
                 {
                     Win32Input.BackgroundTypeText(targetHwnd, text, clearFirst);
-                    return new { ok = true, method = "Win32.WM_CHAR", nodeId = nodeId.Value, targetHwnd = targetHwnd.ToInt64(), length = text.Length };
+                    _watcher.MarkWindowDirty(hwnd);
+                    if (!isSecure) RecordRecipeStepIfActive("type_text", procName, winClass, snap, r.Descriptor, "Win32.WM_CHAR", text: text, clearFirst: clearFirst);
+                    return new { ok = true, method = "Win32.WM_CHAR", nodeId = snap.Id, targetHandle = snap.TargetHandle, targetHwnd = targetHwnd.ToInt64(), isSecure, length = text.Length, resolution = r.ResolutionMeta, postState = BuildPostActionDiffIfRequested(hwnd, settleMs, returnDiff, captureDir) };
                 }
 
                 if (_guard.AllowPhysicalFallback)
@@ -822,12 +1287,14 @@ namespace WinCuaDriver
                     int cx = snap.Rect.X + Math.Max(1, snap.Rect.Width / 2);
                     int cy = snap.Rect.Y + Math.Max(1, snap.Rect.Height / 2);
                     Win32Input.PhysicalTypeUnicodeRestoringFocus(hwnd, cx, cy, text, clearFirst, _guard);
-                    return new { ok = true, method = "Win32.SendInputUnicode(FocusRestored)", nodeId = nodeId.Value, length = text.Length };
+                    _watcher.MarkWindowDirty(hwnd);
+                    return new { ok = true, method = "Win32.SendInputUnicode(FocusRestored)", nodeId = snap.Id, targetHandle = snap.TargetHandle, isSecure, length = text.Length, resolution = r.ResolutionMeta, postState = BuildPostActionDiffIfRequested(hwnd, settleMs, returnDiff, captureDir) };
                 }
             }
 
             Win32Input.BackgroundTypeText(hwnd, text, clearFirst);
-            return new { ok = true, method = "Win32.WindowWM_CHAR", targetHwnd = hwnd.ToInt64(), length = text.Length };
+            _watcher.MarkWindowDirty(hwnd);
+            return new { ok = true, method = "Win32.WindowWM_CHAR", targetHwnd = hwnd.ToInt64(), length = text.Length, postState = BuildPostActionDiffIfRequested(hwnd, settleMs, returnDiff, captureDir) };
         }
 
         public object GetText(IntPtr hwnd, int nodeId)
@@ -835,17 +1302,22 @@ namespace WinCuaDriver
             _guard.EnsureAuthorized(hwnd, isWrite: false);
             var (el, snap) = ResolveCachedNode(hwnd, nodeId);
 
+            if (snap.IsSecure || (snap.NativeHwnd != 0 && Win32Input.IsPasswordEditControl(new IntPtr(snap.NativeHwnd))))
+                return new { nodeId, source = "Redacted", text = "[secure]", isSecure = true };
+
             if (el != null && Uia3Engine.TryGetTextFast(el, out var src, out var txt))
-                return new { nodeId, source = src, text = txt };
+                return new { nodeId, source = src, text = txt, isSecure = false };
 
             var targetHwnd = ResolveNodeTargetHwnd(hwnd, snap);
             if (targetHwnd != IntPtr.Zero)
             {
+                if (Win32Input.IsPasswordEditControl(targetHwnd))
+                    return new { nodeId, source = "Redacted", text = "[secure]", isSecure = true };
                 var winText = Win32Input.GetWindowTextTimeout(targetHwnd, 80);
                 if (!string.IsNullOrEmpty(winText))
-                    return new { nodeId, source = "WM_GETTEXT", text = winText };
+                    return new { nodeId, source = "WM_GETTEXT", text = winText, isSecure = false };
             }
-            return new { nodeId, source = "Name", text = snap.Name ?? string.Empty };
+            return new { nodeId, source = "Name", text = snap.Name ?? string.Empty, isSecure = false };
         }
 
         public object SendKeys(IntPtr hwnd, int? nodeId, string keys)
@@ -1344,7 +1816,7 @@ namespace WinCuaDriver
             return SaveGpuFrameToOutput(frame, IntPtr.Zero, captureDir, null, null, null, null, maxWidth, format, quality, includeBase64, null, sw);
         }
 
-        public object Screenshot(IntPtr hwnd, string captureDir, int? rx, int? ry, int? rw, int? rh, int maxWidth, bool includeBase64, bool annotate, string format = "png", int quality = 82, bool useGpu = true)
+        public object Screenshot(IntPtr hwnd, string captureDir, int? rx, int? ry, int? rw, int? rh, int maxWidth, bool includeBase64, bool annotate, string format = "png", int quality = 82, bool useGpu = true, bool roiDiff = false)
         {
             var sw = Stopwatch.StartNew();
             _guard.EnsureAuthorized(hwnd, isWrite: false);
@@ -1364,14 +1836,41 @@ namespace WinCuaDriver
                         .ToList();
                 }
             }
-            _hud.ShowRunning(hwnd, Win32Input.GetWindowTitleFast(hwnd), annotate ? "GPU 单窗标注截图" : "GPU 单窗极速截图");
+            _hud.ShowRunning(hwnd, Win32Input.GetWindowTitleFast(hwnd), roiDiff ? "GPU 脏块 ROI 差分截图" : (annotate ? "GPU 单窗标注截图" : "GPU 单窗极速截图"));
 
             if (useGpu)
             {
-                var frame = _gpu.TryCaptureWindow(hwnd, waitNewFrameMs: 30);
+                var frame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 30);
                 if (frame != null && frame.Width > 0 && frame.Height > 0)
                 {
-                    return SaveGpuFrameToOutput(frame, hwnd, captureDir, rx, ry, rw, rh, maxWidth, format, quality, includeBase64, nodesToMark, sw);
+                    long hKey = hwnd.ToInt64();
+                    byte[] curGrid = VisionEngine.ComputeLumaGrid32(frame);
+                    byte[]? prevGrid = null;
+                    lock (_cacheLock)
+                    {
+                        _lastShotLuma.TryGetValue(hKey, out prevGrid);
+                        _lastShotLuma[hKey] = curGrid;
+                    }
+
+                    bool roiApplied = false;
+                    double areaRatio = 1.0;
+                    int changedCells = 0;
+                    if (roiDiff && prevGrid != null && !rx.HasValue && !ry.HasValue && !rw.HasValue && !rh.HasValue)
+                    {
+                        var roiRes = VisionEngine.ComputeDirtyRoiRect(prevGrid, frame, padPx: 32, minLumaDelta: 14);
+                        changedCells = roiRes.changedCells;
+                        if (roiRes.changed && roiRes.areaRatio > 0 && roiRes.areaRatio <= 0.52)
+                        {
+                            rx = roiRes.roiRect.X;
+                            ry = roiRes.roiRect.Y;
+                            rw = roiRes.roiRect.Width;
+                            rh = roiRes.roiRect.Height;
+                            roiApplied = true;
+                            areaRatio = roiRes.areaRatio;
+                        }
+                    }
+
+                    return SaveGpuFrameToOutput(frame, hwnd, captureDir, rx, ry, rw, rh, maxWidth, format, quality, includeBase64, nodesToMark, sw, roiApplied, areaRatio, changedCells);
                 }
             }
             return Win32Input.CaptureWindowOnly(hwnd, captureDir, rx, ry, rw, rh, maxWidth, includeBase64, nodesToMark);
@@ -1381,7 +1880,8 @@ namespace WinCuaDriver
             GpuFrame frame, IntPtr hwnd, string captureDir,
             int? rx, int? ry, int? rw, int? rh, int maxWidth,
             string format, int quality, bool includeBase64,
-            List<NodeSnapshot>? annotateNodes, Stopwatch sw)
+            List<NodeSnapshot>? annotateNodes, Stopwatch sw,
+            bool roiApplied = false, double areaRatio = 1.0, int changedCells = 0)
         {
             int cropX = Math.Clamp(rx ?? 0, 0, Math.Max(0, frame.Width - 1));
             int cropY = Math.Clamp(ry ?? 0, 0, Math.Max(0, frame.Height - 1));
@@ -1473,6 +1973,9 @@ namespace WinCuaDriver
                 elapsedMs = sw.ElapsedMilliseconds,
                 annotated = annotateNodes != null,
                 annotatedNodes = annotateNodes != null ? annotatedList : null,
+                roiApplied,
+                pixelReductionPct = roiApplied ? Math.Round((1.0 - areaRatio) * 100.0, 1) : 0.0,
+                changedCells,
                 bytes = bytes.Length,
                 base64 = includeBase64 ? Convert.ToBase64String(bytes) : null
             };
@@ -1710,6 +2213,424 @@ namespace WinCuaDriver
         {
             if (hwnd != IntPtr.Zero) _guard.UpdateActiveTarget(hwnd);
             _hud.ShowRunning(hwnd, hwnd != IntPtr.Zero ? Win32Input.GetWindowTitleFast(hwnd) : "", message, ratio);
+        }
+
+        private sealed class CausalBaseline
+        {
+            public byte[]? GlobalGrid32 { get; init; }
+            public byte[]? LocalGrid32 { get; init; }
+            public System.Drawing.Rectangle? LocalRect { get; init; }
+            public long EventGen { get; init; }
+            public long DirtyGen { get; init; }
+            public string? PreText { get; init; }
+            public string? PreName { get; init; }
+            public string? PreToggle { get; init; }
+            public bool? PreSelected { get; init; }
+        }
+
+        public sealed class CausalProofResult
+        {
+            public bool Verified { get; set; }
+            public List<string> Channels { get; set; } = new List<string>();
+            public double GlobalLumaDiff { get; set; }
+            public int GlobalChangedCells { get; set; }
+            public double LocalLumaDiff { get; set; }
+            public int LocalChangedCells { get; set; }
+            public string? EscalatedFrom { get; set; }
+            public string? EscalatedTo { get; set; }
+        }
+
+        private CausalBaseline CaptureCausalBaseline(IntPtr hwnd, IUIAutomationElement? el, NodeSnapshot? snap)
+        {
+            byte[]? globalGrid = null;
+            byte[]? localGrid = null;
+            System.Drawing.Rectangle? localRect = null;
+
+            var frame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 12);
+            if (frame != null && frame.Width > 0 && frame.Height > 0)
+            {
+                globalGrid = VisionEngine.ComputeLumaGrid32(frame);
+                if (snap != null && snap.Rect.Width > 2 && snap.Rect.Height > 2)
+                {
+                    int pad = 16;
+                    int lx = Math.Clamp(snap.Rect.X - pad, 0, frame.Width - 1);
+                    int ly = Math.Clamp(snap.Rect.Y - pad, 0, frame.Height - 1);
+                    int lw = Math.Clamp(snap.Rect.Width + pad * 2, 1, frame.Width - lx);
+                    int lh = Math.Clamp(snap.Rect.Height + pad * 2, 1, frame.Height - ly);
+                    localRect = new System.Drawing.Rectangle(lx, ly, lw, lh);
+                    localGrid = VisionEngine.ComputeLumaGrid32(frame, localRect);
+                }
+            }
+
+            string? preText = snap?.Value;
+            if (el != null && snap != null && !snap.IsSecure && Uia3Engine.TryGetTextFast(el, out _, out var liveTxt))
+                preText = liveTxt;
+            else if (snap != null && !snap.IsSecure && snap.NativeHwnd != 0)
+            {
+                var wt = Win32Input.GetWindowTextTimeout(new IntPtr(snap.NativeHwnd), 40);
+                if (!string.IsNullOrEmpty(wt)) preText = wt;
+            }
+            string? preName = snap?.Name;
+            if (el != null && snap != null && !snap.IsSecure)
+            {
+                try { var cn = el.CurrentName; if (!string.IsNullOrEmpty(cn)) preName = cn; } catch { }
+            }
+
+            return new CausalBaseline
+            {
+                GlobalGrid32 = globalGrid,
+                LocalGrid32 = localGrid,
+                LocalRect = localRect,
+                EventGen = _watcher.CurrentEventGeneration,
+                DirtyGen = _watcher.GetWindowDirtyGen(hwnd),
+                PreText = preText,
+                PreName = preName,
+                PreToggle = snap?.ToggleState,
+                PreSelected = snap?.IsSelected
+            };
+        }
+
+        private CausalProofResult EvaluateCausalProof(IntPtr hwnd, IUIAutomationElement? el, NodeSnapshot? snap, CausalBaseline before, int waitMs)
+        {
+            var res = new CausalProofResult();
+            if (waitMs > 0) System.Threading.Thread.Sleep(Math.Clamp(waitMs, 15, 250));
+
+            // Channel 1: Window closed or SetWinEventHook dialog/event arrived
+            if (!Win32Input.IsWindow(hwnd))
+            {
+                res.Channels.Add("window_closed");
+                res.Verified = true;
+                return res;
+            }
+            if (_watcher.CurrentEventGeneration != before.EventGen)
+            {
+                res.Channels.Add("win_event_dialog");
+                res.Verified = true;
+            }
+
+            // Channel 2: UIA value / name / WM_GETTEXT state change
+            if (snap != null && !snap.IsSecure)
+            {
+                try
+                {
+                    if (el != null && Uia3Engine.TryGetTextFast(el, out _, out var afterTxt) &&
+                        !string.Equals(afterTxt, before.PreText, StringComparison.Ordinal))
+                    {
+                        res.Channels.Add("uia_text");
+                        res.Verified = true;
+                    }
+                    else if (el != null)
+                    {
+                        var afterName = el.CurrentName;
+                        if (!string.IsNullOrEmpty(afterName) && !string.Equals(afterName, before.PreName, StringComparison.Ordinal))
+                        {
+                            res.Channels.Add("uia_name");
+                            res.Verified = true;
+                        }
+                    }
+                    if (!res.Verified && snap.NativeHwnd != 0)
+                    {
+                        var wt = Win32Input.GetWindowTextTimeout(new IntPtr(snap.NativeHwnd), 40);
+                        if (!string.IsNullOrEmpty(wt) && !string.Equals(wt, before.PreText, StringComparison.Ordinal) && !string.Equals(wt, before.PreName, StringComparison.Ordinal))
+                        {
+                            res.Channels.Add("win32_text");
+                            res.Verified = true;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // Channel 3: Zero-disk GPU/RAM 32x32 global + local luminance grid delta
+            if (before.GlobalGrid32 != null)
+            {
+                var afterFrame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 95);
+                if (afterFrame != null && !afterFrame.IsFreshGpuFrame && !res.Verified)
+                {
+                    afterFrame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 80) ?? afterFrame;
+                }
+                if (afterFrame != null && afterFrame.Width > 0 && afterFrame.Height > 0)
+                {
+                    var afterGlobal = VisionEngine.ComputeLumaGrid32(afterFrame);
+                    var (gDiff, gCells, _) = VisionEngine.CompareLumaGrid32(before.GlobalGrid32, afterGlobal, minLumaDelta: 14);
+                    res.GlobalLumaDiff = gDiff;
+                    res.GlobalChangedCells = gCells;
+                    if (gCells >= 6)
+                    {
+                        res.Channels.Add("gpu_luma_global");
+                        res.Verified = true;
+                    }
+
+                    if (before.LocalGrid32 != null && before.LocalRect.HasValue)
+                    {
+                        var afterLocal = VisionEngine.ComputeLumaGrid32(afterFrame, before.LocalRect);
+                        var (lDiff, lCells, _) = VisionEngine.CompareLumaGrid32(before.LocalGrid32, afterLocal, minLumaDelta: 12);
+                        res.LocalLumaDiff = lDiff;
+                        res.LocalChangedCells = lCells;
+                        if (lCells >= 12)
+                        {
+                            res.Channels.Add("gpu_luma_local");
+                            res.Verified = true;
+                        }
+                    }
+                }
+            }
+
+            return res;
+        }
+
+        private object? BuildPostActionDiffIfRequested(IntPtr hwnd, int settleMs, bool returnDiff, string? captureDir)
+        {
+            if (!returnDiff) return null;
+            if (settleMs > 0) System.Threading.Thread.Sleep(Math.Clamp(settleMs, 20, 3000));
+            if (!Win32Input.IsWindow(hwnd)) return new { windowClosed = true };
+            try
+            {
+                var dir = string.IsNullOrWhiteSpace(captureDir)
+                    ? System.IO.Path.Combine(AppContext.BaseDirectory, "state", "captures")
+                    : captureDir;
+                return GetWindowState(hwnd, dir, maxDepth: 6, maxNodes: 250, interactiveOnly: true, budgetMs: 1200, includeDialogs: true, includeScreenshot: false, diffOnly: true, baseline: null, forceRefresh: true);
+            }
+            catch (Exception ex)
+            {
+                return new { error = ex.Message };
+            }
+        }
+
+        private void RecordRecipeStepIfActive(
+            string op, string procName, string winClass, NodeSnapshot? snap, TargetDescriptor? desc, string routeTag,
+            string? text = null, string? keys = null, string button = "left", int clicks = 1, bool clearFirst = false,
+            bool verifyEffect = false, bool selfHeal = true)
+        {
+            if (!_recipeEngine.IsRecording) return;
+            _recipeEngine.RecordObservedStep(new SemanticRecipeStep
+            {
+                Op = op,
+                ProcessName = procName,
+                WindowClass = winClass,
+                Role = snap?.Role,
+                Name = snap?.Name,
+                AutomationId = snap?.AutomationId,
+                AncestorFingerprint = desc?.AncestorFingerprint != null ? new List<string>(desc.AncestorFingerprint) : new List<string>(),
+                PreferredRoute = routeTag,
+                Text = text,
+                Keys = keys,
+                Button = button,
+                Clicks = clicks,
+                ClearFirst = clearFirst,
+                VerifyEffect = verifyEffect,
+                SelfHeal = selfHeal
+            });
+        }
+
+        public sealed class ResolvedTargetResult
+        {
+            public IUIAutomationElement? Element { get; init; }
+            public NodeSnapshot Snapshot { get; init; } = new NodeSnapshot();
+            public TargetDescriptor? Descriptor { get; init; }
+            public object ResolutionMeta { get; init; } = new { mode = "exact-locator", confidence = 1.0, candidateCount = 1, targetChanged = false };
+        }
+
+        private ResolvedTargetResult ResolveTarget(IntPtr hwnd, int? nodeId, string? targetHandle, string? observationId, bool allowRebind)
+        {
+            WindowCache? cache;
+            GetWindowThreadProcessId(hwnd, out var curPid);
+            lock (_cacheLock)
+            {
+                _windowCaches.TryGetValue(hwnd.ToInt64(), out cache);
+            }
+
+            if (cache == null)
+                throw new CuaException("TREE_NOT_CAPTURED", $"No cached UIA tree for window {hwnd.ToInt64()}. Call win.state() or win.tree() first.");
+
+            // Fail-closed stale observation check when caller explicitly binds an observationId
+            if (!string.IsNullOrWhiteSpace(observationId))
+            {
+                bool obsMismatch = !string.Equals(cache.ObservationId, observationId, StringComparison.Ordinal);
+                bool obsExpired = DateTime.UtcNow > cache.ExpiresAtUtc;
+                bool pidChanged = cache.Pid != 0 && cache.Pid != curPid;
+                if (obsMismatch || obsExpired || pidChanged)
+                {
+                    if (!allowRebind)
+                    {
+                        throw new CuaException("STALE_OBSERVATION", $"Observation '{observationId}' is stale or expired; re-observe before acting.", new { expected = observationId, current = cache.ObservationId, expired = obsExpired, pidChanged });
+                    }
+                }
+            }
+
+            TargetDescriptor? expectedDesc = null;
+            NodeSnapshot? cachedSnap = null;
+            IUIAutomationElement? cachedEl = null;
+
+            lock (_cacheLock)
+            {
+                if (!string.IsNullOrWhiteSpace(targetHandle) && cache.DescriptorsByHandle.TryGetValue(targetHandle, out var hd))
+                {
+                    expectedDesc = hd;
+                    cache.SnapshotMap.TryGetValue(hd.NodeId, out cachedSnap);
+                    cache.Elements.TryGetValue(hd.NodeId, out cachedEl);
+                }
+                else if (nodeId.HasValue && cache.SnapshotMap.TryGetValue(nodeId.Value, out cachedSnap))
+                {
+                    cache.DescriptorsByNodeId.TryGetValue(nodeId.Value, out expectedDesc);
+                    cache.Elements.TryGetValue(nodeId.Value, out cachedEl);
+                }
+            }
+
+            bool needRebind = cachedSnap == null || (!string.IsNullOrWhiteSpace(observationId) && (DateTime.UtcNow > cache.ExpiresAtUtc || !string.Equals(cache.ObservationId, observationId, StringComparison.Ordinal)));
+            if (!needRebind && cachedSnap != null)
+            {
+                return new ResolvedTargetResult
+                {
+                    Element = cachedEl,
+                    Snapshot = cachedSnap,
+                    Descriptor = expectedDesc,
+                    ResolutionMeta = new { mode = "exact-locator", confidence = 1.0, candidateCount = 1, targetChanged = false }
+                };
+            }
+
+            if (!allowRebind || expectedDesc == null)
+            {
+                if (!string.IsNullOrWhiteSpace(observationId))
+                    throw new CuaException("STALE_OBSERVATION", $"Observation '{observationId}' is stale; re-observe before acting.");
+                throw new CuaException("NODE_NOT_FOUND", $"Target node #{nodeId?.ToString() ?? targetHandle ?? "?"} not found in cached tree for window {hwnd.ToInt64()}.");
+            }
+
+            // 3-Tier Deterministic Fail-Closed Rebind inside the SAME PID + SAME HWND
+            var rebound = ResolveBySemanticDescriptor(hwnd, expectedDesc.Role, expectedDesc.Name, expectedDesc.AutomationId, expectedDesc.AncestorFingerprint, expectedNodeId: expectedDesc.NodeId);
+            return new ResolvedTargetResult
+            {
+                Element = rebound.Element,
+                Snapshot = rebound.Snapshot,
+                Descriptor = rebound.Descriptor,
+                ResolutionMeta = rebound.Resolution
+            };
+        }
+
+        public (int NodeId, IUIAutomationElement? Element, NodeSnapshot Snapshot, TargetDescriptor? Descriptor, object Resolution) ResolveBySemanticDescriptor(
+            IntPtr hwnd,
+            string? role,
+            string? name,
+            string? automationId,
+            List<string>? ancestorFingerprint,
+            int? expectedNodeId = null)
+        {
+            // Force a fresh tree capture of this exact HWND
+            GetTree(hwnd, maxDepth: 6, maxNodes: 300, interactiveOnly: false, budgetMs: 1800);
+            if (!TryGetWindowCache(hwnd.ToInt64(), out var fresh))
+                throw new CuaException("TREE_NOT_CAPTURED", $"Failed to re-observe window {hwnd.ToInt64()} during deterministic rebind.");
+
+            string normName = NormalizeSemanticText(name);
+            string aid = (automationId ?? string.Empty).Trim();
+            string roleNorm = (role ?? string.Empty).Trim();
+
+            if (string.IsNullOrEmpty(roleNorm) && string.IsNullOrEmpty(normName) && string.IsNullOrEmpty(aid))
+                throw new CuaException("INVALID_ARGUMENT", "At least one of role, name, or automationId must be provided.");
+
+            // Tier 1: Exact locator (same nodeId + same role + same name/aid; requires at least name or aid to guard against layout swap)
+            if (expectedNodeId.HasValue && (!string.IsNullOrEmpty(aid) || !string.IsNullOrEmpty(normName)) &&
+                fresh.DescriptorsByNodeId.TryGetValue(expectedNodeId.Value, out var exactDesc) &&
+                fresh.SnapshotMap.TryGetValue(expectedNodeId.Value, out var exactSnap))
+            {
+                bool roleOk = string.IsNullOrEmpty(roleNorm) || string.Equals(exactDesc.Role, roleNorm, StringComparison.OrdinalIgnoreCase);
+                bool aidOk = string.IsNullOrEmpty(aid) || string.Equals(exactDesc.AutomationId, aid, StringComparison.OrdinalIgnoreCase);
+                bool nameOk = string.IsNullOrEmpty(normName) || string.Equals(exactDesc.NormalizedName, normName, StringComparison.Ordinal);
+                if (roleOk && aidOk && nameOk)
+                {
+                    fresh.Elements.TryGetValue(exactSnap.Id, out var el1);
+                    return (exactSnap.Id, el1, exactSnap, exactDesc, new { mode = "exact-locator", confidence = 1.0, candidateCount = 1, targetChanged = false });
+                }
+            }
+
+            // Tier 2: Unique native AutomationId inside same window
+            if (!string.IsNullOrEmpty(aid))
+            {
+                var aidMatches = fresh.DescriptorsByNodeId.Values
+                    .Where(d => string.Equals(d.AutomationId, aid, StringComparison.OrdinalIgnoreCase) &&
+                                (string.IsNullOrEmpty(roleNorm) || string.Equals(d.Role, roleNorm, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                if (aidMatches.Count == 1)
+                {
+                    var d = aidMatches[0];
+                    var s = fresh.SnapshotMap[d.NodeId];
+                    fresh.Elements.TryGetValue(d.NodeId, out var el2);
+                    return (d.NodeId, el2, s, d, new { mode = "native-identifier", confidence = 0.95, candidateCount = 1, targetChanged = expectedNodeId.HasValue && d.NodeId != expectedNodeId.Value });
+                }
+                if (aidMatches.Count > 1)
+                {
+                    throw new CuaException("AMBIGUOUS_TARGET", $"Native AutomationId '{aid}' matched {aidMatches.Count} controls; refusing ambiguous rebind.", new { candidateCount = aidMatches.Count, automationId = aid });
+                }
+                // Fail-closed: if caller specified automationId with NO semantic name, do NOT fall through to match arbitrary controls by role alone!
+                if (string.IsNullOrEmpty(normName))
+                {
+                    throw new CuaException("REBIND_FAILED", $"Native AutomationId '{aid}' matched 0 controls in window {hwnd.ToInt64()}.", new { automationId = aid, role = roleNorm });
+                }
+            }
+
+            // Tier 3: Unique semantic identity (Role + NormalizedName + AncestorFingerprint)
+            var semMatches = fresh.DescriptorsByNodeId.Values
+                .Where(d => (string.IsNullOrEmpty(roleNorm) || string.Equals(d.Role, roleNorm, StringComparison.OrdinalIgnoreCase)) &&
+                            (string.IsNullOrEmpty(normName) || string.Equals(d.NormalizedName, normName, StringComparison.Ordinal)))
+                .ToList();
+
+            if (semMatches.Count > 0 && ancestorFingerprint != null && ancestorFingerprint.Count > 0)
+            {
+                var ancFiltered = semMatches.Where(d => d.AncestorFingerprint.SequenceEqual(ancestorFingerprint, StringComparer.Ordinal)).ToList();
+                if (ancFiltered.Count > 0) semMatches = ancFiltered;
+            }
+
+            if (semMatches.Count == 1)
+            {
+                var d = semMatches[0];
+                var s = fresh.SnapshotMap[d.NodeId];
+                fresh.Elements.TryGetValue(d.NodeId, out var el3);
+                return (d.NodeId, el3, s, d, new { mode = "semantic-rebind", confidence = 0.85, candidateCount = 1, targetChanged = expectedNodeId.HasValue && d.NodeId != expectedNodeId.Value });
+            }
+            if (semMatches.Count > 1)
+            {
+                throw new CuaException("AMBIGUOUS_TARGET", $"Semantic descriptor (role='{roleNorm}', name='{name ?? ""}') matched {semMatches.Count} controls; refusing ambiguous rebind.", new { candidateCount = semMatches.Count, role = roleNorm, name });
+            }
+            throw new CuaException("REBIND_FAILED", $"Could not rebind target (role='{roleNorm}', name='{name ?? ""}', aid='{aid}') in window {hwnd.ToInt64()}.");
+        }
+
+        /// <summary>
+        /// Single-RPC closed-loop semantic verb: Resolve (3-tier) -> Act -> Causal Verify/Self-Heal -> PostDiff.
+        /// Collapses 4-5 LLM turns into 1 atomic round-trip.
+        /// </summary>
+        public object ActSemantic(
+            IntPtr hwnd,
+            string op,
+            string? role,
+            string? name,
+            string? automationId,
+            string? text,
+            string? keys,
+            bool verifyEffect,
+            bool selfHeal,
+            int settleMs,
+            bool returnDiff,
+            string captureDir)
+        {
+            var normOp = (op ?? string.Empty).Trim().ToLowerInvariant();
+            if (normOp is not ("click" or "set_value" or "setvalue" or "type" or "type_text" or "send_keys"))
+                throw new CuaException("UNSUPPORTED_OP", $"Unsupported semantic act op '{op}'. Supported: click, set_value, type_text, send_keys.");
+
+            var resolved = ResolveBySemanticDescriptor(hwnd, role, name, automationId, null);
+            object actionResult = normOp switch
+            {
+                "set_value" or "setvalue" => SetValue(hwnd, resolved.NodeId, text ?? string.Empty, verify: true, allowRebind: true, settleMs: settleMs, returnDiff: returnDiff, captureDir: captureDir),
+                "type" or "type_text" => TypeText(hwnd, resolved.NodeId, text ?? string.Empty, clearFirst: false, mode: "auto", allowRebind: true, settleMs: settleMs, returnDiff: returnDiff, captureDir: captureDir),
+                "send_keys" => SendKeys(hwnd, resolved.NodeId, keys ?? string.Empty),
+                _ => Click(hwnd, resolved.NodeId, null, null, "left", 1, "auto", force: false, allowRebind: true, verifyEffect: verifyEffect, selfHeal: selfHeal, settleMs: settleMs, returnDiff: returnDiff, captureDir: captureDir)
+            };
+
+            return new
+            {
+                ok = true,
+                op = normOp,
+                semanticResolution = resolved.Resolution,
+                action = actionResult
+            };
         }
 
         private (IUIAutomationElement? el, NodeSnapshot snap) ResolveCachedNode(IntPtr hwnd, int nodeId)

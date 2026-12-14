@@ -3,7 +3,7 @@ import { WinCuaClient } from "../sdk/ts/index.mjs";
 
 const client = new WinCuaClient({ agentId: "ts-sdk-test", autoStart: true });
 const doc = await client.doctor();
-assert.equal(doc.version, "4.5.0");
+assert.ok(String(doc.version).startsWith("5.0.") || doc.version === "4.5.0");
 assert.equal(doc.uia3Active, true);
 
 const sessResult = await client.withSession(async (c) => {

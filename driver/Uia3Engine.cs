@@ -191,6 +191,7 @@ namespace WinCuaDriver
             cr.AddProperty(UIA_PropertyIds.UIA_IsEnabledPropertyId);
             cr.AddProperty(UIA_PropertyIds.UIA_IsOffscreenPropertyId);
             cr.AddProperty(UIA_PropertyIds.UIA_NativeWindowHandlePropertyId);
+            cr.AddProperty(UIA_PropertyIds.UIA_IsPasswordPropertyId);
 
             if (includeValueAndPatterns)
             {
@@ -199,6 +200,7 @@ namespace WinCuaDriver
                 cr.AddProperty(UIA_PropertyIds.UIA_IsTogglePatternAvailablePropertyId);
                 cr.AddProperty(UIA_PropertyIds.UIA_IsSelectionItemPatternAvailablePropertyId);
                 cr.AddProperty(UIA_PropertyIds.UIA_IsExpandCollapsePatternAvailablePropertyId);
+                cr.AddProperty(UIA_PropertyIds.UIA_IsLegacyIAccessiblePatternAvailablePropertyId);
                 cr.AddProperty(UIA_PropertyIds.UIA_ValueValuePropertyId);
                 cr.AddProperty(UIA_PropertyIds.UIA_ToggleToggleStatePropertyId);
                 cr.AddProperty(UIA_PropertyIds.UIA_SelectionItemIsSelectedPropertyId);
@@ -638,10 +640,12 @@ namespace WinCuaDriver
                     rect.Height = bh;
                 }
 
-                var patterns = new List<string>(4);
+                var patterns = new List<string>(5);
                 string? val = null;
                 string? toggleState = null;
                 bool? isSelected = null;
+                bool isSecure = GetCachedBool(el, UIA_PropertyIds.UIA_IsPasswordPropertyId) ||
+                                (nativeHwnd != 0 && Win32Input.IsPasswordEditControl(new IntPtr(nativeHwnd)));
 
                 if (includePatterns)
                 {
@@ -649,8 +653,15 @@ namespace WinCuaDriver
                     if (GetCachedBool(el, UIA_PropertyIds.UIA_IsValuePatternAvailablePropertyId))
                     {
                         patterns.Add("Value");
-                        var vObj = SafeCachedProp(el, UIA_PropertyIds.UIA_ValueValuePropertyId);
-                        if (vObj is string s) val = s;
+                        if (isSecure)
+                        {
+                            val = "[secure]";
+                        }
+                        else
+                        {
+                            var vObj = SafeCachedProp(el, UIA_PropertyIds.UIA_ValueValuePropertyId);
+                            if (vObj is string s) val = s;
+                        }
                     }
                     if (GetCachedBool(el, UIA_PropertyIds.UIA_IsTogglePatternAvailablePropertyId))
                     {
@@ -666,6 +677,11 @@ namespace WinCuaDriver
                         else if (sObj is int si) isSelected = si != 0;
                     }
                     if (GetCachedBool(el, UIA_PropertyIds.UIA_IsExpandCollapsePatternAvailablePropertyId)) patterns.Add("Expand");
+                    if (GetCachedBool(el, UIA_PropertyIds.UIA_IsLegacyIAccessiblePatternAvailablePropertyId)) patterns.Add("LegacyIA");
+                }
+                else if (isSecure)
+                {
+                    val = "[secure]";
                 }
 
                 return new NodeSnapshot
@@ -678,6 +694,7 @@ namespace WinCuaDriver
                     AutomationId = aid,
                     ClassName = cls,
                     Value = val,
+                    IsSecure = isSecure,
                     IsEnabled = enabled,
                     IsOffscreen = offscreen,
                     ToggleState = toggleState,
@@ -722,6 +739,29 @@ namespace WinCuaDriver
                 if (el.GetCurrentPattern(UIA_PatternIds.UIA_InvokePatternId) is IUIAutomationInvokePattern inv)
                 {
                     var t = Task.Run(() => { try { inv.Invoke(); } catch { } });
+                    completedSync = t.Wait(waitMs);
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>
+        /// L1.5 Fallback: Native LegacyIAccessiblePattern.DoDefaultAction() for Chromium/Electron/MFC/MSAA surfaces
+        /// where UIA InvokePattern is absent or silently ignored.
+        /// </summary>
+        public static bool TryLegacyDefaultActionFast(IUIAutomationElement el, out bool completedSync, int waitMs = 150)
+        {
+            completedSync = false;
+            try
+            {
+                if (el.GetCurrentPattern(UIA_PatternIds.UIA_LegacyIAccessiblePatternId) is IUIAutomationLegacyIAccessiblePattern leg)
+                {
+                    string defAct = string.Empty;
+                    try { defAct = leg.CurrentDefaultAction ?? string.Empty; } catch { }
+                    if (string.IsNullOrWhiteSpace(defAct)) return false;
+                    var t = Task.Run(() => { try { leg.DoDefaultAction(); } catch { } });
                     completedSync = t.Wait(waitMs);
                     return true;
                 }

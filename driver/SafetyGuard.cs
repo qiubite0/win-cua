@@ -22,6 +22,9 @@ namespace WinCuaDriver
         public int StandbyAfterBatchMs { get; set; } = 4500;
         public bool OverlayEnabled { get; set; } = true;
         public bool DangerGuardEnabled { get; set; } = true;
+        public string FocusPolicy { get; set; } = "preserve";          // "preserve" | "activate"
+        public string KeyboardPolicy { get; set; } = "preserve";       // "preserve" | "activate"
+        public string PointerInputPolicy { get; set; } = "targeted";   // "targeted" | "physical_allowed"
         public List<string> AllowedProcesses { get; set; } = new List<string>();
         public List<string> BlockedProcesses { get; set; } = new List<string>();
     }
@@ -204,6 +207,10 @@ namespace WinCuaDriver
             };
         }
 
+        public string FocusPolicy { get { lock (_lock) return _policy.FocusPolicy; } }
+        public string KeyboardPolicy { get { lock (_lock) return _policy.KeyboardPolicy; } }
+        public string PointerInputPolicy { get { lock (_lock) return _policy.PointerInputPolicy; } }
+
         public object UpdatePolicy(
             bool? requireAuthForWrite,
             bool? allowPhysicalFallback,
@@ -213,7 +220,10 @@ namespace WinCuaDriver
             int? standbyAfterBatchMs,
             bool? overlayEnabled,
             bool persist,
-            bool? dangerGuardEnabled = null)
+            bool? dangerGuardEnabled = null,
+            string? focusPolicy = null,
+            string? keyboardPolicy = null,
+            string? pointerInputPolicy = null)
         {
             if (Capabilities?.IsBounded == true)
                 throw new CuaException("PERMISSION_DENIED_BOUNDED", "Policy cannot be modified at runtime under bounded permission mode.");
@@ -235,6 +245,12 @@ namespace WinCuaDriver
                     _policy.OverlayEnabled = overlayEnabled.Value;
                     if (_hud != null) _hud.Enabled = overlayEnabled.Value;
                 }
+                if (!string.IsNullOrWhiteSpace(focusPolicy))
+                    _policy.FocusPolicy = string.Equals(focusPolicy.Trim(), "activate", StringComparison.OrdinalIgnoreCase) ? "activate" : "preserve";
+                if (!string.IsNullOrWhiteSpace(keyboardPolicy))
+                    _policy.KeyboardPolicy = string.Equals(keyboardPolicy.Trim(), "activate", StringComparison.OrdinalIgnoreCase) ? "activate" : "preserve";
+                if (!string.IsNullOrWhiteSpace(pointerInputPolicy))
+                    _policy.PointerInputPolicy = string.Equals(pointerInputPolicy.Trim(), "physical_allowed", StringComparison.OrdinalIgnoreCase) ? "physical_allowed" : "targeted";
                 if (persist) SavePolicyUnlocked();
                 return GetStatusUnlocked();
             }
@@ -260,6 +276,9 @@ namespace WinCuaDriver
             {
                 requireAuthForWrite = _policy.RequireAuthForWrite,
                 allowPhysicalFallback = _policy.AllowPhysicalFallback,
+                focusPolicy = _policy.FocusPolicy,
+                keyboardPolicy = _policy.KeyboardPolicy,
+                pointerInputPolicy = _policy.PointerInputPolicy,
                 stopOnLockScreen = _policy.StopOnLockScreen,
                 humanYieldMode = _policy.HumanYieldMode,
                 isUltimateMode = IsUltimateMode,
