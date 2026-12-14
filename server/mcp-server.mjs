@@ -1469,13 +1469,13 @@ const TOOLS = [
   {
     name: "cua_get_api_reference",
     description:
-      "Return the complete WinCUA v4.0 JavaScript API reference (WGC GPU capture, Ghost Mode, DialogAutoPilot, DangerGuard, UIA 3.0, offline OCR, COM zero-mouse lane, and 8 app adapters).",
+      "Return the complete WinCUA v5.0 JavaScript API reference (Causal 3-channel self-healing `win.act`, RouteOracle, Shadow UI Graph <1ms hot-hit, GPU/RAM `roiDiff` delta screenshots, native non-activating 12 FPS `cua.pip`, Ghost Mode, 0-Token `cua.recipe` semantic blueprints, `[secure]` root password redaction, DialogAutoPilot, DangerGuard, UIA 3.0, offline OCR, COM zero-mouse lane, and 8 app adapters).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
     name: "cua_run_code",
     description:
-      "Execute a multi-step async JavaScript batch script against Windows desktop apps via WinCUA v4.0 Daemon (`cua` API + persistent `state`). Supports Ultimate Mode, WGC GPU capture, DialogAutoPilot, DangerGuard, UIA 3.0, offline OCR, COM automation, and 8 app adapters.",
+      "Execute a multi-step async JavaScript batch script against Windows desktop apps via WinCUA v5.0 OS-Native Closed-Loop Daemon (`cua` API + persistent `state`). Supports `win.act` causal 3-channel self-healing + RouteOracle, Shadow UI Graph (<1ms zero-dirty hit), GPU/RAM `roiDiff` delta vision, native non-activating 12 FPS `cua.pip` (Ghost-capable), 0-Token `cua.recipe` blueprints, `[secure]` password redaction, DialogAutoPilot, DangerGuard, UIA 3.0, offline OCR, COM automation, and 8 app adapters.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1493,13 +1493,13 @@ const TOOLS = [
   {
     name: "cua_run_steps",
     description:
-      "Execute a declarative, zero-VM batch of desktop actions (find_window, get_window_state, click, set_value, type_text, send_keys, click_dialog_button, wait_visual_stable, screenshot, sleep) directly inside WinCuaDaemon v4.5. Required under bounded capability manifest mode.",
+      "Execute a declarative, zero-VM batch of desktop actions (find_window, get_window_state, act, click, set_value, type_text, send_keys, click_dialog_button, wait_visual_stable, screenshot, pip_control, sleep) directly inside WinCuaDaemon v5.0. Required under bounded capability manifest mode.",
     inputSchema: {
       type: "object",
       properties: {
         steps: {
           type: "array",
-          description: "Ordered list of declarative step objects, each with 'op' (e.g. 'find_window', 'click', 'set_value', 'get_window_state', 'sleep') and parameters.",
+          description: "Ordered list of declarative step objects, each with 'op' (e.g. 'find_window', 'act', 'click', 'set_value', 'get_window_state', 'sleep') and parameters.",
           items: { type: "object" }
         },
         targetHwnd: { type: "integer", description: "Optional initial target window handle." },
@@ -1514,12 +1514,12 @@ const TOOLS = [
   },
   {
     name: "cua_reset",
-    description: "Reset persistent REPL `state`, clear UIA caches, clear any paused/stopped flags, and release stale batch locks.",
+    description: "Reset persistent REPL `state`, clear Shadow UI Graph / UIA caches, hide PiP, clear any paused/stopped flags, and release stale batch locks.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
     name: "cua_status",
-    description: "Inspect shared WinCuaDaemon v4.0 health, Ultimate Mode state, admin elevation (`isElevated`), multi-agent queue status, monitors, and optionally visible windows.",
+    description: "Inspect shared WinCuaDaemon v5.0 health, UIA 3.0 / WGC GPU status, Ultimate Mode & Focus/Keyboard/Pointer policies, admin elevation (`isElevated`), multi-agent queue status, monitors, and optionally visible windows.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1631,7 +1631,7 @@ async function handleRpc(req) {
           result: {
             protocolVersion: clientVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: "win-cua", version: "4.5.0" }
+            serverInfo: { name: "win-cua", version: "5.0.0" }
           }
         });
       }
