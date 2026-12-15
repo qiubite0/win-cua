@@ -11,6 +11,75 @@ using System.Threading;
 
 namespace WinCuaDriver
 {
+    public sealed class SpeedProfileSpec
+    {
+        public string Name { get; set; } = "fast"; // "demo" | "normal" | "fast" | "hyper"
+        public double CursorPxPerSec { get; set; } = 3600.0;
+        public int SettleMs { get; set; } = 25;
+        public int ClickHoldMs { get; set; } = 6;
+        public int TypeIntervalMs { get; set; } = 2;
+        public bool NonBlockingCursor { get; set; } = true;
+        public bool EventDrivenSettle { get; set; } = true;
+
+        public static SpeedProfileSpec FromPreset(string? name)
+        {
+            var n = (name ?? "fast").Trim().ToLowerInvariant();
+            return n switch
+            {
+                "demo" or "slow" or "teach" => new SpeedProfileSpec
+                {
+                    Name = "demo",
+                    CursorPxPerSec = 700.0,
+                    SettleMs = 260,
+                    ClickHoldMs = 42,
+                    TypeIntervalMs = 16,
+                    NonBlockingCursor = false,
+                    EventDrivenSettle = false
+                },
+                "normal" or "default" => new SpeedProfileSpec
+                {
+                    Name = "normal",
+                    CursorPxPerSec = 1600.0,
+                    SettleMs = 75,
+                    ClickHoldMs = 15,
+                    TypeIntervalMs = 5,
+                    NonBlockingCursor = false,
+                    EventDrivenSettle = true
+                },
+                "hyper" or "turbo" or "instant" or "max" => new SpeedProfileSpec
+                {
+                    Name = "hyper",
+                    CursorPxPerSec = 0.0,
+                    SettleMs = 0,
+                    ClickHoldMs = 1,
+                    TypeIntervalMs = 0,
+                    NonBlockingCursor = true,
+                    EventDrivenSettle = true
+                },
+                _ => new SpeedProfileSpec
+                {
+                    Name = "fast",
+                    CursorPxPerSec = 3600.0,
+                    SettleMs = 25,
+                    ClickHoldMs = 6,
+                    TypeIntervalMs = 2,
+                    NonBlockingCursor = true,
+                    EventDrivenSettle = true
+                }
+            };
+        }
+    }
+
+    public sealed class SteerDirective
+    {
+        public long Seq { get; init; }
+        public long TimestampMs { get; init; }
+        public string Kind { get; init; } = "redirect"; // "redirect" | "pause" | "resume" | "skip" | "speed" | "abort" | "message"
+        public string? Text { get; init; }
+        public string? Speed { get; init; }
+        public string? Source { get; init; }
+    }
+
     public sealed class SafetyPolicy
     {
         public bool RequireAuthForWrite { get; set; } = false;
@@ -21,10 +90,14 @@ namespace WinCuaDriver
         public int HumanPauseMaxWaitMs { get; set; } = 60000;
         public int StandbyAfterBatchMs { get; set; } = 4500;
         public bool OverlayEnabled { get; set; } = true;
-        public bool DangerGuardEnabled { get; set; } = true;
-        public string FocusPolicy { get; set; } = "preserve";          // "preserve" | "activate"
-        public string KeyboardPolicy { get; set; } = "preserve";       // "preserve" | "activate"
-        public string PointerInputPolicy { get; set; } = "targeted";   // "targeted" | "physical_allowed"
+        public bool DangerGuardEnabled { get; set; } = false;          // v6.0 Unrestricted default
+        public string FocusPolicy { get; set; } = "activate";          // "activate" | "preserve"
+        public string KeyboardPolicy { get; set; } = "activate";       // "activate" | "preserve"
+        public string PointerInputPolicy { get; set; } = "physical_allowed"; // "physical_allowed" | "targeted"
+        public string SpeedProfile { get; set; } = "fast";             // "demo" | "normal" | "fast" | "hyper"
+        public bool DoubleEscStopEnabled { get; set; } = true;
+        public bool EphemeralPrivacy { get; set; } = false;
+        public bool RedactPasswords { get; set; } = true;
         public List<string> AllowedProcesses { get; set; } = new List<string>();
         public List<string> BlockedProcesses { get; set; } = new List<string>();
     }
@@ -68,8 +141,120 @@ namespace WinCuaDriver
         private volatile int _queuedCount;
         private CancellationTokenSource? _monitorCts;
         private Thread? _monitorThread;
+        private CancellationTokenSource? _batchCts;
+        private Thread? _escThread;
+        private CancellationTokenSource? _escCts;
+        private SpeedProfileSpec _speed = SpeedProfileSpec.FromPreset("fast");
+        private readonly System.Collections.Concurrent.ConcurrentQueue<SteerDirective> _steerQueue = new();
+        private long _steerSeq;
+        private long _lastEscPressTick;
+        private bool _escWasDown;
 
         public event Action? EmergencyStopTriggered;
+        public CancellationToken BatchToken
+        {
+            get
+            {
+                lock (_lock) return _batchCts?.Token ?? CancellationToken.None;
+            }
+        }
+
+        public SpeedProfileSpec Speed
+        {
+            get { lock (_lock) return _speed; }
+        }
+
+        public bool EphemeralPrivacy { get { lock (_lock) return _policy.EphemeralPrivacy; } }
+        public bool RedactPasswords { get { lock (_lock) return _policy.RedactPasswords; } }
+        public bool DoubleEscStopEnabled { get { lock (_lock) return _policy.DoubleEscStopEnabled; } }
+
+        public void ThrowIfStopped()
+        {
+            if (_userStopRequested || (_batchCts != null && _batchCts.IsCancellationRequested))
+                throw new CuaException("USER_STOPPED", _humanInterruptReason ?? "Stopped by user (Double-Esc / HUD Stop).");
+        }
+
+        public object SetSpeedProfile(string? preset, double? cursorPxPerSec = null, int? settleMs = null, int? clickHoldMs = null, int? typeIntervalMs = null, bool? nonBlockingCursor = null, bool persist = false)
+        {
+            lock (_lock)
+            {
+                var spec = string.IsNullOrWhiteSpace(preset) ? _speed : SpeedProfileSpec.FromPreset(preset);
+                if (cursorPxPerSec.HasValue) spec.CursorPxPerSec = Math.Clamp(cursorPxPerSec.Value, 0.0, 20000.0);
+                if (settleMs.HasValue) spec.SettleMs = Math.Clamp(settleMs.Value, 0, 3000);
+                if (clickHoldMs.HasValue) spec.ClickHoldMs = Math.Clamp(clickHoldMs.Value, 0, 500);
+                if (typeIntervalMs.HasValue) spec.TypeIntervalMs = Math.Clamp(typeIntervalMs.Value, 0, 200);
+                if (nonBlockingCursor.HasValue) spec.NonBlockingCursor = nonBlockingCursor.Value;
+                _speed = spec;
+                _policy.SpeedProfile = spec.Name;
+                _hud?.SetSpeedProfile(spec.Name, spec.CursorPxPerSec, spec.NonBlockingCursor);
+                if (persist) SavePolicyUnlocked();
+                return new
+                {
+                    ok = true,
+                    speed = spec
+                };
+            }
+        }
+
+        public object PushSteer(string kind, string? text = null, string? speed = null, string? source = null)
+        {
+            string k = string.IsNullOrWhiteSpace(kind) ? "redirect" : kind.Trim().ToLowerInvariant();
+            long seq = Interlocked.Increment(ref _steerSeq);
+            var dir = new SteerDirective
+            {
+                Seq = seq,
+                TimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                Kind = k,
+                Text = text,
+                Speed = speed,
+                Source = string.IsNullOrWhiteSpace(source) ? "user" : source.Trim()
+            };
+
+            if (k == "abort" || k == "stop")
+            {
+                RequestEmergencyStop(string.IsNullOrWhiteSpace(text) ? "实时纠偏中止" : $"实时纠偏中止: {text}");
+            }
+            else if (k == "pause")
+            {
+                _manualPaused = true;
+                _hud?.ShowPaused(_activeTargetRootHwnd, string.IsNullOrWhiteSpace(text) ? "已实时暂停" : text, null);
+            }
+            else if (k == "resume")
+            {
+                _manualPaused = false;
+                _humanInterrupted = false;
+            }
+            else if (k == "speed" && !string.IsNullOrWhiteSpace(speed))
+            {
+                SetSpeedProfile(speed);
+            }
+
+            _steerQueue.Enqueue(dir);
+            while (_steerQueue.Count > 64) _steerQueue.TryDequeue(out _);
+
+            return new { ok = true, directive = dir, queueDepth = _steerQueue.Count };
+        }
+
+        public List<SteerDirective> DrainSteerDirectives()
+        {
+            var list = new List<SteerDirective>();
+            while (_steerQueue.TryDequeue(out var d))
+                list.Add(d);
+            return list;
+        }
+
+        public object PollSteer(bool consume = true)
+        {
+            var items = consume ? DrainSteerDirectives() : _steerQueue.ToList();
+            return new { ok = true, count = items.Count, directives = items };
+        }
+
+        public object ClearSteer()
+        {
+            int n = 0;
+            while (_steerQueue.TryDequeue(out _)) n++;
+            return new { ok = true, cleared = n };
+        }
 
         public static bool IsElevated { get; } = CheckIsElevated();
 
@@ -139,6 +324,10 @@ namespace WinCuaDriver
             _userStopRequested = true;
             _manualPaused = false;
             _humanInterruptReason = reason;
+            lock (_lock)
+            {
+                try { _batchCts?.Cancel(); } catch { }
+            }
             try { Win32Input.RestoreAllGhostWindows(); } catch { }
             _hud?.DismissOnComplete(stoppedByUser: true);
             try { EmergencyStopTriggered?.Invoke(); } catch { }
@@ -183,6 +372,7 @@ namespace WinCuaDriver
                                 .Select(NormalizeProcessName).Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                             _policy.BlockedProcesses = (_policy.BlockedProcesses ?? new List<string>())
                                 .Select(NormalizeProcessName).Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                            _speed = SpeedProfileSpec.FromPreset(_policy.SpeedProfile);
                             return;
                         }
                     }
@@ -223,7 +413,11 @@ namespace WinCuaDriver
             bool? dangerGuardEnabled = null,
             string? focusPolicy = null,
             string? keyboardPolicy = null,
-            string? pointerInputPolicy = null)
+            string? pointerInputPolicy = null,
+            string? speedProfile = null,
+            bool? doubleEscStopEnabled = null,
+            bool? ephemeralPrivacy = null,
+            bool? redactPasswords = null)
         {
             if (Capabilities?.IsBounded == true)
                 throw new CuaException("PERMISSION_DENIED_BOUNDED", "Policy cannot be modified at runtime under bounded permission mode.");
@@ -233,6 +427,9 @@ namespace WinCuaDriver
                 if (allowPhysicalFallback.HasValue) _policy.AllowPhysicalFallback = allowPhysicalFallback.Value;
                 if (stopOnLockScreen.HasValue) _policy.StopOnLockScreen = stopOnLockScreen.Value;
                 if (dangerGuardEnabled.HasValue) _policy.DangerGuardEnabled = dangerGuardEnabled.Value;
+                if (doubleEscStopEnabled.HasValue) _policy.DoubleEscStopEnabled = doubleEscStopEnabled.Value;
+                if (ephemeralPrivacy.HasValue) _policy.EphemeralPrivacy = ephemeralPrivacy.Value;
+                if (redactPasswords.HasValue) _policy.RedactPasswords = redactPasswords.Value;
                 if (!string.IsNullOrWhiteSpace(humanYieldMode))
                 {
                     _policy.HumanYieldMode = NormalizeYieldMode(humanYieldMode);
@@ -246,11 +443,26 @@ namespace WinCuaDriver
                     if (_hud != null) _hud.Enabled = overlayEnabled.Value;
                 }
                 if (!string.IsNullOrWhiteSpace(focusPolicy))
-                    _policy.FocusPolicy = string.Equals(focusPolicy.Trim(), "activate", StringComparison.OrdinalIgnoreCase) ? "activate" : "preserve";
+                {
+                    var fp = focusPolicy.Trim().ToLowerInvariant();
+                    _policy.FocusPolicy = (fp == "preserve") ? "preserve" : "activate";
+                }
                 if (!string.IsNullOrWhiteSpace(keyboardPolicy))
-                    _policy.KeyboardPolicy = string.Equals(keyboardPolicy.Trim(), "activate", StringComparison.OrdinalIgnoreCase) ? "activate" : "preserve";
+                {
+                    var kp = keyboardPolicy.Trim().ToLowerInvariant();
+                    _policy.KeyboardPolicy = (kp == "preserve") ? "preserve" : "activate";
+                }
                 if (!string.IsNullOrWhiteSpace(pointerInputPolicy))
-                    _policy.PointerInputPolicy = string.Equals(pointerInputPolicy.Trim(), "physical_allowed", StringComparison.OrdinalIgnoreCase) ? "physical_allowed" : "targeted";
+                {
+                    var pp = pointerInputPolicy.Trim().ToLowerInvariant();
+                    _policy.PointerInputPolicy = (pp == "targeted") ? "targeted" : "physical_allowed";
+                }
+                if (!string.IsNullOrWhiteSpace(speedProfile))
+                {
+                    _speed = SpeedProfileSpec.FromPreset(speedProfile);
+                    _policy.SpeedProfile = _speed.Name;
+                    _hud?.SetSpeedProfile(_speed.Name, _speed.CursorPxPerSec, _speed.NonBlockingCursor);
+                }
                 if (persist) SavePolicyUnlocked();
                 return GetStatusUnlocked();
             }
@@ -290,6 +502,12 @@ namespace WinCuaDriver
                 standbyAfterBatchMs = _policy.StandbyAfterBatchMs,
                 overlayEnabled = _policy.OverlayEnabled,
                 dangerGuardEnabled = _policy.DangerGuardEnabled,
+                speedProfile = _speed.Name,
+                speed = _speed,
+                doubleEscStopEnabled = _policy.DoubleEscStopEnabled,
+                ephemeralPrivacy = _policy.EphemeralPrivacy,
+                redactPasswords = _policy.RedactPasswords,
+                steerQueueDepth = _steerQueue.Count,
                 ghostWindowCount = Win32Input.ListGhostWindows().Count,
                 screenLocked = locked,
                 screenLockReason = lockReason,
@@ -467,9 +685,25 @@ namespace WinCuaDriver
                 _batchStartInputTick = GetLastInputTick();
                 _activeTargetRootHwnd = targetHwnd != IntPtr.Zero ? GetRootWindow(targetHwnd) : IntPtr.Zero;
                 _batchActive = true;
+                try { _batchCts?.Dispose(); } catch { }
+                _batchCts = new CancellationTokenSource();
                 _hud?.SetModeAndAgent(IsUltimateMode, _activeAgentId, _queuedCount);
+                _hud?.SetSpeedProfile(_speed.Name, _speed.CursorPxPerSec, _speed.NonBlockingCursor);
 
                 StopMonitorUnlocked();
+                if (_policy.DoubleEscStopEnabled)
+                {
+                    _escCts = new CancellationTokenSource();
+                    var escCt = _escCts.Token;
+                    _lastEscPressTick = 0;
+                    _escWasDown = false;
+                    _escThread = new Thread(() => MonitorDoubleEscLoop(escCt))
+                    {
+                        IsBackground = true,
+                        Name = "WinCuaDoubleEscWatcher"
+                    };
+                    _escThread.Start();
+                }
                 if (!string.Equals(_policy.HumanYieldMode, "off", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(_policy.HumanYieldMode, "ultimate", StringComparison.OrdinalIgnoreCase))
                 {
@@ -508,6 +742,8 @@ namespace WinCuaDriver
             {
                 _batchActive = false;
                 _activeTargetRootHwnd = IntPtr.Zero;
+                try { _batchCts?.Dispose(); } catch { }
+                _batchCts = null;
                 StopMonitorUnlocked();
             }
 
@@ -537,6 +773,9 @@ namespace WinCuaDriver
                 _manualPaused = false;
                 _userStopRequested = false;
                 _humanInterruptReason = null;
+                try { _batchCts?.Dispose(); } catch { }
+                _batchCts = null;
+                while (_steerQueue.TryDequeue(out _)) { }
             }
             _hud?.HideAllImmediate();
         }
@@ -663,7 +902,39 @@ namespace WinCuaDriver
             try { _monitorCts?.Cancel(); } catch { }
             _monitorCts = null;
             _monitorThread = null;
+            try { _escCts?.Cancel(); } catch { }
+            _escCts = null;
+            _escThread = null;
         }
+
+        private void MonitorDoubleEscLoop(CancellationToken ct)
+        {
+            const int VK_ESCAPE = 0x1B;
+            while (!ct.IsCancellationRequested && _batchActive)
+            {
+                try
+                {
+                    bool down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+                    if (down && !_escWasDown)
+                    {
+                        long now = Environment.TickCount64;
+                        if (_lastEscPressTick > 0 && (now - _lastEscPressTick) <= 800)
+                        {
+                            _lastEscPressTick = 0;
+                            RequestEmergencyStop("双按 Esc (<800ms) 原子急停");
+                            break;
+                        }
+                        _lastEscPressTick = now;
+                    }
+                    _escWasDown = down;
+                    Thread.Sleep(18);
+                }
+                catch { break; }
+            }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
 
         private void MonitorHumanLoop(CancellationToken ct)
         {

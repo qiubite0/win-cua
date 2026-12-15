@@ -10,6 +10,8 @@ import { CUA_API_REFERENCE } from "./api-reference.mjs";
 import { OcrBridge } from "./ocr-worker.mjs";
 import { ComBridge, buildComApi } from "./com-worker.mjs";
 import { buildAppAdapters } from "./app-adapters.mjs";
+import { CdpBridge } from "./cdp-bridge.mjs";
+import { runLivePilot } from "./live-pilot.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -217,6 +219,7 @@ const activeBatchStorage = new AsyncLocalStorage();
 const driver = new DaemonPipeBridge();
 const ocr = new OcrBridge();
 const com = new ComBridge();
+const cdp = new CdpBridge();
 let replState = Object.create(null);
 let detectedAgentId = (process.env.WINCUA_AGENT_ID || "").trim() || "antigravity";
 
@@ -672,7 +675,9 @@ function createWindowHandle(hwnd, attachedImages) {
         format: opts.format ?? "png",
         quality: typeof opts.quality === "number" ? opts.quality : 82,
         useGpu: opts.useGpu !== false,
-        roiDiff: Boolean(opts.roiDiff)
+        roiDiff: Boolean(opts.roiDiff),
+        annotateMode: opts.annotateMode ?? null,
+        ephemeral: typeof opts.ephemeral === "boolean" ? opts.ephemeral : null
       });
       if (attach && res.base64) {
         attachedImages.push({ mimeType: res.mimeType || "image/png", data: res.base64, path: res.path });
@@ -682,7 +687,21 @@ function createWindowHandle(hwnd, attachedImages) {
       return res;
     },
 
+    // v6.0 Zero-Disk In-Process WinRT RAM OCR (~20-45ms) with automatic fallback to PowerShell worker if needed
     async ocr(opts = {}) {
+      if (opts.legacyWorker !== true) {
+        try {
+          const nativeRes = await driver.call("ocr_window", {
+            hwnd: numHwnd,
+            x: opts.x ?? null,
+            y: opts.y ?? null,
+            width: opts.width ?? null,
+            height: opts.height ?? null,
+            lang: opts.lang || "auto"
+          });
+          if (nativeRes?.ok) return { hwnd: numHwnd, ...nativeRes };
+        } catch {}
+      }
       const shot = await handle.screenshot({
         x: opts.x ?? null,
         y: opts.y ?? null,
@@ -695,6 +714,93 @@ function createWindowHandle(hwnd, attachedImages) {
       const res = await ocr.recognizeShot(shot, { lang: opts.lang || "auto", timeoutMs: opts.timeoutMs });
       return { hwnd: numHwnd, screenshotPath: shot.path, ...res };
     },
+
+    clickText: (query, opts = {}) =>
+      driver.call("click_text", {
+        hwnd: numHwnd,
+        query: query instanceof RegExp ? query.source : String(query || ""),
+        regex: query instanceof RegExp || Boolean(opts.regex),
+        occurrence: Number(opts.occurrence) || 0,
+        button: opts.button || "left",
+        clicks: Number(opts.clicks) || 1,
+        x: opts.x ?? null,
+        y: opts.y ?? null,
+        width: opts.width ?? null,
+        height: opts.height ?? null,
+        lang: opts.lang || "auto"
+      }),
+
+    waitText: (query, opts = {}) =>
+      driver.call("wait_text", {
+        hwnd: numHwnd,
+        query: query instanceof RegExp ? query.source : String(query || ""),
+        regex: query instanceof RegExp || Boolean(opts.regex),
+        timeoutMs: Number(opts.timeoutMs) || 8000,
+        intervalMs: Number(opts.intervalMs) || 120,
+        lang: opts.lang || "auto"
+      }, (Number(opts.timeoutMs) || 8000) + 5000),
+
+    hover: (target, opts = {}) => {
+      const isNode = typeof target === "number";
+      return driver.call("hover", {
+        hwnd: numHwnd,
+        nodeId: isNode ? target : (target?.nodeId ?? null),
+        x: isNode ? null : (target?.x ?? opts.x ?? null),
+        y: isNode ? null : (target?.y ?? opts.y ?? null),
+        durationMs: Number(opts.durationMs) || 0
+      });
+    },
+
+    drag: (x1, y1, x2, y2, opts = {}) =>
+      driver.call("drag", {
+        hwnd: numHwnd,
+        x1: Math.round(x1),
+        y1: Math.round(y1),
+        x2: Math.round(x2),
+        y2: Math.round(y2),
+        button: opts.button || "left",
+        steps: Number(opts.steps) || 16,
+        durationMs: Number(opts.durationMs) || 220
+      }),
+
+    dragPath: (points, opts = {}) =>
+      driver.call("drag_path", {
+        hwnd: numHwnd,
+        points,
+        button: opts.button || "left",
+        stepsPerSegment: Number(opts.stepsPerSegment) || 12,
+        durationMs: Number(opts.durationMs) || 300
+      }),
+
+    mouseDown: (x, y, button = "left") => driver.call("mouse_down", { hwnd: numHwnd, x: Math.round(x), y: Math.round(y), button }),
+    mouseUp: (x, y, button = "left") => driver.call("mouse_up", { hwnd: numHwnd, x: Math.round(x), y: Math.round(y), button }),
+    zoom: (x, y, deltaSteps = 2) => driver.call("zoom", { hwnd: numHwnd, x: Math.round(x), y: Math.round(y), deltaSteps }),
+
+    coach: (items, opts = {}) =>
+      driver.call("coach_annotate", {
+        hwnd: numHwnd,
+        items: Array.isArray(items) ? items : [items],
+        clearExisting: Boolean(opts.clearExisting)
+      }),
+
+    coachWaitClick: (rect, opts = {}) =>
+      driver.call("coach_wait_click", {
+        hwnd: numHwnd,
+        x: rect?.x ?? 0,
+        y: rect?.y ?? 0,
+        width: rect?.width ?? 80,
+        height: rect?.height ?? 40,
+        timeoutMs: Number(opts.timeoutMs) || 30000,
+        clearOnClick: opts.clearOnClick !== false
+      }, (Number(opts.timeoutMs) || 30000) + 5000),
+
+    burst: (actions, opts = {}) =>
+      driver.call("burst", {
+        hwnd: numHwnd,
+        actions,
+        stopOnError: opts.stopOnError !== false,
+        speed: opts.speed ?? null
+      }, Number(opts.timeoutMs) || 120000),
 
     async findText(query, opts = {}) {
       const region = opts.region || opts;
@@ -1276,6 +1382,66 @@ function buildCuaApi(attachedImages, controlFlags, rpcDriver = driver, perm = nu
       run: (id, vars = {}, opts = {}) => driver.call("recipe_run", { id, vars, hwnd: opts.hwnd ?? null, surgicalScreenshotOnFail: opts.surgicalScreenshotOnFail !== false }, 90000)
     },
 
+    // WinCUA v6.0 OmniStream APIs
+    setSpeed: (preset = "fast", opts = {}) =>
+      driver.call("set_speed_profile", { preset, ...opts }),
+
+    keyDown: (key) => driver.call("key_down", { key }),
+    keyUp: (key) => driver.call("key_up", { key }),
+    holdKey: (key, durationMs = 300) => driver.call("hold_key", { key, durationMs }),
+
+    burst: (actions, opts = {}) =>
+      driver.call("burst", { hwnd: Number(opts.hwnd) || 0, actions, stopOnError: opts.stopOnError !== false, speed: opts.speed ?? null }, Number(opts.timeoutMs) || 180000),
+
+    parallel: (tasks, opts = {}) =>
+      driver.call("parallel_windows", { tasks }, Number(opts.timeoutMs) || 180000),
+
+    stream: {
+      start: (hwnd, opts = {}) => driver.call("stream_start", { hwnd: Number(hwnd), ...opts }),
+      stop: (hwnd = 0) => driver.call("stream_stop", { hwnd: Number(hwnd) || 0 }),
+      poll: (sinceSeq = 0, opts = {}) => driver.call("stream_poll", { sinceSeq: Number(sinceSeq) || 0, hwnd: Number(opts.hwnd) || 0, limit: Number(opts.limit) || 20 }),
+      status: () => driver.call("stream_status", {})
+    },
+
+    audio: {
+      start: (opts = {}) => driver.call("audio_start", opts),
+      stop: () => driver.call("audio_stop", {}),
+      poll: (sinceSeq = 0, opts = {}) => driver.call("audio_poll", { sinceSeq: Number(sinceSeq) || 0, limit: Number(opts.limit) || 20, voiceOnly: Boolean(opts.voiceOnly) }),
+      status: () => driver.call("audio_status", {})
+    },
+
+    coach: {
+      annotate: (items, opts = {}) => driver.call("coach_annotate", { hwnd: Number(opts.hwnd) || 0, items: Array.isArray(items) ? items : [items], clearExisting: Boolean(opts.clearExisting) }),
+      clear: () => driver.call("coach_clear", {}),
+      status: () => driver.call("coach_status", {})
+    },
+
+    steer: {
+      push: (kind = "redirect", text = null, opts = {}) => driver.call("steer_push", { kind, text, speed: opts.speed ?? null, source: opts.source ?? "agent" }),
+      poll: (consume = true) => driver.call("steer_poll", { consume: Boolean(consume) }),
+      clear: () => driver.call("steer_clear", {})
+    },
+
+    os: {
+      watchFile: (directory, opts = {}) => driver.call("watch_file", { directory, id: opts.id ?? null, filter: opts.filter ?? "*.*", includeSubdirectories: Boolean(opts.includeSubdirectories) }),
+      unwatchFile: (id) => driver.call("unwatch_file", { id }),
+      waitFile: (directory, opts = {}) => driver.call("wait_file", { directory, filter: opts.filter ?? "*.*", timeoutMs: Number(opts.timeoutMs) || 15000 }, (Number(opts.timeoutMs) || 15000) + 5000),
+      watchClipboard: (enabled = true) => driver.call("watch_clipboard", { enabled: Boolean(enabled) }),
+      pollEvents: (sinceSeq = 0, opts = {}) => driver.call("os_events_poll", { sinceSeq: Number(sinceSeq) || 0, kind: opts.kind ?? null, limit: Number(opts.limit) || 40 }),
+      status: () => driver.call("os_events_status", {})
+    },
+
+    cdp: {
+      discover: (ports) => cdp.discover(ports),
+      tabs: (port = 9222) => cdp.tabs(port),
+      launch: (opts = {}) => cdp.launch(opts),
+      attach: (opts = {}) => cdp.attach(opts)
+    },
+
+    live: {
+      run: (goal, opts = {}) => runLivePilot(driver, { goal, ...opts })
+    },
+
     async reloadDriver() {
       try { await driver.call("shutdown", {}, 3000); } catch {}
       driver.disconnect();
@@ -1330,7 +1496,7 @@ async function runCodeTool(args) {
     };
   }
 
-  const timeoutMs = Math.max(1000, Math.min(Number(args?.timeoutMs) || 30000, 120000));
+  const timeoutMs = Math.max(1000, Math.min(Number(args?.timeoutMs) || 60000, 600000));
   const targetHwnd = args?.targetHwnd ? Number(args.targetHwnd) : 0;
   const controlFlags = { explicitFinal: Boolean(args?.final) };
   const standbyMs = typeof args?.standbyMs === "number" ? Math.max(0, Math.min(args.standbyMs, 30000)) : null;
@@ -1469,19 +1635,19 @@ const TOOLS = [
   {
     name: "cua_get_api_reference",
     description:
-      "Return the complete WinCUA v5.0 JavaScript API reference (Causal 3-channel self-healing `win.act`, RouteOracle, Shadow UI Graph <1ms hot-hit, GPU/RAM `roiDiff` delta screenshots, native non-activating 12 FPS `cua.pip`, Ghost Mode, 0-Token `cua.recipe` semantic blueprints, `[secure]` root password redaction, DialogAutoPilot, DangerGuard, UIA 3.0, offline OCR, COM zero-mouse lane, and 8 app adapters).",
+      "Return the complete WinCUA v6.0 OmniStream JavaScript API reference (Always-Warm <1ms StreamEngine + WebSocket/SSE delta frames, native winmm 16kHz PCM Audio VAD + Gemini Live Pilot, zero-disk RAM WinRT OCR & clickText, continuous gestures drag/dragPath/hover/holdKey/zoom, zero-dep CDP browser/WebView2 DOM bridge, semantic-locked CoachOverlay, HyperExecutor >1000 clicks/min burst + multi-window parallel, Double-Esc atomic abort + live SteerMailbox, Shadow UI Graph, RouteOracle, 0-Token Recipes, PiP, Ghost Mode, COM & 8 app adapters).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
     name: "cua_run_code",
     description:
-      "Execute a multi-step async JavaScript batch script against Windows desktop apps via WinCUA v5.0 OS-Native Closed-Loop Daemon (`cua` API + persistent `state`). Supports `win.act` causal 3-channel self-healing + RouteOracle, Shadow UI Graph (<1ms zero-dirty hit), GPU/RAM `roiDiff` delta vision, native non-activating 12 FPS `cua.pip` (Ghost-capable), 0-Token `cua.recipe` blueprints, `[secure]` password redaction, DialogAutoPilot, DangerGuard, UIA 3.0, offline OCR, COM automation, and 8 app adapters.",
+      "Execute a multi-step async JavaScript batch script against Windows desktop apps via WinCUA v6.0 OmniStream Unrestricted Kernel (`cua` API + persistent `state`). Supports Always-Warm <1ms `cua.stream` + `cua.audio` + `cua.live` pilot, zero-disk RAM WinRT OCR (`win.ocr`/`win.clickText`), `cua.cdp` direct Chrome/Edge/Electron/WebView2 DOM bridge, `cua.burst` / `cua.parallel` / `cua.setSpeed('hyper')`, semantic-locked `cua.coach` on-screen annotations, `cua.steer` live redirection, Double-Esc atomic stop, `win.act` causal self-healing + RouteOracle, Shadow UI Graph, `roiDiff` + SoM/grid, 12 FPS `cua.pip`, 0-Token `cua.recipe`, `cua.os` file/clipboard reactor, COM, and unrestricted 8 app adapters.",
     inputSchema: {
       type: "object",
       properties: {
         code: { type: "string", description: "Async JavaScript body using global `cua` and persistent `state`. Use `return ...` for structured output." },
         targetHwnd: { type: "integer", description: "Optional primary target window handle (HWND)." },
-        timeoutMs: { type: "integer", description: "Execution timeout in milliseconds (default 30000, max 120000)." },
+        timeoutMs: { type: "integer", description: "Execution timeout in milliseconds (default 60000, max 600000)." },
         final: { type: "boolean", description: "Set true on the final step to fade out the HUD immediately (360ms)." },
         standbyMs: { type: "integer", description: "Optional override for post-batch standby glow duration in ms (0..30000)." },
         agentId: { type: "string", description: "Optional caller agent label shown on HUD island (auto-detected if omitted)." }
@@ -1493,13 +1659,13 @@ const TOOLS = [
   {
     name: "cua_run_steps",
     description:
-      "Execute a declarative, zero-VM batch of desktop actions (find_window, get_window_state, act, click, set_value, type_text, send_keys, click_dialog_button, wait_visual_stable, screenshot, pip_control, sleep) directly inside WinCuaDaemon v5.0. Required under bounded capability manifest mode.",
+      "Execute a declarative, zero-VM batch of desktop actions (find_window, get_window_state, act, click, click_text, drag, hover, set_value, type_text, send_keys, click_dialog_button, wait_visual_stable, screenshot, coach_annotate, pip_control, sleep) directly inside WinCuaDaemon v6.0.",
     inputSchema: {
       type: "object",
       properties: {
         steps: {
           type: "array",
-          description: "Ordered list of declarative step objects, each with 'op' (e.g. 'find_window', 'act', 'click', 'set_value', 'get_window_state', 'sleep') and parameters.",
+          description: "Ordered list of declarative step objects, each with 'op' (e.g. 'find_window', 'act', 'click', 'click_text', 'set_value', 'get_window_state', 'sleep') and parameters.",
           items: { type: "object" }
         },
         targetHwnd: { type: "integer", description: "Optional initial target window handle." },
@@ -1514,12 +1680,12 @@ const TOOLS = [
   },
   {
     name: "cua_reset",
-    description: "Reset persistent REPL `state`, clear Shadow UI Graph / UIA caches, hide PiP, clear any paused/stopped flags, and release stale batch locks.",
+    description: "Reset persistent REPL `state`, clear Shadow UI Graph / UIA caches, hide PiP/Coach, clear steer queue & paused/stopped flags, and release stale batch locks.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
     name: "cua_status",
-    description: "Inspect shared WinCuaDaemon v5.0 health, UIA 3.0 / WGC GPU status, Ultimate Mode & Focus/Keyboard/Pointer policies, admin elevation (`isElevated`), multi-agent queue status, monitors, and optionally visible windows.",
+    description: "Inspect shared WinCuaDaemon v6.0 OmniStream health, UIA 3.0 / WGC GPU / Stream / Audio / NativeOCR status, active SpeedProfile, admin elevation (`isElevated`), multi-agent queue status, monitors, and optionally visible windows.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1631,7 +1797,7 @@ async function handleRpc(req) {
           result: {
             protocolVersion: clientVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: "win-cua", version: "5.0.0" }
+            serverInfo: { name: "win-cua", version: "6.0.0" }
           }
         });
       }
@@ -1699,6 +1865,7 @@ process.stdin.on("data", (chunk) => {
 function cleanupAndExit() {
   ocr.shutdown();
   com.shutdown();
+  cdp.shutdown();
   driver.disconnect(); // NOTE: disconnect only — keep shared WinCuaDaemon alive for other agents!
   process.exit(0);
 }

@@ -138,7 +138,7 @@ async function runDoctor() {
 
   console.log(JSON.stringify({
     ok: issues.length === 0,
-    cliVersion: "5.0.0",
+    cliVersion: "6.0.0",
     pluginRoot: PLUGIN_ROOT,
     checks,
     daemon: daemonDoc,
@@ -287,6 +287,60 @@ async function main() {
       }
       break;
     }
+    case "speed": {
+      const preset = rest[0] || "fast";
+      console.log(JSON.stringify(await rpc("set_speed_profile", { preset, persist: rest.includes("--persist") }, true), null, 2));
+      break;
+    }
+    case "steer": {
+      const first = (rest[0] || "").toLowerCase();
+      const kinds = ["redirect", "pause", "resume", "skip", "speed", "abort", "stop", "message"];
+      const kind = kinds.includes(first) ? first : "redirect";
+      const text = kinds.includes(first) ? rest.slice(1).join(" ") : rest.join(" ");
+      console.log(JSON.stringify(await rpc("steer_push", { kind, text: text || null, speed: kind === "speed" ? text : null, source: "cli" }, true), null, 2));
+      break;
+    }
+    case "coach": {
+      const sub = (rest[0] || "status").toLowerCase();
+      if (sub === "clear" || sub === "off") {
+        console.log(JSON.stringify(await rpc("coach_clear", {}, true), null, 2));
+      } else if (sub === "status") {
+        console.log(JSON.stringify(await rpc("coach_status", {}, true), null, 2));
+      } else {
+        const hwnd = Number(rest[0]) || 0;
+        const label = rest.slice(1).join(" ") || "点击此处";
+        console.log(JSON.stringify(await rpc("coach_annotate", { hwnd, name: label, label, shape: "circle", clearExisting: true }, true), null, 2));
+      }
+      break;
+    }
+    case "stream": {
+      const sub = (rest[0] || "status").toLowerCase();
+      if (sub === "start") console.log(JSON.stringify(await rpc("stream_start", { hwnd: Number(rest[1]) || 0, fps: Number(rest[2]) || 15 }, true), null, 2));
+      else if (sub === "stop") console.log(JSON.stringify(await rpc("stream_stop", { hwnd: Number(rest[1]) || 0 }, true), null, 2));
+      else console.log(JSON.stringify(await rpc("stream_status", {}, true), null, 2));
+      break;
+    }
+    case "ocr": {
+      const hwnd = Number(rest[0]) || 0;
+      if (!hwnd) throw new Error("Usage: wincua ocr <hwnd> [query]");
+      if (rest[1]) console.log(JSON.stringify(await rpc("find_text", { hwnd, query: rest.slice(1).join(" ") }, true), null, 2));
+      else console.log(JSON.stringify(await rpc("ocr_window", { hwnd }, true), null, 2));
+      break;
+    }
+    case "cdp": {
+      const sub = (rest[0] || "discover").toLowerCase();
+      if (sub === "launch") console.log(await runViaMcp(`return await cua.cdp.launch({ port: ${Number(rest[1]) || 9222}, url: ${JSON.stringify(rest[2] || "about:blank")} })`, "wincua-cdp"));
+      else console.log(await runViaMcp("return await cua.cdp.discover()", "wincua-cdp"));
+      break;
+    }
+    case "live": {
+      const voice = rest.includes("--voice");
+      const dryRun = rest.includes("--dry-run");
+      const goal = rest.filter((x) => !x.startsWith("--")).join(" ").trim();
+      if (!goal) throw new Error('Usage: wincua live "<goal>" [--voice] [--dry-run]');
+      console.log(await runViaMcp(`return await cua.live.run(${JSON.stringify(goal)}, { voice: ${voice}, dryRun: ${dryRun} })`, "wincua-live"));
+      break;
+    }
     case "run": {
       const code = rest.join(" ");
       if (!code.trim()) throw new Error("Usage: wincua run \"return await cua.monitors()\"");
@@ -310,27 +364,28 @@ async function main() {
       break;
     }
     default:
-      console.log(`WinCUA v5.0 CLI — OS-Native Closed-Loop Windows Desktop Kernel
+      console.log(`WinCUA v6.0 OmniStream CLI — Unrestricted Real-Time Windows Desktop Kernel
 
 Usage:
-  wincua doctor                    Full environment, UIA3, WGC GPU, security & capture health check
+  wincua doctor                    Full environment, UIA3, WGC GPU, NativeOCR & stream health check
   wincua call <method> [json]      Direct zero-overhead RPC invocation against WinCuaDaemon
-  wincua serve [--permission-mode standard|bounded|unrestricted] [--manifest <path>] [--approve-manifest] [--detach]
-  wincua gc [--keep 80] [--max-mb 30]  Prune state/captures storage quota immediately
-  wincua status                    Show daemon health, permission mode, UIA3, WGC GPU & queue
-  wincua digest                    Compact (<200 token) global desktop digest
-  wincua pip <hwnd|off|status> [zoom]  Native WGC 12 FPS non-activating floating PiP preview (Ghost-capable)
+  wincua live "<goal>" [--voice]   Windows-Native Skydive Multimodal Live Pilot (video delta + optional mic)
+  wincua speed <demo|normal|fast|hyper> [--persist]  Switch independent action speed profile
+  wincua steer [redirect|pause|resume|skip|abort] <msg>  Live mid-flight steering directive
+  wincua coach <hwnd <text>|clear|status>  Semantic-locked on-screen teaching overlay
+  wincua stream <start <hwnd> [fps]|stop|status>  Manage Always-Warm <1ms video ring-buffer
+  wincua ocr <hwnd> [query]        Zero-disk in-process WinRT RAM OCR (~25-45ms)
+  wincua cdp <discover|launch [port] [url]>  Zero-dep Edge/Chrome/Electron/WebView2 DOM bridge
+  wincua pip <hwnd|off|status> [zoom]  Native WGC 12 FPS non-activating floating PiP preview
   wincua oracle [status|reset]     Inspect or reset self-learning RouteOracle route affinity table
   wincua recipe <list|run <id>|delete <id>>  Manage & replay 0-Token self-healing semantic recipes
-  wincua studio                    Open XSS-hardened WinCUA Live Studio (one-time ticket auth)
+  wincua studio                    Open WinCUA v6.0 OmniStream Live Studio 2.0
   wincua pick [delayMs]            Inspect UI element under mouse cursor & print selector
   wincua bench <hwnd> [frames]     Benchmark WGC GPU vs PrintWindow FPS on a live window
   wincua ghost-restore             Restore all Ghost Mode invisible windows immediately
-  wincua macro <list|run <name>>   List or replay 0-Token deterministic UI macros
   wincua windows [--all]           List visible desktop windows
   wincua monitors                  List all monitors & working areas
-  wincua mode <ultimate|soft_pause|off>  Switch human-yield mode
-  wincua stop                      Emergency-stop & restore ghost windows
+  wincua stop                      Atomic emergency-stop (or Double-Esc <800ms) & restore ghosts
   wincua run "<async JS>"          Execute cua_run_code batch from any terminal
   wincua daemon <start|stop|restart|status>  Manage shared WinCuaDaemon_v2
 `);

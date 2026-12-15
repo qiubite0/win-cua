@@ -428,6 +428,66 @@ namespace WinCuaDriver
             return ExtractGrayscale(bmp);
         }
 
+        public static void RenderSomAndGridOverlay(
+            Bitmap bmp,
+            string mode,
+            List<(int id, Rectangle rect, string label, bool isOcr)>? markers)
+        {
+            if (bmp == null || string.IsNullOrWhiteSpace(mode)) return;
+            var m = mode.Trim().ToLowerInvariant();
+            bool drawGrid = m == "grid" || m == "hybrid";
+            bool drawSom = m == "som" || m == "hybrid";
+
+            using var g = Graphics.FromImage(bmp);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            if (drawGrid)
+            {
+                using var gridPen = new Pen(Color.FromArgb(75, 56, 189, 248), 1f);
+                using var lblFont = new Font("Consolas", 9f, FontStyle.Bold);
+                using var lblBg = new SolidBrush(Color.FromArgb(165, 10, 15, 28));
+                using var lblFg = new SolidBrush(Color.FromArgb(240, 125, 211, 252));
+                const int divs = 10; // 0..1000 normalized grid (step 100)
+                for (int i = 1; i < divs; i++)
+                {
+                    int x = (int)Math.Round(bmp.Width * (i / (double)divs));
+                    int y = (int)Math.Round(bmp.Height * (i / (double)divs));
+                    g.DrawLine(gridPen, x, 0, x, bmp.Height);
+                    g.DrawLine(gridPen, 0, y, bmp.Width, y);
+                    string xt = (i * 100).ToString();
+                    g.FillRectangle(lblBg, x + 2, 2, 28, 14);
+                    g.DrawString(xt, lblFont, lblFg, x + 3, 2);
+                    g.FillRectangle(lblBg, 2, y + 2, 28, 14);
+                    g.DrawString(xt, lblFont, lblFg, 3, y + 2);
+                }
+            }
+
+            if (drawSom && markers != null && markers.Count > 0)
+            {
+                using var badgeFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+                foreach (var mk in markers)
+                {
+                    var r = Rectangle.Intersect(new Rectangle(0, 0, bmp.Width, bmp.Height), mk.rect);
+                    if (r.Width < 4 || r.Height < 4) continue;
+                    Color stroke = mk.isOcr ? Color.FromArgb(235, 245, 158, 11) : Color.FromArgb(235, 6, 182, 212);
+                    Color badgeBg = mk.isOcr ? Color.FromArgb(235, 180, 83, 9) : Color.FromArgb(235, 8, 145, 178);
+                    using var pen = new Pen(stroke, 1.8f);
+                    g.DrawRectangle(pen, r);
+
+                    string tag = mk.id.ToString();
+                    var sz = g.MeasureString(tag, badgeFont);
+                    int bw = Math.Max(18, (int)Math.Ceiling(sz.Width) + 6);
+                    int bh = Math.Max(15, (int)Math.Ceiling(sz.Height) + 1);
+                    int bx = Math.Clamp(r.X, 0, Math.Max(0, bmp.Width - bw));
+                    int by = Math.Clamp(r.Y - bh + 2, 0, Math.Max(0, bmp.Height - bh));
+                    using var br = new SolidBrush(badgeBg);
+                    g.FillRectangle(br, bx, by, bw, bh);
+                    g.DrawString(tag, badgeFont, Brushes.White, bx + 2, by);
+                }
+            }
+        }
+
         private static (byte[] gray, int width, int height) ExtractGrayscale(Bitmap bmp)
         {
             int w = bmp.Width;

@@ -80,6 +80,10 @@ namespace WinCuaDriver
         private readonly DialogWatcher _watcher;
         private readonly RouteOracle _routeOracle;
         private readonly RecipeEngine _recipeEngine;
+        private readonly StreamEngine _stream;
+        private readonly NativeOcrEngine _nativeOcr;
+        private readonly AudioCaptureEngine _audio;
+        private readonly OsEventReactor _osReactor;
         private readonly Dictionary<long, WindowCache> _windowCaches = new Dictionary<long, WindowCache>();
         private readonly Dictionary<long, byte[]> _lastShotLuma = new Dictionary<long, byte[]>();
         private readonly object _cacheLock = new object();
@@ -109,10 +113,16 @@ namespace WinCuaDriver
                 : System.IO.Path.Combine(AppContext.BaseDirectory, "state");
             _routeOracle = new RouteOracle(effectiveStateDir);
             _recipeEngine = new RecipeEngine(effectiveStateDir);
+            _nativeOcr = new NativeOcrEngine();
+            _audio = new AudioCaptureEngine();
+            _osReactor = new OsEventReactor();
+            _stream = new StreamEngine(
+                h => CaptureRawFrameDirect(h, waitNewFrameMs: 16),
+                h => _watcher.GetWindowDirtyGen(h));
             _hud.CapturePipFrame = h => TryCaptureFrameWithFallback(h, waitNewFrameMs: 12);
         }
 
-        private GpuFrame? TryCaptureFrameWithFallback(IntPtr hwnd, int waitNewFrameMs = 24)
+        private GpuFrame? CaptureRawFrameDirect(IntPtr hwnd, int waitNewFrameMs = 24)
         {
             if (_gpu.IsAvailable)
             {
@@ -123,6 +133,14 @@ namespace WinCuaDriver
             return Win32Input.CaptureWindowToBgraFrame(hwnd);
         }
 
+        private GpuFrame? TryCaptureFrameWithFallback(IntPtr hwnd, int waitNewFrameMs = 24)
+        {
+            var warm = _stream.TryGetWarmFrame(hwnd, maxAgeMs: 90);
+            if (warm != null && warm.Width > 0 && warm.Height > 0)
+                return warm;
+            return CaptureRawFrameDirect(hwnd, waitNewFrameMs);
+        }
+
         public bool IsUia3Active => _uia3.IsUia3;
         public bool IsGpuCaptureActive => _gpu.IsAvailable;
         public string GpuCaptureStatus => _gpu.StatusSummary;
@@ -130,6 +148,10 @@ namespace WinCuaDriver
         public DialogWatcher Watcher => _watcher;
         public RouteOracle Oracle => _routeOracle;
         public RecipeEngine Recipes => _recipeEngine;
+        public StreamEngine Stream => _stream;
+        public NativeOcrEngine NativeOcr => _nativeOcr;
+        public AudioCaptureEngine Audio => _audio;
+        public OsEventReactor OsReactor => _osReactor;
         public OverlayHud Hud => _hud;
 
         private static void ReleaseCacheCom(WindowCache? cache)
@@ -179,6 +201,10 @@ namespace WinCuaDriver
         {
             ClearCaches();
             try { Win32Input.RestoreAllGhostWindows(); } catch { }
+            try { _stream.Dispose(); } catch { }
+            try { _audio.Dispose(); } catch { }
+            try { _osReactor.Dispose(); } catch { }
+            try { _nativeOcr.Dispose(); } catch { }
             _watcher.Dispose();
             _gpu.Dispose();
         }
@@ -1816,13 +1842,17 @@ namespace WinCuaDriver
             return SaveGpuFrameToOutput(frame, IntPtr.Zero, captureDir, null, null, null, null, maxWidth, format, quality, includeBase64, null, sw);
         }
 
-        public object Screenshot(IntPtr hwnd, string captureDir, int? rx, int? ry, int? rw, int? rh, int maxWidth, bool includeBase64, bool annotate, string format = "png", int quality = 82, bool useGpu = true, bool roiDiff = false)
+        public object Screenshot(IntPtr hwnd, string captureDir, int? rx, int? ry, int? rw, int? rh, int maxWidth, bool includeBase64, bool annotate, string format = "png", int quality = 82, bool useGpu = true, bool roiDiff = false, string? annotateMode = null, bool? ephemeral = null)
         {
             var sw = Stopwatch.StartNew();
+            _guard.ThrowIfStopped();
             _guard.EnsureAuthorized(hwnd, isWrite: false);
             _guard.UpdateActiveTarget(hwnd);
+            bool isEphemeral = ephemeral ?? _guard.EphemeralPrivacy;
             List<NodeSnapshot>? nodesToMark = null;
-            if (annotate)
+            bool needSom = !string.IsNullOrWhiteSpace(annotateMode) &&
+                (annotateMode.Equals("som", StringComparison.OrdinalIgnoreCase) || annotateMode.Equals("hybrid", StringComparison.OrdinalIgnoreCase));
+            if (annotate || needSom)
             {
                 if (!TryGetWindowCache(hwnd.ToInt64(), out var cache))
                 {
@@ -1836,7 +1866,7 @@ namespace WinCuaDriver
                         .ToList();
                 }
             }
-            _hud.ShowRunning(hwnd, Win32Input.GetWindowTitleFast(hwnd), roiDiff ? "GPU 脏块 ROI 差分截图" : (annotate ? "GPU 单窗标注截图" : "GPU 单窗极速截图"));
+            _hud.ShowRunning(hwnd, Win32Input.GetWindowTitleFast(hwnd), roiDiff ? "GPU 脏块 ROI 差分截图" : (!string.IsNullOrWhiteSpace(annotateMode) ? $"GPU {annotateMode.ToUpperInvariant()} 视觉标注" : (annotate ? "GPU 单窗标注截图" : "GPU 单窗极速截图")));
 
             if (useGpu)
             {
@@ -1870,7 +1900,13 @@ namespace WinCuaDriver
                         }
                     }
 
-                    return SaveGpuFrameToOutput(frame, hwnd, captureDir, rx, ry, rw, rh, maxWidth, format, quality, includeBase64, nodesToMark, sw, roiApplied, areaRatio, changedCells);
+                    NativeOcrResult? ocrOverlay = null;
+                    if (needSom && (nodesToMark == null || nodesToMark.Count < 4))
+                    {
+                        ocrOverlay = _nativeOcr.RecognizeBgra(frame.Bgra, frame.Width, frame.Height);
+                    }
+
+                    return SaveGpuFrameToOutput(frame, hwnd, captureDir, rx, ry, rw, rh, maxWidth, format, quality, includeBase64 || isEphemeral, annotate ? nodesToMark : null, sw, roiApplied, areaRatio, changedCells, annotateMode, nodesToMark, ocrOverlay, isEphemeral);
                 }
             }
             return Win32Input.CaptureWindowOnly(hwnd, captureDir, rx, ry, rw, rh, maxWidth, includeBase64, nodesToMark);
@@ -1881,7 +1917,9 @@ namespace WinCuaDriver
             int? rx, int? ry, int? rw, int? rh, int maxWidth,
             string format, int quality, bool includeBase64,
             List<NodeSnapshot>? annotateNodes, Stopwatch sw,
-            bool roiApplied = false, double areaRatio = 1.0, int changedCells = 0)
+            bool roiApplied = false, double areaRatio = 1.0, int changedCells = 0,
+            string? annotateMode = null, List<NodeSnapshot>? somNodes = null, NativeOcrResult? somOcr = null,
+            bool ephemeral = false)
         {
             int cropX = Math.Clamp(rx ?? 0, 0, Math.Max(0, frame.Width - 1));
             int cropY = Math.Clamp(ry ?? 0, 0, Math.Max(0, frame.Height - 1));
@@ -1893,6 +1931,44 @@ namespace WinCuaDriver
             double scale = cropW > 0 ? finalBmp.Width / (double)cropW : 1.0;
 
             var annotatedList = new List<object>();
+            var somExport = new List<object>();
+            if (!string.IsNullOrWhiteSpace(annotateMode))
+            {
+                var markers = new List<(int id, System.Drawing.Rectangle rect, string label, bool isOcr)>();
+                int nextId = 1;
+                if (somNodes != null)
+                {
+                    foreach (var n in somNodes)
+                    {
+                        if (n.IsOffscreen || n.Rect.Width < 8 || n.Rect.Height < 8) continue;
+                        int nx = (int)Math.Round((n.Rect.X - cropX) * scale);
+                        int ny = (int)Math.Round((n.Rect.Y - cropY) * scale);
+                        int nw = (int)Math.Round(n.Rect.Width * scale);
+                        int nh = (int)Math.Round(n.Rect.Height * scale);
+                        if (nx + nw < 0 || ny + nh < 0 || nx > finalBmp.Width || ny > finalBmp.Height) continue;
+                        int id = nextId++;
+                        markers.Add((id, new System.Drawing.Rectangle(nx, ny, nw, nh), n.Name, false));
+                        somExport.Add(new { mark = id, source = "uia", nodeId = n.Id, role = n.Role, name = n.Name, centerX = n.Rect.X + n.Rect.Width / 2, centerY = n.Rect.Y + n.Rect.Height / 2 });
+                        if (markers.Count >= 60) break;
+                    }
+                }
+                if (somOcr != null && somOcr.Ok)
+                {
+                    foreach (var ln in somOcr.Lines)
+                    {
+                        int nx = (int)Math.Round((ln.X - cropX) * scale);
+                        int ny = (int)Math.Round((ln.Y - cropY) * scale);
+                        int nw = (int)Math.Round(ln.Width * scale);
+                        int nh = (int)Math.Round(ln.Height * scale);
+                        if (nx + nw < 0 || ny + nh < 0 || nx > finalBmp.Width || ny > finalBmp.Height) continue;
+                        int id = nextId++;
+                        markers.Add((id, new System.Drawing.Rectangle(nx, ny, nw, nh), ln.Text, true));
+                        somExport.Add(new { mark = id, source = "ocr", text = ln.Text, centerX = ln.CenterX, centerY = ln.CenterY });
+                        if (markers.Count >= 80) break;
+                    }
+                }
+                VisionEngine.RenderSomAndGridOverlay(finalBmp, annotateMode, markers);
+            }
             if (annotateNodes != null && annotateNodes.Count > 0)
             {
                 using var g = System.Drawing.Graphics.FromImage(finalBmp);
@@ -1950,18 +2026,23 @@ namespace WinCuaDriver
                 bytes = ms.ToArray();
             }
 
-            System.IO.Directory.CreateDirectory(captureDir);
-            var tagId = hwnd != IntPtr.Zero ? hwnd.ToInt64().ToString() : "mon";
-            var filePath = System.IO.Path.Combine(captureDir, $"win_{tagId}_{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}.{ext}");
-            System.IO.File.WriteAllBytes(filePath, bytes);
-            if (System.Threading.Interlocked.Increment(ref _captureWriteCounter) % 8 == 0)
+            string? filePath = null;
+            if (!ephemeral)
             {
-                Win32Input.PruneOldCaptures(captureDir, keep: 80, maxBytes: 30L * 1024 * 1024);
+                System.IO.Directory.CreateDirectory(captureDir);
+                var tagId = hwnd != IntPtr.Zero ? hwnd.ToInt64().ToString() : "mon";
+                filePath = System.IO.Path.Combine(captureDir, $"win_{tagId}_{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}.{ext}");
+                System.IO.File.WriteAllBytes(filePath, bytes);
+                if (System.Threading.Interlocked.Increment(ref _captureWriteCounter) % 8 == 0)
+                {
+                    Win32Input.PruneOldCaptures(captureDir, keep: 80, maxBytes: 30L * 1024 * 1024);
+                }
             }
 
             return new
             {
                 path = filePath,
+                ephemeral,
                 mimeType = mime,
                 format = ext,
                 width = finalBmp.Width,
@@ -1971,13 +2052,15 @@ namespace WinCuaDriver
                 crop = new { x = cropX, y = cropY, width = cropW, height = cropH },
                 method = frame.Engine,
                 elapsedMs = sw.ElapsedMilliseconds,
-                annotated = annotateNodes != null,
+                annotated = annotateNodes != null || !string.IsNullOrWhiteSpace(annotateMode),
+                annotateMode,
                 annotatedNodes = annotateNodes != null ? annotatedList : null,
+                somMarks = somExport.Count > 0 ? somExport : null,
                 roiApplied,
                 pixelReductionPct = roiApplied ? Math.Round((1.0 - areaRatio) * 100.0, 1) : 0.0,
                 changedCells,
                 bytes = bytes.Length,
-                base64 = includeBase64 ? Convert.ToBase64String(bytes) : null
+                base64 = (includeBase64 || ephemeral) ? Convert.ToBase64String(bytes) : null
             };
         }
 
@@ -2293,7 +2376,17 @@ namespace WinCuaDriver
         private CausalProofResult EvaluateCausalProof(IntPtr hwnd, IUIAutomationElement? el, NodeSnapshot? snap, CausalBaseline before, int waitMs)
         {
             var res = new CausalProofResult();
-            if (waitMs > 0) System.Threading.Thread.Sleep(Math.Clamp(waitMs, 15, 250));
+            _guard.ThrowIfStopped();
+            var spd = _guard.Speed;
+            int effWait = waitMs > 0 ? waitMs : spd.SettleMs;
+            if (effWait > 0)
+            {
+                if (spd.EventDrivenSettle)
+                    _stream.WaitForChangeEvent(hwnd, before.DirtyGen, Math.Clamp(effWait, 8, 250), _guard.BatchToken);
+                else
+                    System.Threading.Thread.Sleep(Math.Clamp(effWait, 15, 250));
+            }
+            _guard.ThrowIfStopped();
 
             // Channel 1: Window closed or SetWinEventHook dialog/event arrived
             if (!Win32Input.IsWindow(hwnd))
@@ -2611,27 +2704,348 @@ namespace WinCuaDriver
             bool returnDiff,
             string captureDir)
         {
+            _guard.ThrowIfStopped();
             var normOp = (op ?? string.Empty).Trim().ToLowerInvariant();
             if (normOp is not ("click" or "set_value" or "setvalue" or "type" or "type_text" or "send_keys"))
                 throw new CuaException("UNSUPPORTED_OP", $"Unsupported semantic act op '{op}'. Supported: click, set_value, type_text, send_keys.");
 
-            var resolved = ResolveBySemanticDescriptor(hwnd, role, name, automationId, null);
-            object actionResult = normOp switch
+            try
             {
-                "set_value" or "setvalue" => SetValue(hwnd, resolved.NodeId, text ?? string.Empty, verify: true, allowRebind: true, settleMs: settleMs, returnDiff: returnDiff, captureDir: captureDir),
-                "type" or "type_text" => TypeText(hwnd, resolved.NodeId, text ?? string.Empty, clearFirst: false, mode: "auto", allowRebind: true, settleMs: settleMs, returnDiff: returnDiff, captureDir: captureDir),
-                "send_keys" => SendKeys(hwnd, resolved.NodeId, keys ?? string.Empty),
-                _ => Click(hwnd, resolved.NodeId, null, null, "left", 1, "auto", force: false, allowRebind: true, verifyEffect: verifyEffect, selfHeal: selfHeal, settleMs: settleMs, returnDiff: returnDiff, captureDir: captureDir)
-            };
+                var resolved = ResolveBySemanticDescriptor(hwnd, role, name, automationId, null);
+                object actionResult = normOp switch
+                {
+                    "set_value" or "setvalue" => SetValue(hwnd, resolved.NodeId, text ?? string.Empty, verify: true, allowRebind: true, settleMs: settleMs, returnDiff: returnDiff, captureDir: captureDir),
+                    "type" or "type_text" => TypeText(hwnd, resolved.NodeId, text ?? string.Empty, clearFirst: false, mode: "auto", allowRebind: true, settleMs: settleMs, returnDiff: returnDiff, captureDir: captureDir),
+                    "send_keys" => SendKeys(hwnd, resolved.NodeId, keys ?? string.Empty),
+                    _ => Click(hwnd, resolved.NodeId, null, null, "left", 1, "auto", force: false, allowRebind: true, verifyEffect: verifyEffect, selfHeal: selfHeal, settleMs: settleMs, returnDiff: returnDiff, captureDir: captureDir)
+                };
 
+                return new
+                {
+                    ok = true,
+                    op = normOp,
+                    semanticResolution = resolved.Resolution,
+                    action = actionResult,
+                    steered = _guard.DrainSteerDirectives()
+                };
+            }
+            catch (CuaException cex) when (cex.Code == "REBIND_FAILED" && normOp == "click" && !string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(automationId) && _nativeOcr.IsAvailable)
+            {
+                // Tier 4 Auto-OCR Text Grounding for zero-UIA apps (WeChat 4.0 Qt, AutoCAD, Canvas, RDP)
+                var ocrHit = ClickTextInWindow(hwnd, name!, isRegex: false, occurrence: 0, button: "left", clicks: 1, rx: null, ry: null, rw: null, rh: null, lang: null);
+                return new
+                {
+                    ok = true,
+                    op = normOp,
+                    semanticResolution = new { mode = "ocr-tier4-grounding", confidence = 0.78, query = name },
+                    action = ocrHit,
+                    steered = _guard.DrainSteerDirectives()
+                };
+            }
+        }
+
+        // =========================================================================
+        // WinCUA v6.0 In-Process Native WinRT OCR, Continuous Gestures, Coach,
+        // HyperExecutor Burst Pipeline & Parallel Multi-Window Execution
+        // =========================================================================
+
+        public object OcrWindow(IntPtr hwnd, int? rx, int? ry, int? rw, int? rh, string? lang)
+        {
+            _guard.ThrowIfStopped();
+            _guard.EnsureAuthorized(hwnd, isWrite: false);
+            var frame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 24);
+            if (frame == null || frame.Width <= 0 || frame.Height <= 0)
+                throw new CuaException("CAPTURE_FAILED", $"Failed to capture frame for OCR on window {hwnd.ToInt64()}.");
+
+            System.Drawing.Rectangle? crop = null;
+            if (rx.HasValue || ry.HasValue || rw.HasValue || rh.HasValue)
+            {
+                int cx = Math.Clamp(rx ?? 0, 0, Math.Max(0, frame.Width - 1));
+                int cy = Math.Clamp(ry ?? 0, 0, Math.Max(0, frame.Height - 1));
+                int cw = Math.Clamp(rw ?? (frame.Width - cx), 1, Math.Max(1, frame.Width - cx));
+                int ch = Math.Clamp(rh ?? (frame.Height - cy), 1, Math.Max(1, frame.Height - cy));
+                crop = new System.Drawing.Rectangle(cx, cy, cw, ch);
+            }
+
+            var res = _nativeOcr.RecognizeBgra(frame.Bgra, frame.Width, frame.Height, crop, lang);
+            return new
+            {
+                ok = res.Ok,
+                engine = res.Engine,
+                frameSource = frame.Engine,
+                language = res.Language,
+                elapsedMs = res.ElapsedMs,
+                text = res.Text,
+                lineCount = res.Lines.Count,
+                lines = res.Lines,
+                error = res.Error
+            };
+        }
+
+        public object FindTextInWindow(IntPtr hwnd, string query, bool isRegex, int? rx, int? ry, int? rw, int? rh, string? lang)
+        {
+            _guard.ThrowIfStopped();
+            _guard.EnsureAuthorized(hwnd, isWrite: false);
+            var frame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 24);
+            if (frame == null || frame.Width <= 0 || frame.Height <= 0)
+                throw new CuaException("CAPTURE_FAILED", $"Failed to capture frame on window {hwnd.ToInt64()}.");
+
+            System.Drawing.Rectangle? crop = null;
+            if (rx.HasValue || ry.HasValue || rw.HasValue || rh.HasValue)
+            {
+                int cx = Math.Clamp(rx ?? 0, 0, Math.Max(0, frame.Width - 1));
+                int cy = Math.Clamp(ry ?? 0, 0, Math.Max(0, frame.Height - 1));
+                int cw = Math.Clamp(rw ?? (frame.Width - cx), 1, Math.Max(1, frame.Width - cx));
+                int ch = Math.Clamp(rh ?? (frame.Height - cy), 1, Math.Max(1, frame.Height - cy));
+                crop = new System.Drawing.Rectangle(cx, cy, cw, ch);
+            }
+
+            var res = _nativeOcr.RecognizeBgra(frame.Bgra, frame.Width, frame.Height, crop, lang);
+            var hits = NativeOcrEngine.MatchLines(res, query, isRegex);
+            return new
+            {
+                ok = res.Ok,
+                found = hits.Count > 0,
+                count = hits.Count,
+                query,
+                elapsedMs = res.ElapsedMs,
+                matches = hits,
+                error = res.Error
+            };
+        }
+
+        public object ClickTextInWindow(IntPtr hwnd, string query, bool isRegex, int occurrence, string button, int clicks, int? rx, int? ry, int? rw, int? rh, string? lang)
+        {
+            _guard.ThrowIfStopped();
+            var frame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 24);
+            if (frame == null || frame.Width <= 0 || frame.Height <= 0)
+                throw new CuaException("CAPTURE_FAILED", $"Failed to capture frame on window {hwnd.ToInt64()}.");
+
+            System.Drawing.Rectangle? crop = null;
+            if (rx.HasValue || ry.HasValue || rw.HasValue || rh.HasValue)
+            {
+                int cx = Math.Clamp(rx ?? 0, 0, Math.Max(0, frame.Width - 1));
+                int cy = Math.Clamp(ry ?? 0, 0, Math.Max(0, frame.Height - 1));
+                int cw = Math.Clamp(rw ?? (frame.Width - cx), 1, Math.Max(1, frame.Width - cx));
+                int ch = Math.Clamp(rh ?? (frame.Height - cy), 1, Math.Max(1, frame.Height - cy));
+                crop = new System.Drawing.Rectangle(cx, cy, cw, ch);
+            }
+
+            var ocr = _nativeOcr.RecognizeBgra(frame.Bgra, frame.Width, frame.Height, crop, lang);
+            var hits = NativeOcrEngine.MatchLines(ocr, query, isRegex);
+            if (hits.Count == 0)
+                throw new CuaException("TEXT_NOT_FOUND", $"Text '{query}' not found via native RAM OCR in window {hwnd.ToInt64()}.", new { ocrElapsedMs = ocr.ElapsedMs, sampleText = ocr.Text.Length > 200 ? ocr.Text[..200] : ocr.Text });
+
+            int idx = Math.Clamp(occurrence, 0, hits.Count - 1);
+            var hit = hits[idx];
+            var clickRes = Click(hwnd, null, hit.CenterX, hit.CenterY, button, clicks, mode: "auto", force: true, allowRebind: false, verifyEffect: false, selfHeal: false);
             return new
             {
                 ok = true,
-                op = normOp,
-                semanticResolution = resolved.Resolution,
-                action = actionResult
+                query,
+                matchedText = hit.Text,
+                rect = new { x = hit.X, y = hit.Y, width = hit.Width, height = hit.Height },
+                clickPoint = new { x = hit.CenterX, y = hit.CenterY },
+                ocrElapsedMs = ocr.ElapsedMs,
+                click = clickRes
             };
         }
+
+        public object WaitTextInWindow(IntPtr hwnd, string query, bool isRegex, int timeoutMs, int intervalMs, int? rx, int? ry, int? rw, int? rh, string? lang)
+        {
+            var sw = Stopwatch.StartNew();
+            int limit = Math.Clamp(timeoutMs <= 0 ? 8000 : timeoutMs, 100, 180000);
+            int step = Math.Clamp(intervalMs <= 0 ? 120 : intervalMs, 30, 2000);
+            while (sw.ElapsedMilliseconds < limit)
+            {
+                _guard.ThrowIfStopped();
+                var frame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 20);
+                if (frame != null && frame.Width > 0 && frame.Height > 0)
+                {
+                    var ocr = _nativeOcr.RecognizeBgra(frame.Bgra, frame.Width, frame.Height, null, lang);
+                    var hits = NativeOcrEngine.MatchLines(ocr, query, isRegex);
+                    if (hits.Count > 0)
+                    {
+                        return new { ok = true, found = true, query, elapsedMs = sw.ElapsedMilliseconds, count = hits.Count, matches = hits };
+                    }
+                }
+                System.Threading.Thread.Sleep(Math.Min(step, Math.Max(10, limit - (int)sw.ElapsedMilliseconds)));
+            }
+            return new { ok = true, found = false, query, elapsedMs = sw.ElapsedMilliseconds };
+        }
+
+        private (int sx, int sy) ToScreenPoint(IntPtr hwnd, int x, int y)
+        {
+            if (hwnd != IntPtr.Zero && Win32Input.GetWindowBounds(hwnd, out var wr))
+                return (wr.Left + x, wr.Top + y);
+            return (x, y);
+        }
+
+        public object Hover(IntPtr hwnd, int? nodeId, int? x, int? y, int durationMs = 0)
+        {
+            _guard.ThrowIfStopped();
+            int rx, ry;
+            if (nodeId.HasValue)
+            {
+                var (_, snap) = ResolveCachedNode(hwnd, nodeId.Value);
+                rx = snap.Rect.X + snap.Rect.Width / 2;
+                ry = snap.Rect.Y + snap.Rect.Height / 2;
+            }
+            else if (x.HasValue && y.HasValue)
+            {
+                rx = x.Value; ry = y.Value;
+            }
+            else throw new CuaException("INVALID_ARGUMENT", "hover requires nodeId or x/y.");
+
+            var (sx, sy) = ToScreenPoint(hwnd, rx, ry);
+            _hud.FlashAction(hwnd, new System.Drawing.Rectangle(rx - 10, ry - 10, 20, 20), "悬停");
+            return Win32Input.HoverScreen(sx, sy, durationMs, _guard.BatchToken);
+        }
+
+        public object Drag(IntPtr hwnd, int x1, int y1, int x2, int y2, string button = "left", int steps = 16, int durationMs = 220)
+        {
+            _guard.ThrowIfStopped();
+            var (sx1, sy1) = ToScreenPoint(hwnd, x1, y1);
+            var (sx2, sy2) = ToScreenPoint(hwnd, x2, y2);
+            if (_guard.Speed.Name == "hyper") { steps = Math.Min(steps, 6); durationMs = Math.Min(durationMs, 40); }
+            _hud.FlashAction(hwnd, new System.Drawing.Rectangle(x2 - 12, y2 - 12, 24, 24), "拖拽");
+            return Win32Input.DragPathScreen(new List<(int, int)> { (sx1, sy1), (sx2, sy2) }, button, steps, durationMs, _guard.BatchToken);
+        }
+
+        public object DragPath(IntPtr hwnd, List<(int x, int y)> relPoints, string button = "left", int stepsPerSegment = 12, int durationMs = 300)
+        {
+            _guard.ThrowIfStopped();
+            var screenPts = relPoints.Select(p => ToScreenPoint(hwnd, p.x, p.y)).ToList();
+            return Win32Input.DragPathScreen(screenPts, button, stepsPerSegment, durationMs, _guard.BatchToken);
+        }
+
+        public object MouseButtonState(IntPtr hwnd, int x, int y, string button, bool down)
+        {
+            _guard.ThrowIfStopped();
+            var (sx, sy) = ToScreenPoint(hwnd, x, y);
+            return down ? Win32Input.MouseDownScreen(sx, sy, button) : Win32Input.MouseUpScreen(sx, sy, button);
+        }
+
+        public object KeyState(string key, bool down)
+        {
+            _guard.ThrowIfStopped();
+            return Win32Input.KeyStateAction(key, down);
+        }
+
+        public object HoldKey(string key, int durationMs)
+        {
+            _guard.ThrowIfStopped();
+            return Win32Input.HoldKeyAction(key, durationMs, _guard.BatchToken);
+        }
+
+        public object Zoom(IntPtr hwnd, int x, int y, int deltaSteps)
+        {
+            _guard.ThrowIfStopped();
+            var (sx, sy) = ToScreenPoint(hwnd, x, y);
+            return Win32Input.ZoomAtScreen(sx, sy, deltaSteps);
+        }
+
+        public object CoachAnnotate(
+            IntPtr hwnd,
+            List<(string? id, string? role, string? name, string? automationId, int? x, int? y, int? width, int? height, string? shape, string? label, string? stepBadge, string? accentColor, string? bgColor, string? textColor, int ttlMs)> rawItems,
+            bool clearExisting)
+        {
+            var resolved = new List<CoachAnnotationItem>();
+            foreach (var it in rawItems)
+            {
+                System.Drawing.Rectangle rect;
+                if (it.x.HasValue && it.y.HasValue)
+                {
+                    rect = new System.Drawing.Rectangle(it.x.Value, it.y.Value, Math.Max(20, it.width ?? 64), Math.Max(20, it.height ?? 36));
+                }
+                else if (hwnd != IntPtr.Zero && (!string.IsNullOrWhiteSpace(it.name) || !string.IsNullOrWhiteSpace(it.automationId) || !string.IsNullOrWhiteSpace(it.role)))
+                {
+                    try
+                    {
+                        var found = ResolveBySemanticDescriptor(hwnd, it.role, it.name, it.automationId, null);
+                        rect = new System.Drawing.Rectangle(found.Snapshot.Rect.X, found.Snapshot.Rect.Y, Math.Max(20, found.Snapshot.Rect.Width), Math.Max(20, found.Snapshot.Rect.Height));
+                    }
+                    catch
+                    {
+                        // Fallback to Native RAM OCR text match
+                        var frame = TryCaptureFrameWithFallback(hwnd, 20);
+                        if (frame != null && !string.IsNullOrWhiteSpace(it.name))
+                        {
+                            var ocr = _nativeOcr.RecognizeBgra(frame.Bgra, frame.Width, frame.Height);
+                            var hits = NativeOcrEngine.MatchLines(ocr, it.name!, false);
+                            if (hits.Count > 0)
+                                rect = new System.Drawing.Rectangle(hits[0].X - 4, hits[0].Y - 4, hits[0].Width + 8, hits[0].Height + 8);
+                            else
+                                continue;
+                        }
+                        else continue;
+                    }
+                }
+                else continue;
+
+                resolved.Add(new CoachAnnotationItem
+                {
+                    Id = it.id ?? Guid.NewGuid().ToString("N")[..8],
+                    Hwnd = hwnd,
+                    Rect = rect,
+                    Shape = string.IsNullOrWhiteSpace(it.shape) ? "circle" : it.shape!,
+                    Label = it.label ?? it.name ?? string.Empty,
+                    StepBadge = it.stepBadge,
+                    AccentColor = OverlayHud.ParseHexColor(it.accentColor, System.Drawing.Color.FromArgb(6, 182, 212)),
+                    BgColor = OverlayHud.ParseHexColor(it.bgColor, System.Drawing.Color.FromArgb(15, 23, 42)),
+                    TextColor = OverlayHud.ParseHexColor(it.textColor, System.Drawing.Color.White),
+                    TtlMs = it.ttlMs > 0 ? Math.Clamp(it.ttlMs, 500, 300000) : 20000
+                });
+            }
+
+            var hudRes = _hud.ShowCoachAnnotations(resolved, clearExisting);
+            return new
+            {
+                ok = true,
+                hwnd = hwnd.ToInt64(),
+                resolvedCount = resolved.Count,
+                items = resolved.Select(r => new { id = r.Id, shape = r.Shape, label = r.Label, rect = new { x = r.Rect.X, y = r.Rect.Y, width = r.Rect.Width, height = r.Rect.Height } }).ToArray(),
+                hud = hudRes
+            };
+        }
+
+        public object CoachWaitUserClick(IntPtr hwnd, System.Drawing.Rectangle relRect, int timeoutMs = 30000, bool clearOnClick = true)
+        {
+            var sw = Stopwatch.StartNew();
+            int limit = Math.Clamp(timeoutMs <= 0 ? 30000 : timeoutMs, 500, 300000);
+            long baseDirty = hwnd != IntPtr.Zero ? _watcher.GetWindowDirtyGen(hwnd) : 0;
+            bool wasDown = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+
+            while (sw.ElapsedMilliseconds < limit)
+            {
+                _guard.ThrowIfStopped();
+                bool down = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+                if (down && !wasDown)
+                {
+                    var (cx, cy, _) = Win32Input.GetCursorScreenAndWindow();
+                    System.Drawing.Rectangle sr = relRect;
+                    if (hwnd != IntPtr.Zero && Win32Input.GetWindowBounds(hwnd, out var wr))
+                        sr = new System.Drawing.Rectangle(wr.Left + relRect.X - 10, wr.Top + relRect.Y - 10, relRect.Width + 20, relRect.Height + 20);
+                    if (sr.Contains(cx, cy))
+                    {
+                        if (clearOnClick) _hud.ClearCoachAnnotations();
+                        return new { ok = true, clicked = true, reason = "cursor_hit", screenPoint = new { x = cx, y = cy }, elapsedMs = sw.ElapsedMilliseconds };
+                    }
+                }
+                wasDown = down;
+
+                if (hwnd != IntPtr.Zero && _watcher.GetWindowDirtyGen(hwnd) != baseDirty && sw.ElapsedMilliseconds > 250)
+                {
+                    if (clearOnClick) _hud.ClearCoachAnnotations();
+                    return new { ok = true, clicked = true, reason = "uia_dirty", elapsedMs = sw.ElapsedMilliseconds };
+                }
+                System.Threading.Thread.Sleep(20);
+            }
+            return new { ok = true, clicked = false, reason = "timeout", elapsedMs = sw.ElapsedMilliseconds };
+        }
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
 
         private (IUIAutomationElement? el, NodeSnapshot snap) ResolveCachedNode(IntPtr hwnd, int nodeId)
         {

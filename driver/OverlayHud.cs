@@ -28,6 +28,21 @@ namespace WinCuaDriver
         public Color AccentColor { get; set; } = Color.FromArgb(56, 189, 248);
     }
 
+    public sealed class CoachAnnotationItem
+    {
+        public string Id { get; set; } = string.Empty;
+        public IntPtr Hwnd { get; set; } = IntPtr.Zero;
+        public Rectangle Rect { get; set; } // window-relative if Hwnd != 0, otherwise screen coords
+        public string Shape { get; set; } = "circle"; // "circle" | "box" | "arrow" | "spotlight"
+        public string Label { get; set; } = string.Empty;
+        public string? StepBadge { get; set; }
+        public Color AccentColor { get; set; } = Color.FromArgb(6, 182, 212);
+        public Color BgColor { get; set; } = Color.FromArgb(232, 15, 23, 42);
+        public Color TextColor { get; set; } = Color.White;
+        public long CreatedTick { get; set; }
+        public int TtlMs { get; set; } = 15000;
+    }
+
     public sealed class HudPolicySnapshot
     {
         public bool OverlayEnabled { get; set; }
@@ -48,6 +63,7 @@ namespace WinCuaDriver
         private AuroraIslandForm? _islandForm;
         private VirtualCursorSpriteForm? _cursorForm;
         private PiPMirrorForm? _pipForm;
+        private CoachOverlayForm? _coachForm;
         private NotifyIcon? _trayIcon;
         private Mutex? _trayMutex;
         private bool _ownsTrayMutex;
@@ -91,6 +107,7 @@ namespace WinCuaDriver
                     _islandForm = new AuroraIslandForm();
                     _cursorForm = new VirtualCursorSpriteForm();
                     _pipForm = new PiPMirrorForm(() => CapturePipFrame);
+                    _coachForm = new CoachOverlayForm();
                     _islandForm.PauseClicked += () => UserPauseRequested?.Invoke();
                     _islandForm.ResumeClicked += () => UserResumeRequested?.Invoke();
                     _islandForm.StopClicked += () => UserStopRequested?.Invoke();
@@ -101,10 +118,12 @@ namespace WinCuaDriver
                     var hIsland = _islandForm.Handle;
                     var hCursor = _cursorForm.Handle;
                     var hPip = _pipForm.Handle;
+                    var hCoach = _coachForm.Handle;
                     ExcludeFromCapture(hGlow);
                     ExcludeFromCapture(hIsland);
                     ExcludeFromCapture(hCursor);
                     ExcludeFromCapture(hPip);
+                    ExcludeFromCapture(hCoach);
                     _islandForm.RegisterPanicHotkey();
 
                     InitSingleInstanceTrayIcon();
@@ -244,6 +263,54 @@ namespace WinCuaDriver
             RunOnUi(() => _islandForm?.SetModeAndAgent(isUltimate, _agentLabel, _queuedCount));
         }
 
+        public void SetSpeedProfile(string profileName, double cursorPxPerSec, bool nonBlocking)
+        {
+            RunOnUi(() => _cursorForm?.SetSpeed(cursorPxPerSec, nonBlocking));
+        }
+
+        public object ShowCoachAnnotations(List<CoachAnnotationItem> items, bool clearExisting = false)
+        {
+            var list = items ?? new List<CoachAnnotationItem>();
+            RunOnUi(() => _coachForm?.SetAnnotations(list, clearExisting));
+            return new
+            {
+                ok = true,
+                visible = list.Count > 0,
+                count = list.Count,
+                excludedFromCapture = true
+            };
+        }
+
+        public object ClearCoachAnnotations()
+        {
+            RunOnUi(() => _coachForm?.ClearAll());
+            return new { ok = true, cleared = true, visible = false };
+        }
+
+        public object GetCoachStatus()
+        {
+            var f = _coachForm;
+            return new
+            {
+                ok = true,
+                visible = f?.HasActiveAnnotations == true,
+                count = f?.ActiveCount ?? 0,
+                excludedFromCapture = true
+            };
+        }
+
+        public static Color ParseHexColor(string? hex, Color fallback)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return fallback;
+            try
+            {
+                string s = hex.Trim();
+                if (!s.StartsWith("#")) s = "#" + s;
+                return ColorTranslator.FromHtml(s);
+            }
+            catch { return fallback; }
+        }
+
         public void ShowRunning(IntPtr targetHwnd, string windowTitle, string actionText, double? progress = null)
         {
             if (!_enabled) return;
@@ -329,6 +396,7 @@ namespace WinCuaDriver
                 {
                     _glowForm?.StartFadeOut(320);
                     _cursorForm?.HideImmediate();
+                    _coachForm?.ClearAll();
                     _islandForm?.ShowBriefDismiss("已停止", isStop: true, fadeMs: 420);
                 }
                 else
@@ -346,6 +414,7 @@ namespace WinCuaDriver
             {
                 _glowForm?.HideOverlay();
                 _cursorForm?.HideImmediate();
+                _coachForm?.ClearAll();
                 _islandForm?.HideIsland();
             });
         }
@@ -1258,8 +1327,15 @@ namespace WinCuaDriver
             private int _fadeDurationMs = 360;
             private bool _active;
 
-            private const double CursorSpeedPxPerSec = 1600.0;
-            private const double CursorAccelPxPerSec2 = 6000.0;
+            private double _cursorSpeedPxPerSec = 3600.0;
+            private bool _nonBlocking = true;
+            private const double CursorAccelPxPerSec2 = 12000.0;
+
+            public void SetSpeed(double pxPerSec, bool nonBlocking)
+            {
+                _cursorSpeedPxPerSec = Math.Clamp(pxPerSec, 0.0, 20000.0);
+                _nonBlocking = nonBlocking;
+            }
 
             public VirtualCursorSpriteForm()
             {
@@ -1291,14 +1367,15 @@ namespace WinCuaDriver
                 base.WndProc(ref m);
             }
 
-            private static int ComputeTrapezoidalDurationMs(double distance)
+            private int ComputeTrapezoidalDurationMs(double distance)
             {
-                if (distance < 4.0) return 0;
-                double accelDist = (CursorSpeedPxPerSec * CursorSpeedPxPerSec) / CursorAccelPxPerSec2;
+                if (distance < 4.0 || _cursorSpeedPxPerSec <= 1.0) return 0;
+                double spd = _cursorSpeedPxPerSec;
+                double accelDist = (spd * spd) / CursorAccelPxPerSec2;
                 double rawSec = distance <= accelDist
                     ? 2.0 * Math.Sqrt(distance / CursorAccelPxPerSec2)
-                    : (2.0 * CursorSpeedPxPerSec / CursorAccelPxPerSec2) + ((distance - accelDist) / CursorSpeedPxPerSec);
-                return Math.Clamp((int)Math.Round(rawSec * 1000.0), 48, 360);
+                    : (2.0 * spd / CursorAccelPxPerSec2) + ((distance - accelDist) / spd);
+                return Math.Clamp((int)Math.Round(rawSec * 1000.0), _nonBlocking ? 0 : 32, 320);
             }
 
             private static double SmoothTrapezoid(double t)
@@ -1753,6 +1830,239 @@ namespace WinCuaDriver
                     _latestBmp?.Dispose();
                 }
                 base.Dispose(disposing);
+            }
+        }
+
+        // =========================================================================
+        // 5. WinCUA v6.0 Semantic-Locked On-Screen Visual Coaching Overlay
+        //    - Click-through (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) + WDA_EXCLUDEFROMCAPTURE
+        //    - Supports circle / box / arrow / spotlight + numbered step badge + custom colors
+        //    - Tracks target HWND moves/resizes at 30Hz so circles never drift!
+        // =========================================================================
+        private sealed class CoachOverlayForm : Form
+        {
+            private readonly List<CoachAnnotationItem> _items = new();
+            private readonly System.Windows.Forms.Timer _timer;
+            private volatile int _activeCount;
+
+            public bool HasActiveAnnotations => _activeCount > 0;
+            public int ActiveCount => _activeCount;
+
+            public CoachOverlayForm()
+            {
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                TopMost = true;
+                StartPosition = FormStartPosition.Manual;
+                Bounds = new Rectangle(-32000, -32000, 1, 1);
+                _timer = new System.Windows.Forms.Timer { Interval = 33 }; // ~30 FPS pulse & window tracking
+                _timer.Tick += (_, _) => RenderFrame();
+            }
+
+            protected override bool ShowWithoutActivation => true;
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var cp = base.CreateParams;
+                    cp.ExStyle |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+                    return cp;
+                }
+            }
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WM_NCHITTEST) { m.Result = (IntPtr)HTTRANSPARENT; return; }
+                if (m.Msg == WM_MOUSEACTIVATE) { m.Result = (IntPtr)MA_NOACTIVATE; return; }
+                base.WndProc(ref m);
+            }
+
+            public void SetAnnotations(List<CoachAnnotationItem> incoming, bool clearExisting)
+            {
+                if (clearExisting) _items.Clear();
+                long now = Environment.TickCount64;
+                foreach (var it in incoming)
+                {
+                    if (it.CreatedTick <= 0) it.CreatedTick = now;
+                    if (!string.IsNullOrWhiteSpace(it.Id))
+                        _items.RemoveAll(x => string.Equals(x.Id, it.Id, StringComparison.OrdinalIgnoreCase));
+                    _items.Add(it);
+                }
+                _activeCount = _items.Count;
+                if (_items.Count == 0)
+                {
+                    ClearAll();
+                    return;
+                }
+                if (!Visible)
+                {
+                    ShowWindow(Handle, SW_SHOWNOACTIVATE);
+                    SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                if (!_timer.Enabled) _timer.Start();
+                RenderFrame();
+            }
+
+            public void ClearAll()
+            {
+                _items.Clear();
+                _activeCount = 0;
+                _timer.Stop();
+                if (Visible) ShowWindow(Handle, SW_HIDE);
+            }
+
+            private void RenderFrame()
+            {
+                long now = Environment.TickCount64;
+                _items.RemoveAll(x => x.TtlMs > 0 && (now - x.CreatedTick) > x.TtlMs);
+                _activeCount = _items.Count;
+                if (_items.Count == 0)
+                {
+                    ClearAll();
+                    return;
+                }
+
+                // Resolve all items to screen rectangles & compute tight union canvas
+                var resolved = new List<(CoachAnnotationItem item, Rectangle sr)>(_items.Count);
+                bool hasSpotlight = false;
+                Rectangle union = Rectangle.Empty;
+                foreach (var it in _items)
+                {
+                    Rectangle sr = it.Rect;
+                    if (it.Hwnd != IntPtr.Zero && Win32Input.IsWindow(it.Hwnd) && Win32Input.GetWindowBounds(it.Hwnd, out var wr))
+                    {
+                        sr = new Rectangle(wr.Left + it.Rect.X, wr.Top + it.Rect.Y, Math.Max(16, it.Rect.Width), Math.Max(16, it.Rect.Height));
+                    }
+                    else
+                    {
+                        sr = new Rectangle(it.Rect.X, it.Rect.Y, Math.Max(16, it.Rect.Width), Math.Max(16, it.Rect.Height));
+                    }
+                    if (string.Equals(it.Shape, "spotlight", StringComparison.OrdinalIgnoreCase))
+                        hasSpotlight = true;
+                    resolved.Add((it, sr));
+                    union = union.IsEmpty ? sr : Rectangle.Union(union, sr);
+                }
+
+                Rectangle canvas;
+                if (hasSpotlight)
+                {
+                    var firstHwnd = resolved[0].item.Hwnd;
+                    if (firstHwnd != IntPtr.Zero && Win32Input.GetWindowBounds(firstHwnd, out var wr) && (wr.Right - wr.Left) > 40)
+                        canvas = new Rectangle(wr.Left, wr.Top, wr.Right - wr.Left, wr.Bottom - wr.Top);
+                    else
+                        canvas = Screen.FromPoint(new Point(union.Left, union.Top)).Bounds;
+                }
+                else
+                {
+                    canvas = Rectangle.Inflate(union, 180, 110);
+                    var vs = SystemInformation.VirtualScreen;
+                    canvas = Rectangle.Intersect(canvas, vs);
+                }
+                if (canvas.Width < 32 || canvas.Height < 32) return;
+
+                using var bmp = new Bitmap(canvas.Width, canvas.Height, PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    g.Clear(Color.Transparent);
+
+                    float pulse = (float)(0.5 + 0.5 * Math.Sin((now % 1400) / 1400.0 * Math.PI * 2.0));
+
+                    if (hasSpotlight)
+                    {
+                        using var maskPath = new GraphicsPath();
+                        maskPath.AddRectangle(new Rectangle(0, 0, canvas.Width, canvas.Height));
+                        foreach (var (it, sr) in resolved)
+                        {
+                            var local = new Rectangle(sr.X - canvas.X - 8, sr.Y - canvas.Y - 8, sr.Width + 16, sr.Height + 16);
+                            using var hole = CreateRoundedPath(local, 12);
+                            maskPath.AddPath(hole, false);
+                        }
+                        using var dimBrush = new SolidBrush(Color.FromArgb(128, 6, 10, 22));
+                        g.FillPath(dimBrush, maskPath);
+                    }
+
+                    using var labelFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+                    using var badgeFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+
+                    foreach (var (it, sr) in resolved)
+                    {
+                        var lr = new Rectangle(sr.X - canvas.X, sr.Y - canvas.Y, sr.Width, sr.Height);
+                        string shape = (it.Shape ?? "circle").Trim().ToLowerInvariant();
+                        Color accent = it.AccentColor;
+                        int glowAlpha = (int)(120 + 115 * pulse);
+
+                        if (shape == "circle")
+                        {
+                            int pad = 8 + (int)(4 * pulse);
+                            var er = Rectangle.Inflate(lr, pad, pad);
+                            using var haloPen = new Pen(Color.FromArgb(70, accent), 8f);
+                            using var mainPen = new Pen(Color.FromArgb(glowAlpha, accent), 3.2f);
+                            g.DrawEllipse(haloPen, er);
+                            g.DrawEllipse(mainPen, er);
+                        }
+                        else if (shape == "arrow")
+                        {
+                            var boxR = Rectangle.Inflate(lr, 4, 4);
+                            using var boxPen = new Pen(Color.FromArgb(glowAlpha, accent), 2.6f);
+                            using var rPath = CreateRoundedPath(boxR, 8);
+                            g.DrawPath(boxPen, rPath);
+
+                            // Draw pointer arrow from top-left toward control center
+                            int ax1 = Math.Max(14, boxR.Left - 52);
+                            int ay1 = Math.Max(14, boxR.Top - 38);
+                            int ax2 = boxR.Left + 6;
+                            int ay2 = boxR.Top + 6;
+                            using var arrPen = new Pen(Color.FromArgb(245, accent), 4f) { StartCap = LineCap.Round, EndCap = LineCap.ArrowAnchor };
+                            g.DrawLine(arrPen, ax1, ay1, ax2, ay2);
+                        }
+                        else
+                        {
+                            // "box" or "spotlight"
+                            int pad = 6 + (int)(3 * pulse);
+                            var br = Rectangle.Inflate(lr, pad, pad);
+                            using var haloPen = new Pen(Color.FromArgb(75, accent), 7f);
+                            using var mainPen = new Pen(Color.FromArgb(glowAlpha, accent), 3f);
+                            using var rPath = CreateRoundedPath(br, 10);
+                            g.DrawPath(haloPen, rPath);
+                            g.DrawPath(mainPen, rPath);
+                        }
+
+                        // Step badge
+                        if (!string.IsNullOrWhiteSpace(it.StepBadge))
+                        {
+                            var bRect = new Rectangle(Math.Max(2, lr.Left - 14), Math.Max(2, lr.Top - 14), 24, 24);
+                            using var bBrush = new SolidBrush(accent);
+                            g.FillEllipse(bBrush, bRect);
+                            var bsz = g.MeasureString(it.StepBadge, badgeFont);
+                            g.DrawString(it.StepBadge, badgeFont, Brushes.White, bRect.X + (24 - bsz.Width) / 2f, bRect.Y + (24 - bsz.Height) / 2f);
+                        }
+
+                        // Teaching callout bubble with customizable bgColor & textColor
+                        if (!string.IsNullOrWhiteSpace(it.Label))
+                        {
+                            var sz = g.MeasureString(it.Label, labelFont);
+                            int pw = (int)Math.Ceiling(sz.Width) + 20;
+                            int ph = (int)Math.Ceiling(sz.Height) + 12;
+                            int bx = Math.Clamp(lr.Left, 6, Math.Max(6, canvas.Width - pw - 6));
+                            int by = lr.Top - ph - 14;
+                            if (by < 6) by = Math.Min(canvas.Height - ph - 6, lr.Bottom + 14);
+
+                            var pill = new Rectangle(bx, by, pw, ph);
+                            using var pillPath = CreateRoundedPath(pill, 10);
+                            using var pillBg = new SolidBrush(Color.FromArgb(238, it.BgColor));
+                            using var pillBorder = new Pen(Color.FromArgb(220, accent), 1.8f);
+                            using var txtBrush = new SolidBrush(it.TextColor);
+                            g.FillPath(pillBg, pillPath);
+                            g.DrawPath(pillBorder, pillPath);
+                            g.DrawString(it.Label, labelFont, txtBrush, bx + 10, by + 6);
+                        }
+                    }
+                }
+
+                ApplyLayeredBitmap(Handle, bmp, canvas.X, canvas.Y);
             }
         }
 

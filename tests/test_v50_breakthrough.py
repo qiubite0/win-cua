@@ -160,7 +160,7 @@ def main() -> None:
     metrics: dict = {}
     try:
         health = wait_health(f"http://127.0.0.1:{port}")
-        assert health["version"] == "5.0.0", health
+        assert health["version"].startswith(("5.0.", "6.0.")), health
         print(f"[BOOT] WinCuaDaemon v{health['version']} healthy (UIA3={health['uia3Active']}, GPU={health['gpuCapture']})", flush=True)
 
         hwnd = 0

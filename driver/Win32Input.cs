@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -2104,5 +2105,279 @@ namespace WinCuaDriver
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        // =========================================================================
+        // WinCUA v6.0 Continuous Physical Gestures + Per-Monitor DPI Zero-Drift
+        // =========================================================================
+
+        public static double GetWindowDpiScale(IntPtr hwnd)
+        {
+            try
+            {
+                uint dpi = hwnd != IntPtr.Zero ? GetDpiForWindow(hwnd) : 96;
+                if (dpi >= 96) return Math.Round(dpi / 96.0, 3);
+            }
+            catch { }
+            return 1.0;
+        }
+
+        private static (int ax, int ay) ToAbsoluteScreenCoords(int screenX, int screenY)
+        {
+            var vs = System.Windows.Forms.SystemInformation.VirtualScreen;
+            int vw = Math.Max(1, vs.Width - 1);
+            int vh = Math.Max(1, vs.Height - 1);
+            int ax = (int)Math.Round(((screenX - vs.Left) * 65535.0) / vw);
+            int ay = (int)Math.Round(((screenY - vs.Top) * 65535.0) / vh);
+            return (Math.Clamp(ax, 0, 65535), Math.Clamp(ay, 0, 65535));
+        }
+
+        private static void SendMouseMoveAbsolute(int screenX, int screenY)
+        {
+            var (ax, ay) = ToAbsoluteScreenCoords(screenX, screenY);
+            var inp = new INPUT[]
+            {
+                new INPUT
+                {
+                    type = INPUT_MOUSE,
+                    u = new InputUnion
+                    {
+                        mi = new MOUSEINPUT
+                        {
+                            dx = ax,
+                            dy = ay,
+                            dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
+                        }
+                    }
+                }
+            };
+            SendInput(1, inp, Marshal.SizeOf<INPUT>());
+        }
+
+        private static uint ButtonFlags(string button, bool down)
+        {
+            var b = (button ?? "left").Trim().ToLowerInvariant();
+            return b switch
+            {
+                "right" => down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP,
+                "middle" => down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP,
+                _ => down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP
+            };
+        }
+
+        public static object HoverScreen(int screenX, int screenY, int durationMs = 0, CancellationToken ct = default)
+        {
+            SendMouseMoveAbsolute(screenX, screenY);
+            SetCursorPos(screenX, screenY);
+            if (durationMs > 0)
+            {
+                int rem = Math.Clamp(durationMs, 1, 15000);
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < rem && !ct.IsCancellationRequested)
+                    Thread.Sleep(Math.Min(15, rem - (int)sw.ElapsedMilliseconds));
+            }
+            return new { ok = true, x = screenX, y = screenY, durationMs };
+        }
+
+        public static object MouseDownScreen(int screenX, int screenY, string button = "left")
+        {
+            SendMouseMoveAbsolute(screenX, screenY);
+            SetCursorPos(screenX, screenY);
+            var inp = new INPUT[]
+            {
+                new INPUT
+                {
+                    type = INPUT_MOUSE,
+                    u = new InputUnion { mi = new MOUSEINPUT { dwFlags = ButtonFlags(button, down: true) } }
+                }
+            };
+            SendInput(1, inp, Marshal.SizeOf<INPUT>());
+            return new { ok = true, x = screenX, y = screenY, button, state = "down" };
+        }
+
+        public static object MouseUpScreen(int screenX, int screenY, string button = "left")
+        {
+            SendMouseMoveAbsolute(screenX, screenY);
+            SetCursorPos(screenX, screenY);
+            var inp = new INPUT[]
+            {
+                new INPUT
+                {
+                    type = INPUT_MOUSE,
+                    u = new InputUnion { mi = new MOUSEINPUT { dwFlags = ButtonFlags(button, down: false) } }
+                }
+            };
+            SendInput(1, inp, Marshal.SizeOf<INPUT>());
+            return new { ok = true, x = screenX, y = screenY, button, state = "up" };
+        }
+
+        public static object DragPathScreen(
+            List<(int x, int y)> points,
+            string button = "left",
+            int stepsPerSegment = 14,
+            int durationMs = 240,
+            CancellationToken ct = default)
+        {
+            if (points == null || points.Count < 2)
+                throw new CuaException("INVALID_ARGUMENT", "drag_path requires at least 2 points.");
+
+            int segSteps = Math.Clamp(stepsPerSegment, 2, 120);
+            int totalSteps = (points.Count - 1) * segSteps;
+            double delayPerStep = durationMs > 0 ? Math.Max(0.0, (double)durationMs / Math.Max(1, totalSteps)) : 0.0;
+
+            var start = points[0];
+            MouseDownScreen(start.x, start.y, button);
+            bool released = false;
+            try
+            {
+                if (delayPerStep >= 1.0) Thread.Sleep(Math.Min(25, (int)Math.Ceiling(delayPerStep)));
+                for (int s = 0; s < points.Count - 1; s++)
+                {
+                    var p0 = points[s];
+                    var p1 = points[s + 1];
+                    for (int k = 1; k <= segSteps; k++)
+                    {
+                        if (ct.IsCancellationRequested) break;
+                        double t = (double)k / segSteps;
+                        // Smoothstep easing for natural UI/canvas drag
+                        double ease = t * t * (3.0 - 2.0 * t);
+                        int cx = (int)Math.Round(p0.x + (p1.x - p0.x) * ease);
+                        int cy = (int)Math.Round(p0.y + (p1.y - p0.y) * ease);
+                        SendMouseMoveAbsolute(cx, cy);
+                        if (delayPerStep >= 1.0) Thread.Sleep((int)Math.Round(delayPerStep));
+                    }
+                    if (ct.IsCancellationRequested) break;
+                }
+                var end = points[^1];
+                MouseUpScreen(end.x, end.y, button);
+                released = true;
+                return new
+                {
+                    ok = true,
+                    button,
+                    pointCount = points.Count,
+                    from = new { x = start.x, y = start.y },
+                    to = new { x = end.x, y = end.y },
+                    totalSteps
+                };
+            }
+            finally
+            {
+                if (!released)
+                {
+                    try { var end = points[^1]; MouseUpScreen(end.x, end.y, button); } catch { }
+                }
+            }
+        }
+
+        public static ushort ResolveVirtualKey(string keyName)
+        {
+            var k = (keyName ?? "").Trim().ToLowerInvariant();
+            return k switch
+            {
+                "ctrl" or "control" => 0x11,
+                "shift" => 0x10,
+                "alt" or "menu" => 0x12,
+                "win" or "lwin" or "meta" => 0x5B,
+                "space" or "spacebar" => 0x20,
+                "enter" or "return" => 0x0D,
+                "esc" or "escape" => 0x1B,
+                "tab" => 0x09,
+                "backspace" or "back" => 0x08,
+                "delete" or "del" => 0x2E,
+                "up" => 0x26,
+                "down" => 0x28,
+                "left" => 0x25,
+                "right" => 0x27,
+                "home" => 0x24,
+                "end" => 0x23,
+                "pageup" or "pgup" => 0x21,
+                "pagedown" or "pgdn" => 0x22,
+                "f1" => 0x70, "f2" => 0x71, "f3" => 0x72, "f4" => 0x73,
+                "f5" => 0x74, "f6" => 0x75, "f7" => 0x76, "f8" => 0x77,
+                "f9" => 0x78, "f10" => 0x79, "f11" => 0x7A, "f12" => 0x7B,
+                _ => k.Length == 1 && char.IsLetterOrDigit(k[0]) ? (ushort)char.ToUpperInvariant(k[0]) : (ushort)0
+            };
+        }
+
+        public static object KeyStateAction(string keyName, bool down)
+        {
+            ushort vk = ResolveVirtualKey(keyName);
+            if (vk == 0) throw new CuaException("INVALID_ARGUMENT", $"Unsupported key name: '{keyName}'");
+            var inp = new INPUT[]
+            {
+                new INPUT
+                {
+                    type = INPUT_KEYBOARD,
+                    u = new InputUnion
+                    {
+                        ki = new KEYBDINPUT
+                        {
+                            wVk = vk,
+                            dwFlags = down ? 0u : KEYEVENTF_KEYUP
+                        }
+                    }
+                }
+            };
+            SendInput(1, inp, Marshal.SizeOf<INPUT>());
+            return new { ok = true, key = keyName, vk, state = down ? "down" : "up" };
+        }
+
+        public static object HoldKeyAction(string keyName, int durationMs = 300, CancellationToken ct = default)
+        {
+            KeyStateAction(keyName, down: true);
+            try
+            {
+                int ms = Math.Clamp(durationMs, 10, 15000);
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < ms && !ct.IsCancellationRequested)
+                    Thread.Sleep(Math.Min(15, ms - (int)sw.ElapsedMilliseconds));
+            }
+            finally
+            {
+                try { KeyStateAction(keyName, down: false); } catch { }
+            }
+            return new { ok = true, key = keyName, durationMs };
+        }
+
+        public static object ZoomAtScreen(int screenX, int screenY, int deltaSteps = 2)
+        {
+            SendMouseMoveAbsolute(screenX, screenY);
+            SetCursorPos(screenX, screenY);
+            KeyStateAction("ctrl", down: true);
+            try
+            {
+                int wheel = Math.Clamp(deltaSteps, -20, 20) * 120;
+                var inp = new INPUT[]
+                {
+                    new INPUT
+                    {
+                        type = INPUT_MOUSE,
+                        u = new InputUnion
+                        {
+                            mi = new MOUSEINPUT
+                            {
+                                mouseData = unchecked((uint)wheel),
+                                dwFlags = MOUSEEVENTF_WHEEL
+                            }
+                        }
+                    }
+                };
+                SendInput(1, inp, Marshal.SizeOf<INPUT>());
+            }
+            finally
+            {
+                try { KeyStateAction("ctrl", down: false); } catch { }
+            }
+            return new { ok = true, x = screenX, y = screenY, deltaSteps };
+        }
+
+        private const uint INPUT_MOUSE = 0;
+        private const uint MOUSEEVENTF_MOVE = 0x0001;
+        private const uint MOUSEEVENTF_WHEEL = 0x0800;
+        private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+        private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
     }
 }

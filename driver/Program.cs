@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -10,7 +11,7 @@ namespace WinCuaDriver
 {
     public static class Program
     {
-        public const string Version = "5.0.0";
+        public const string Version = "6.0.0";
 
         private static readonly JsonSerializerOptions JsonOpts = new JsonSerializerOptions
         {
@@ -289,7 +290,34 @@ namespace WinCuaDriver
                         GetNullableBool(p, "dangerGuardEnabled"),
                         GetString(p, "focusPolicy"),
                         GetString(p, "keyboardPolicy"),
-                        GetString(p, "pointerInputPolicy"));
+                        GetString(p, "pointerInputPolicy"),
+                        GetString(p, "speedProfile"),
+                        GetNullableBool(p, "doubleEscStopEnabled"),
+                        GetNullableBool(p, "ephemeralPrivacy"),
+                        GetNullableBool(p, "redactPasswords"));
+
+                case "set_speed_profile":
+                    return guard.SetSpeedProfile(
+                        GetString(p, "preset") ?? GetString(p, "speed") ?? GetString(p, "profile"),
+                        GetNullableDouble(p, "cursorPxPerSec"),
+                        GetNullableInt(p, "settleMs"),
+                        GetNullableInt(p, "clickHoldMs"),
+                        GetNullableInt(p, "typeIntervalMs"),
+                        GetNullableBool(p, "nonBlockingCursor"),
+                        GetBool(p, "persist", false));
+
+                case "steer_push":
+                    return guard.PushSteer(
+                        GetString(p, "kind") ?? "redirect",
+                        GetString(p, "text") ?? GetString(p, "message"),
+                        GetString(p, "speed"),
+                        GetString(p, "source"));
+
+                case "steer_poll":
+                    return guard.PollSteer(GetBool(p, "consume", true));
+
+                case "steer_clear":
+                    return guard.ClearSteer();
 
                 case "authorize":
                     return guard.Authorize(
@@ -583,7 +611,184 @@ namespace WinCuaDriver
                         GetString(p, "format") ?? "png",
                         GetInt(p, "quality", 82),
                         GetBool(p, "useGpu", true),
-                        GetBool(p, "roiDiff", false));
+                        GetBool(p, "roiDiff", false),
+                        GetString(p, "annotateMode"),
+                        GetNullableBool(p, "ephemeral"));
+
+                // --- v6.0 OmniStream: Warm Video Stream, Native RAM OCR, Continuous Gestures, CoachOverlay, Audio, OS Reactor, Burst & Parallel ---
+                case "stream_start":
+                    return uia.Stream.StartStream(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetInt(p, "fps", 15),
+                        GetInt(p, "idleTimeoutMs", 15000),
+                        GetNullableDouble(p, "minDiff") ?? 0.004,
+                        GetBool(p, "includeJpeg", true),
+                        GetInt(p, "quality", 72),
+                        GetInt(p, "maxWidth", 1280));
+
+                case "stream_stop":
+                    return uia.Stream.StopStream(GetHwnd(p, "hwnd", required: false));
+
+                case "stream_poll":
+                    return uia.Stream.PollEvents(GetLong(p, "sinceSeq", 0), GetLong(p, "hwnd", 0), GetInt(p, "limit", 20));
+
+                case "stream_status":
+                    return uia.Stream.GetStatus();
+
+                case "ocr_window":
+                    return uia.OcrWindow(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetNullableInt(p, "x"), GetNullableInt(p, "y"), GetNullableInt(p, "width"), GetNullableInt(p, "height"),
+                        GetString(p, "lang"));
+
+                case "find_text":
+                    return uia.FindTextInWindow(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetString(p, "query") ?? GetString(p, "text") ?? "",
+                        GetBool(p, "regex", false),
+                        GetNullableInt(p, "x"), GetNullableInt(p, "y"), GetNullableInt(p, "width"), GetNullableInt(p, "height"),
+                        GetString(p, "lang"));
+
+                case "click_text":
+                    return uia.ClickTextInWindow(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetString(p, "query") ?? GetString(p, "text") ?? "",
+                        GetBool(p, "regex", false),
+                        GetInt(p, "occurrence", 0),
+                        GetString(p, "button") ?? "left",
+                        GetInt(p, "clicks", 1),
+                        GetNullableInt(p, "x"), GetNullableInt(p, "y"), GetNullableInt(p, "width"), GetNullableInt(p, "height"),
+                        GetString(p, "lang"));
+
+                case "wait_text":
+                    return uia.WaitTextInWindow(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetString(p, "query") ?? GetString(p, "text") ?? "",
+                        GetBool(p, "regex", false),
+                        GetInt(p, "timeoutMs", 8000),
+                        GetInt(p, "intervalMs", 120),
+                        GetNullableInt(p, "x"), GetNullableInt(p, "y"), GetNullableInt(p, "width"), GetNullableInt(p, "height"),
+                        GetString(p, "lang"));
+
+                case "hover":
+                    return uia.Hover(GetHwnd(p, "hwnd", required: true), GetNullableInt(p, "nodeId"), GetNullableInt(p, "x"), GetNullableInt(p, "y"), GetInt(p, "durationMs", 0));
+
+                case "drag":
+                    return uia.Drag(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetNullableInt(p, "x1") ?? GetInt(p, "fromX", 0),
+                        GetNullableInt(p, "y1") ?? GetInt(p, "fromY", 0),
+                        GetNullableInt(p, "x2") ?? GetInt(p, "toX", 0),
+                        GetNullableInt(p, "y2") ?? GetInt(p, "toY", 0),
+                        GetString(p, "button") ?? "left",
+                        GetInt(p, "steps", 16),
+                        GetInt(p, "durationMs", 220));
+
+                case "drag_path":
+                {
+                    var pts = new List<(int x, int y)>();
+                    if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("points", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var el in arr.EnumerateArray())
+                            pts.Add((GetInt(el, "x", 0), GetInt(el, "y", 0)));
+                    }
+                    return uia.DragPath(GetHwnd(p, "hwnd", required: true), pts, GetString(p, "button") ?? "left", GetInt(p, "stepsPerSegment", 12), GetInt(p, "durationMs", 300));
+                }
+
+                case "mouse_down":
+                    return uia.MouseButtonState(GetHwnd(p, "hwnd", required: false), GetInt(p, "x", 0), GetInt(p, "y", 0), GetString(p, "button") ?? "left", down: true);
+
+                case "mouse_up":
+                    return uia.MouseButtonState(GetHwnd(p, "hwnd", required: false), GetInt(p, "x", 0), GetInt(p, "y", 0), GetString(p, "button") ?? "left", down: false);
+
+                case "key_down":
+                    return uia.KeyState(GetString(p, "key") ?? "", down: true);
+
+                case "key_up":
+                    return uia.KeyState(GetString(p, "key") ?? "", down: false);
+
+                case "hold_key":
+                    return uia.HoldKey(GetString(p, "key") ?? "", GetInt(p, "durationMs", 300));
+
+                case "zoom":
+                    return uia.Zoom(GetHwnd(p, "hwnd", required: false), GetInt(p, "x", 0), GetInt(p, "y", 0), GetInt(p, "deltaSteps", 2));
+
+                case "coach_annotate":
+                {
+                    var hwnd = GetHwnd(p, "hwnd", required: false);
+                    var items = new List<(string? id, string? role, string? name, string? automationId, int? x, int? y, int? width, int? height, string? shape, string? label, string? stepBadge, string? accentColor, string? bgColor, string? textColor, int ttlMs)>();
+                    if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var el in arr.EnumerateArray())
+                        {
+                            items.Add((
+                                GetString(el, "id"), GetString(el, "role"), GetString(el, "name"), GetString(el, "automationId"),
+                                GetNullableInt(el, "x"), GetNullableInt(el, "y"), GetNullableInt(el, "width"), GetNullableInt(el, "height"),
+                                GetString(el, "shape"), GetString(el, "label"), GetString(el, "stepBadge"),
+                                GetString(el, "accentColor"), GetString(el, "bgColor"), GetString(el, "textColor"),
+                                GetInt(el, "ttlMs", 20000)));
+                        }
+                    }
+                    else
+                    {
+                        items.Add((
+                            GetString(p, "id"), GetString(p, "role"), GetString(p, "name"), GetString(p, "automationId"),
+                            GetNullableInt(p, "x"), GetNullableInt(p, "y"), GetNullableInt(p, "width"), GetNullableInt(p, "height"),
+                            GetString(p, "shape"), GetString(p, "label"), GetString(p, "stepBadge"),
+                            GetString(p, "accentColor"), GetString(p, "bgColor"), GetString(p, "textColor"),
+                            GetInt(p, "ttlMs", 20000)));
+                    }
+                    return uia.CoachAnnotate(hwnd, items, GetBool(p, "clearExisting", false));
+                }
+
+                case "coach_clear":
+                    return uia.Hud.ClearCoachAnnotations();
+
+                case "coach_status":
+                    return uia.Hud.GetCoachStatus();
+
+                case "coach_wait_click":
+                {
+                    var hwnd = GetHwnd(p, "hwnd", required: false);
+                    var rect = new System.Drawing.Rectangle(GetInt(p, "x", 0), GetInt(p, "y", 0), Math.Max(20, GetInt(p, "width", 80)), Math.Max(20, GetInt(p, "height", 40)));
+                    return uia.CoachWaitUserClick(hwnd, rect, GetInt(p, "timeoutMs", 30000), GetBool(p, "clearOnClick", true));
+                }
+
+                case "audio_start":
+                    return uia.Audio.Start(GetInt(p, "sampleRate", 16000), GetNullableDouble(p, "vadThreshold") ?? 0.015, GetBool(p, "emitSilence", false));
+
+                case "audio_stop":
+                    return uia.Audio.Stop();
+
+                case "audio_status":
+                    return uia.Audio.GetStatus();
+
+                case "audio_poll":
+                    return uia.Audio.Poll(GetLong(p, "sinceSeq", 0), GetInt(p, "limit", 20), GetBool(p, "voiceOnly", false));
+
+                case "watch_file":
+                    return uia.OsReactor.AddFileWatch(GetString(p, "id"), GetString(p, "directory") ?? "", GetString(p, "filter") ?? "*.*", GetBool(p, "includeSubdirectories", false));
+
+                case "unwatch_file":
+                    return uia.OsReactor.RemoveFileWatch(GetString(p, "id") ?? "");
+
+                case "wait_file":
+                    return uia.OsReactor.WaitForFile(GetString(p, "directory") ?? "", GetString(p, "filter") ?? "*.*", GetInt(p, "timeoutMs", 15000), guard.BatchToken);
+
+                case "watch_clipboard":
+                    return uia.OsReactor.SetClipboardWatch(GetBool(p, "enabled", true));
+
+                case "os_events_poll":
+                    return uia.OsReactor.PollEvents(GetLong(p, "sinceSeq", 0), GetString(p, "kind"), GetInt(p, "limit", 40));
+
+                case "os_events_status":
+                    return uia.OsReactor.GetStatus();
+
+                case "burst":
+                    return ExecuteBurstPipeline(p, guard, uia, captureDir);
+
+                case "parallel_windows":
+                    return ExecuteParallelWindowsRpc(p, guard, uia, captureDir);
 
                 case "pip_control":
                 {
@@ -602,7 +807,7 @@ namespace WinCuaDriver
                     return uia.Oracle.Reset();
 
                 case "recipe_record_start":
-                    return uia.Recipes.StartRecording(GetString(p, "id") ?? "", GetString(p, "description"), GetString(p, "process"));
+                    return uia.Recipes.StartRecording(GetString(p, "id") ?? GetString(p, "name") ?? "", GetString(p, "description"), GetString(p, "process"));
 
                 case "recipe_record_stop":
                     return uia.Recipes.StopRecording(GetBool(p, "save", true));
@@ -611,10 +816,10 @@ namespace WinCuaDriver
                     return uia.Recipes.ListRecipes();
 
                 case "recipe_get":
-                    return uia.Recipes.GetRecipe(GetString(p, "id") ?? "");
+                    return uia.Recipes.GetRecipe(GetString(p, "id") ?? GetString(p, "name") ?? "");
 
                 case "recipe_delete":
-                    return uia.Recipes.DeleteRecipe(GetString(p, "id") ?? "");
+                    return uia.Recipes.DeleteRecipe(GetString(p, "id") ?? GetString(p, "name") ?? "");
 
                 case "recipe_save":
                 {
@@ -623,7 +828,7 @@ namespace WinCuaDriver
                     {
                         steps = JsonSerializer.Deserialize<List<SemanticRecipeStep>>(stArr.GetRawText(), JsonOpts) ?? new List<SemanticRecipeStep>();
                     }
-                    return uia.Recipes.SaveRecipe(GetString(p, "id") ?? "", GetString(p, "description") ?? "", GetString(p, "process"), steps);
+                    return uia.Recipes.SaveRecipe(GetString(p, "id") ?? GetString(p, "name") ?? "", GetString(p, "description") ?? "", GetString(p, "process"), steps);
                 }
 
                 case "recipe_run":
@@ -635,9 +840,11 @@ namespace WinCuaDriver
                         foreach (var kv in vEl.EnumerateObject())
                             vars[kv.Name] = kv.Value.ValueKind == JsonValueKind.String ? (kv.Value.GetString() ?? "") : kv.Value.ToString();
                     }
+                    var rHwnd = GetHwnd(p, "hwnd", required: false);
+                    if (rHwnd == IntPtr.Zero) rHwnd = GetHwnd(p, "targetHwnd", required: false);
                     return uia.Recipes.RunRecipe(
-                        GetString(p, "id") ?? "",
-                        GetHwnd(p, "hwnd", required: false),
+                        GetString(p, "id") ?? GetString(p, "name") ?? "",
+                        rHwnd,
                         vars,
                         uia,
                         captureDir,
@@ -762,16 +969,6 @@ namespace WinCuaDriver
                         GetNullableInt(p, "nodeId"),
                         GetStringArray(p, "files"),
                         GetBool(p, "restoreClipboard", true));
-
-                case "drag":
-                    return uia.Drag(
-                        GetHwnd(p, "hwnd", required: true),
-                        GetInt(p, "fromX", 0),
-                        GetInt(p, "fromY", 0),
-                        GetInt(p, "toX", 0),
-                        GetInt(p, "toY", 0),
-                        GetInt(p, "steps", 12),
-                        GetString(p, "mode") ?? "auto");
 
                 case "clipboard_get":
                     return uia.ClipboardGetText();
@@ -1032,6 +1229,199 @@ namespace WinCuaDriver
         {
             if (p.ValueKind != JsonValueKind.Object) return null;
             return p.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        }
+
+        private static object ExecuteBurstPipeline(JsonElement p, SafetyGuard guard, UiaEngine uia, string captureDir)
+        {
+            if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("actions", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                throw new CuaException("INVALID_ARGUMENT", "burst requires an 'actions' array.");
+
+            IntPtr defaultHwnd = GetHwnd(p, "hwnd", required: false);
+            bool stopOnError = GetBool(p, "stopOnError", true);
+            string? speedOverride = GetString(p, "speed");
+            var prevSpeed = guard.Speed;
+            if (!string.IsNullOrWhiteSpace(speedOverride))
+                guard.SetSpeedProfile(speedOverride);
+
+            var sw = Stopwatch.StartNew();
+            var results = new List<object>();
+            var steered = new List<SteerDirective>();
+            bool allOk = true;
+            int idx = 0;
+
+            try
+            {
+                foreach (var act in arr.EnumerateArray())
+                {
+                    guard.ThrowIfStopped();
+                    var dirs = guard.DrainSteerDirectives();
+                    if (dirs.Count > 0)
+                    {
+                        steered.AddRange(dirs);
+                        if (dirs.Any(d => d.Kind == "abort" || d.Kind == "stop"))
+                            throw new CuaException("USER_STOPPED", "Aborted by live steer directive.");
+                        if (dirs.Any(d => d.Kind == "skip"))
+                        {
+                            results.Add(new { step = idx++, skipped = true, reason = "steer_skip" });
+                            continue;
+                        }
+                    }
+
+                    string op = (GetString(act, "op") ?? GetString(act, "type") ?? "click").Trim().ToLowerInvariant();
+                    IntPtr h = GetHwnd(act, "hwnd", required: false);
+                    if (h == IntPtr.Zero) h = defaultHwnd;
+
+                    var stepSw = Stopwatch.StartNew();
+                    try
+                    {
+                        object stepRes = op switch
+                        {
+                            "click" => uia.Click(
+                                h,
+                                GetNullableInt(act, "nodeId"),
+                                GetNullableInt(act, "x"),
+                                GetNullableInt(act, "y"),
+                                GetString(act, "button") ?? "left",
+                                GetInt(act, "clicks", 1),
+                                GetString(act, "mode") ?? "auto",
+                                force: true,
+                                allowRebind: GetBool(act, "allowRebind", true),
+                                targetHandle: GetString(act, "targetHandle"),
+                                observationId: GetString(act, "observationId"),
+                                verifyEffect: GetBool(act, "verifyEffect", false),
+                                selfHeal: GetBool(act, "selfHeal", false),
+                                settleMs: GetInt(act, "settleMs", guard.Speed.SettleMs),
+                                returnDiff: false,
+                                captureDir: captureDir),
+                            "act" => uia.ActSemantic(
+                                h,
+                                GetString(act, "action") ?? "click",
+                                GetString(act, "role"),
+                                GetString(act, "name"),
+                                GetString(act, "automationId"),
+                                GetString(act, "text"),
+                                GetString(act, "keys"),
+                                verifyEffect: GetBool(act, "verifyEffect", false),
+                                selfHeal: GetBool(act, "selfHeal", true),
+                                settleMs: GetInt(act, "settleMs", guard.Speed.SettleMs),
+                                returnDiff: false,
+                                captureDir: captureDir),
+                            "click_text" => uia.ClickTextInWindow(
+                                h, GetString(act, "query") ?? GetString(act, "text") ?? "", GetBool(act, "regex", false),
+                                GetInt(act, "occurrence", 0), GetString(act, "button") ?? "left", GetInt(act, "clicks", 1),
+                                null, null, null, null, GetString(act, "lang")),
+                            "set_value" or "setvalue" => uia.SetValue(h, GetInt(act, "nodeId", -1), GetString(act, "text") ?? "", GetBool(act, "verify", false)),
+                            "type_text" or "typetext" => uia.TypeText(h, GetNullableInt(act, "nodeId"), GetString(act, "text") ?? "", GetBool(act, "clearFirst", false), GetString(act, "mode") ?? "auto"),
+                            "send_keys" or "sendkeys" => uia.SendKeys(h, GetNullableInt(act, "nodeId"), GetString(act, "keys") ?? ""),
+                            "hover" => uia.Hover(h, GetNullableInt(act, "nodeId"), GetNullableInt(act, "x"), GetNullableInt(act, "y"), GetInt(act, "durationMs", 0)),
+                            "drag" => uia.Drag(h, GetInt(act, "x1", 0), GetInt(act, "y1", 0), GetInt(act, "x2", 0), GetInt(act, "y2", 0), GetString(act, "button") ?? "left", GetInt(act, "steps", 12), GetInt(act, "durationMs", 150)),
+                            "scroll" => uia.Scroll(h, GetNullableInt(act, "nodeId"), GetString(act, "direction") ?? "down", GetInt(act, "amount", 3)),
+                            "sleep" or "wait" => SleepCancelable(GetInt(act, "ms", 20), guard.BatchToken),
+                            _ => throw new CuaException("UNSUPPORTED_OP", $"Unsupported burst op '{op}'.")
+                        };
+                        results.Add(new { step = idx, op, ok = true, elapsedMs = stepSw.ElapsedMilliseconds, result = stepRes });
+                    }
+                    catch (CuaException cex) when (cex.Code == "USER_STOPPED")
+                    {
+                        allOk = false;
+                        results.Add(new { step = idx, op, ok = false, code = cex.Code, error = cex.Message, elapsedMs = stepSw.ElapsedMilliseconds });
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        allOk = false;
+                        results.Add(new { step = idx, op, ok = false, error = ex.Message, elapsedMs = stepSw.ElapsedMilliseconds });
+                        if (stopOnError) break;
+                    }
+                    idx++;
+                }
+            }
+            finally
+            {
+                if (!string.IsNullOrWhiteSpace(speedOverride))
+                    guard.SetSpeedProfile(prevSpeed.Name, prevSpeed.CursorPxPerSec, prevSpeed.SettleMs, prevSpeed.ClickHoldMs, prevSpeed.TypeIntervalMs, prevSpeed.NonBlockingCursor);
+            }
+
+            sw.Stop();
+            double totalMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2);
+            double avgMs = results.Count > 0 ? Math.Round(sw.Elapsed.TotalMilliseconds / results.Count, 3) : 0.0;
+            double cpm = sw.Elapsed.TotalMilliseconds > 0.01 ? Math.Round(results.Count * 60000.0 / sw.Elapsed.TotalMilliseconds, 1) : 0.0;
+
+            return new
+            {
+                ok = allOk,
+                count = results.Count,
+                elapsedMs = totalMs,
+                avgStepMs = avgMs,
+                actionsPerMin = cpm,
+                speed = speedOverride ?? guard.Speed.Name,
+                steered,
+                results
+            };
+        }
+
+        private static object SleepCancelable(int ms, CancellationToken ct)
+        {
+            int clamped = Math.Clamp(ms, 0, 30000);
+            if (clamped > 0) ct.WaitHandle.WaitOne(clamped);
+            return new { sleptMs = clamped };
+        }
+
+        private static object ExecuteParallelWindowsRpc(JsonElement p, SafetyGuard guard, UiaEngine uia, string captureDir)
+        {
+            if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("tasks", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                throw new CuaException("INVALID_ARGUMENT", "parallel_windows requires a 'tasks' array of { hwnd, actions }.");
+
+            var taskSpecs = arr.EnumerateArray().Select(el => el.Clone()).ToList();
+            var sw = Stopwatch.StartNew();
+            var results = new object[taskSpecs.Count];
+
+            System.Threading.Tasks.Parallel.For(0, taskSpecs.Count, new System.Threading.Tasks.ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Clamp(taskSpecs.Count, 1, 6),
+                CancellationToken = guard.BatchToken
+            }, i =>
+            {
+                var spec = taskSpecs[i];
+                try
+                {
+                    results[i] = new
+                    {
+                        index = i,
+                        hwnd = GetLong(spec, "hwnd", 0),
+                        ok = true,
+                        burst = ExecuteBurstPipeline(spec, guard, uia, captureDir)
+                    };
+                }
+                catch (Exception ex)
+                {
+                    results[i] = new
+                    {
+                        index = i,
+                        hwnd = GetLong(spec, "hwnd", 0),
+                        ok = false,
+                        error = ex.Message
+                    };
+                }
+            });
+
+            sw.Stop();
+            return new
+            {
+                ok = results.All(r => (bool)((dynamic)r).ok),
+                taskCount = taskSpecs.Count,
+                elapsedMs = sw.ElapsedMilliseconds,
+                results
+            };
+        }
+
+        private static long GetLong(JsonElement p, string prop, long defaultVal)
+        {
+            if (p.ValueKind != JsonValueKind.Object) return defaultVal;
+            if (!p.TryGetProperty(prop, out var v)) return defaultVal;
+            if (v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n)) return n;
+            if (v.ValueKind == JsonValueKind.String && long.TryParse(v.GetString(), out var s)) return s;
+            return defaultVal;
         }
 
         private static int GetInt(JsonElement p, string prop, int defaultVal)

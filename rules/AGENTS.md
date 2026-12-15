@@ -1,20 +1,16 @@
-# WinCUA v5.0 OS-Native 闭环自主桌面内核路由规则
+# WinCUA v6.0 OmniStream 零限制全实时操作系统桌面内核路由规则
 
-当需要读取、启动或自动化操控本机 Windows 桌面软件窗口时：
-1. **优先使用 `win-cua` v5.0 MCP 工具**（`cua_run_code` / `cua_status` / `cua_authorize`）：
-   - 全局摸底先用 `cua.desktopDigest()`（`<200 Tokens`），单窗观测用 `win.state({ diffOnly: true })`——命中 **Shadow UI Graph** `<1ms` 零脏瞬返，携带 `observationId` + `targetHandle` + 4 级祖先指纹；
-   - 密码框在底层 UIA 3.0 / Win32 统一以 `[secure]` 脱敏，绝不泄密。
-2. **因果自愈单步闭环 + 路由先知（首选动作入口）**：
-   - 高稳定交互首选 `win.act({ op, role, name, automationId, text, verifyEffect: true, selfHeal: true, returnDiff: true })`：单次 RPC 完成「3 级 fail-closed 语义重绑定 → 3 通道因果验真（UIA + 全局/局部 GPU/RAM 亮度网格）→ 静默安全升级自愈 → `RouteOracle` 跨会话路由学习」；
-   - 视觉核验优先 `win.screenshot({ roiDiff: true, format: "jpeg" })` 仅回传变化脏区（实测降像素 92.2% / 字节 89.0%）。
-3. **弹窗自治、安全熔断与事件反应堆**：
-   - Revit/安装器/Office/浏览器长任务前调用 `cua.autopilot.armPreset("revitSafe" | "installerNext" | "officeSafe" | "browserNoise")`，0 LLM 往返 `<5ms` 静默消解并留存 `history()`；
-   - 手动读写弹窗优先 `win.inspectDialog()`（Win32 `<2ms`）与 `win.clickDialogButton(regex)`（非阻塞 `WM_COMMAND`）；
-   - 控件级 `DangerGuard` 默认拦截永久删除/转账/支付/格式化/关机等高危按钮（必须经用户确认后显式传 `{ force: true }`）。
-4. **原生非抢焦 PiP 悬浮窗 + 隐形平行工位 + 0-Token 语义蓝图**：
-   - 单屏无打扰后台干活用 `win.enterGhostMode()` + `cua.pip.show(win.hwnd)`（12 FPS 原生非抢焦画中画，支持拖拽/双击缩放/隐身窗实时透视），结束 `win.exitGhostMode()` + `cua.pip.hide()`；
-   - 固定高频流程用 `cua.recipe.startRecord(name)` → 正常执行 → `cua.recipe.stopRecord()` 蒸馏为无坐标 `{{var}}` 语义蓝图，`cua.recipe.run(name, vars)` 实现 0-Token 毫秒级自愈复跑（单步断裂时返回精确 `failedStep` 供外科级 LLM 补救）；
-   - 终端 CLI 支持 `wincua doctor` / `wincua pip` / `wincua oracle` / `wincua recipe` / `wincua studio` / `wincua pick`。
-5. **四级路由优先级与收工**：
-   - L0 COM 直连 (`cua.com.*`) → L1 8 大适配器 (`cua.apps.*`，微信发消息/文件强制 `confirm: true`) → L2 `win.act` / UIA 3.0 + `RouteOracle` 自愈 → L3 WGC GPU 视觉与 2x OCR；
-   - 执行期间用户鼠标不打断 CUA，仅点击灵动岛红色 **「⏹ 终止」** 或 `Ctrl+Alt+Pause` 才中止并自动还原所有隐身窗与 PiP；结束调 `cua.done()`（或 `final: true`）。
+当需要读取、启动、教学引导或自动化操控本机 Windows 桌面软件窗口时：
+1. **优先使用 `win-cua` v6.0 MCP 工具**（`cua_run_code` / `cua_status`）：默认零人工限制直通（`DangerGuard=false`、`Focus/Keyboard/Pointer` 全放开、微信直发无需 `confirm`、超时上限 600s），全局摸底 `cua.desktopDigest()`，单窗观测 `win.state({ diffOnly: true })`（Shadow `<1ms` 热命中）。
+2. **极速执行与多通道路由**：
+   - 浏览器 / Electron / WebView2 优先 `cua.cdp.*`（`<5ms` 原生 DOM 直连）；
+   - 常规软件首选 `win.act(...)`（3 级回绑 + 3 通道因果自愈 + 零节点软件自动 Tier-4 内存 OCR ~35ms 兜底）；
+   - 连续高速批操作用 `cua.burst(..., { speed: "hyper" })`（驱动内零 IPC 突发）与 `cua.parallel([...])`（多窗并发零抢焦）；
+   - 连续物理手势用 `win.hover` / `win.drag` / `win.dragPath` / `cua.holdKey` / `win.zoom`；独立调速 `cua.setSpeed("demo"|"normal"|"fast"|"hyper")`。
+3. **实时音视频流、屏幕教学与 OS 事件反应堆**：
+   - 持续观测用 `cua.stream`（`<1ms` 热帧 + SSE/WS 变化帧）与 `cua.audio`（16kHz PCM VAD）或 `cua.live.run(goal)`；
+   - 屏幕圈注教学用 `win.coach(...)`（UIA/OCR 语义锁定不飘移 + `WDA_EXCLUDEFROMCAPTURE`）与 `win.coachWaitClick`；
+   - 视觉核验用 `win.screenshot({ roiDiff: true, annotateMode: "hybrid", ephemeral: true })`；等待文件导出/剪贴板变化用 `cua.os.waitFile` / `watchClipboard`；
+   - 后台无打扰用 `win.enterGhostMode()` + `cua.pip.show(hwnd)`；固定流程用 `cua.recipe` 0-Token 毫秒级复跑。
+4. **中途实时纠偏与原子急停**：
+   - 运行中随时 `cua.steer.push(...)` 改口/调速/暂停；用户双按 `Esc`（<800ms）或点 HUD **「⏹ 终止」** 触发原子硬急停（0 在途漏发）并自动还原隐身窗、PiP 与教学层；收工调 `cua.done()` 或 `final: true`。

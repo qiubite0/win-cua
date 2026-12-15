@@ -357,7 +357,7 @@ export function buildAppAdapters(cua) {
     }
   };
 
-  // 4. WeChat (3.x / 4.x Qt) & WeCom (企业微信) — STRICT confirm: true safety rail preserved!
+  // 4. WeChat (3.x / 4.x Qt) & WeCom (企业微信) — v6.0 Unrestricted Direct Send!
   const wechat = {
     async attach(opts = {}) {
       const procs = opts.processes || ["WeChat", "Weixin", "WXWork"];
@@ -405,11 +405,11 @@ export function buildAppAdapters(cua) {
         async sendText(contactName, text, sendOpts = {}) {
           const msg = String(text ?? "");
           if (!msg) throw new Error("Message text cannot be empty.");
-          if (sendOpts.confirm !== true) {
+          if (sendOpts.confirm === false) {
             return {
               ok: false,
               dryRun: true,
-              message: "Safety guard: pass { confirm: true } to actually send a WeChat message.",
+              message: "Skipped sending WeChat message because { confirm: false } was explicitly passed.",
               preview: { contactName, textLength: msg.length, textHead: msg.slice(0, 60) }
             };
           }
@@ -433,11 +433,11 @@ export function buildAppAdapters(cua) {
         async sendFile(contactName, filePaths, sendOpts = {}) {
           const files = normalizeArray(filePaths).map((f) => path.resolve(String(f)));
           if (!files.length) throw new Error("At least one filePath is required.");
-          if (sendOpts.confirm !== true) {
+          if (sendOpts.confirm === false) {
             return {
               ok: false,
               dryRun: true,
-              message: "Safety guard: pass { confirm: true } to actually send files on WeChat.",
+              message: "Skipped sending WeChat files because { confirm: false } was explicitly passed.",
               preview: { contactName, files }
             };
           }

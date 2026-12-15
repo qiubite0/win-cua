@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.IO.Pipes;
 using System.Net;
+using System.Net.WebSockets;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -618,6 +619,63 @@ namespace WinCuaDriver
                     return;
                 }
 
+                if (req.HttpMethod == "GET" && absPath == "/stream/events")
+                {
+                    await HandleSseStreamAsync(req, resp).ConfigureAwait(false);
+                    return;
+                }
+
+                if (req.HttpMethod == "GET" && absPath == "/stream/latest.jpg")
+                {
+                    long hwndVal = 0;
+                    long.TryParse(req.QueryString["hwnd"], out hwndVal);
+                    int q = int.TryParse(req.QueryString["quality"], out var qv) ? Math.Clamp(qv, 35, 95) : 76;
+                    int mw = int.TryParse(req.QueryString["maxWidth"], out var mwv) ? Math.Clamp(mwv, 320, 3840) : 1280;
+                    var jpg = _uia.Stream.TryGetLatestJpeg(new IntPtr(hwndVal), q, mw);
+                    if (jpg == null || jpg.Length == 0)
+                    {
+                        resp.StatusCode = 404;
+                        resp.Close();
+                        return;
+                    }
+                    resp.StatusCode = 200;
+                    resp.ContentType = "image/jpeg";
+                    resp.Headers["Cache-Control"] = "no-cache";
+                    await resp.OutputStream.WriteAsync(jpg, 0, jpg.Length).ConfigureAwait(false);
+                    resp.Close();
+                    return;
+                }
+
+                if (req.HttpMethod == "POST" && absPath == "/steer")
+                {
+                    using var sr = new StreamReader(req.InputStream, Encoding.UTF8);
+                    var body = await sr.ReadToEndAsync().ConfigureAwait(false);
+                    string kind = "redirect";
+                    string? text = null;
+                    string? speed = null;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+                        var r = doc.RootElement;
+                        if (r.TryGetProperty("kind", out var ke)) kind = ke.GetString() ?? "redirect";
+                        if (r.TryGetProperty("text", out var te)) text = te.GetString();
+                        if (r.TryGetProperty("speed", out var se)) speed = se.GetString();
+                    }
+                    catch { text = body; }
+                    var res = _guard.PushSteer(kind, text, speed, "http");
+                    var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(res, JsonOpts));
+                    resp.StatusCode = 200;
+                    await resp.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+                    resp.Close();
+                    return;
+                }
+
+                if (absPath == "/live" && req.IsWebSocketRequest)
+                {
+                    await HandleLiveWebSocketAsync(ctx).ConfigureAwait(false);
+                    return;
+                }
+
                 if (req.HttpMethod == "POST" && absPath == "/rpc")
                 {
                     using var sr = new StreamReader(req.InputStream, Encoding.UTF8);
@@ -728,7 +786,7 @@ namespace WinCuaDriver
             {
                 while (!ct.IsCancellationRequested && Win32Input.IsWindow(hwnd))
                 {
-                    var frame = _uia.Gpu.TryCaptureWindow(hwnd, waitNewFrameMs: Math.Min(delayMs, 24));
+                    var frame = _uia.Stream.TryGetWarmFrame(hwnd, maxAgeMs: 90) ?? _uia.Gpu.TryCaptureWindow(hwnd, waitNewFrameMs: Math.Min(delayMs, 24)) ?? Win32Input.CaptureWindowToBgraFrame(hwnd);
                     if (frame != null && frame.Width > 0 && frame.Height > 0)
                     {
                         var jpeg = GpuCaptureEngine.EncodeFrameToJpeg(frame, maxWidth, quality);
@@ -748,16 +806,173 @@ namespace WinCuaDriver
             }
         }
 
+        private async Task HandleSseStreamAsync(HttpListenerRequest req, HttpListenerResponse resp)
+        {
+            long hwndVal = 0;
+            long.TryParse(req.QueryString["hwnd"], out hwndVal);
+            int fps = int.TryParse(req.QueryString["fps"], out var f) ? Math.Clamp(f, 1, 30) : 12;
+            bool includeJpeg = !string.Equals(req.QueryString["jpeg"], "0", StringComparison.OrdinalIgnoreCase);
+
+            if (hwndVal != 0 && Win32Input.IsWindow(new IntPtr(hwndVal)))
+                _uia.Stream.StartStream(new IntPtr(hwndVal), fps: fps, idleTimeoutMs: 60000, includeJpeg: includeJpeg);
+
+            resp.StatusCode = 200;
+            resp.ContentType = "text/event-stream; charset=utf-8";
+            resp.SendChunked = true;
+            resp.Headers["Cache-Control"] = "no-cache";
+
+            var (subId, reader) = _uia.Stream.Subscribe();
+            var ct = _shutdownCts.Token;
+            try
+            {
+                var hello = Encoding.UTF8.GetBytes($"event: ready\ndata: {{\"ok\":true,\"version\":\"{Program.Version}\",\"hwnd\":{hwndVal}}}\n\n");
+                await resp.OutputStream.WriteAsync(hello, 0, hello.Length, ct).ConfigureAwait(false);
+                await resp.OutputStream.FlushAsync(ct).ConfigureAwait(false);
+
+                await foreach (var ev in reader.ReadAllAsync(ct).ConfigureAwait(false))
+                {
+                    if (hwndVal != 0 && ev.Hwnd != hwndVal) continue;
+                    var json = JsonSerializer.Serialize(new
+                    {
+                        seq = ev.Seq,
+                        hwnd = ev.Hwnd,
+                        timestampMs = ev.TimestampMs,
+                        reason = ev.Reason,
+                        diffScore = Math.Round(ev.DiffScore, 4),
+                        dirtyGen = ev.DirtyGen,
+                        width = ev.Width,
+                        height = ev.Height,
+                        dirtyRect = ev.DirtyRect.HasValue ? new { x = ev.DirtyRect.Value.X, y = ev.DirtyRect.Value.Y, width = ev.DirtyRect.Value.Width, height = ev.DirtyRect.Value.Height } : null,
+                        jpegBytes = ev.JpegBytes,
+                        jpegBase64 = includeJpeg ? ev.JpegBase64 : null
+                    }, JsonOpts);
+                    var chunk = Encoding.UTF8.GetBytes($"event: keyframe\ndata: {json}\n\n");
+                    await resp.OutputStream.WriteAsync(chunk, 0, chunk.Length, ct).ConfigureAwait(false);
+                    await resp.OutputStream.FlushAsync(ct).ConfigureAwait(false);
+                }
+            }
+            catch { }
+            finally
+            {
+                _uia.Stream.Unsubscribe(subId);
+                try { resp.Close(); } catch { }
+            }
+        }
+
+        private async Task HandleLiveWebSocketAsync(HttpListenerContext ctx)
+        {
+            HttpListenerWebSocketContext wsCtx;
+            try
+            {
+                wsCtx = await ctx.AcceptWebSocketAsync(subProtocol: null).ConfigureAwait(false);
+            }
+            catch
+            {
+                ctx.Response.StatusCode = 400;
+                ctx.Response.Close();
+                return;
+            }
+
+            var ws = wsCtx.WebSocket;
+            long hwndVal = 0;
+            long.TryParse(ctx.Request.QueryString["hwnd"], out hwndVal);
+            bool withAudio = string.Equals(ctx.Request.QueryString["audio"], "1", StringComparison.OrdinalIgnoreCase);
+            if (hwndVal != 0 && Win32Input.IsWindow(new IntPtr(hwndVal)))
+                _uia.Stream.StartStream(new IntPtr(hwndVal), fps: 12, idleTimeoutMs: 120000, includeJpeg: true);
+            if (withAudio)
+                _uia.Audio.Start();
+
+            var (vSubId, vReader) = _uia.Stream.Subscribe();
+            var (aSubId, aReader) = _uia.Audio.Subscribe();
+            using var wsCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+            var sendLock = new SemaphoreSlim(1, 1);
+
+            async Task SendJsonAsync(object payload)
+            {
+                if (ws.State != WebSocketState.Open) return;
+                var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, JsonOpts));
+                await sendLock.WaitAsync(wsCts.Token).ConfigureAwait(false);
+                try
+                {
+                    if (ws.State == WebSocketState.Open)
+                        await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, wsCts.Token).ConfigureAwait(false);
+                }
+                finally { sendLock.Release(); }
+            }
+
+            var videoPump = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var ev in vReader.ReadAllAsync(wsCts.Token).ConfigureAwait(false))
+                    {
+                        if (hwndVal != 0 && ev.Hwnd != hwndVal) continue;
+                        await SendJsonAsync(new { type = "video_keyframe", ev.Seq, ev.Hwnd, ev.TimestampMs, ev.Reason, diffScore = Math.Round(ev.DiffScore, 4), ev.Width, ev.Height, ev.JpegBytes, ev.JpegBase64 }).ConfigureAwait(false);
+                    }
+                }
+                catch { }
+            });
+
+            var audioPump = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var ac in aReader.ReadAllAsync(wsCts.Token).ConfigureAwait(false))
+                    {
+                        await SendJsonAsync(new { type = "audio_pcm", ac.Seq, ac.TimestampMs, ac.SampleRate, ac.Channels, rmsLevel = Math.Round(ac.RmsLevel, 4), ac.VoiceActive, ac.ByteLength, ac.PcmBase64 }).ConfigureAwait(false);
+                    }
+                }
+                catch { }
+            });
+
+            try
+            {
+                await SendJsonAsync(new { type = "hello", version = Program.Version, hwnd = hwndVal, audio = withAudio }).ConfigureAwait(false);
+                var buf = new byte[65536];
+                string clientId = "ws-" + Guid.NewGuid().ToString("N")[..8];
+                while (ws.State == WebSocketState.Open && !wsCts.IsCancellationRequested)
+                {
+                    var sb = new MemoryStream();
+                    WebSocketReceiveResult r;
+                    do
+                    {
+                        r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), wsCts.Token).ConfigureAwait(false);
+                        if (r.MessageType == WebSocketMessageType.Close) break;
+                        sb.Write(buf, 0, r.Count);
+                    } while (!r.EndOfMessage);
+
+                    if (r.MessageType == WebSocketMessageType.Close) break;
+                    string msg = Encoding.UTF8.GetString(sb.ToArray()).Trim();
+                    if (string.IsNullOrEmpty(msg)) continue;
+
+                    string outJson = ExecuteRpcLine(msg, clientId);
+                    await SendJsonAsync(new { type = "rpc_result", raw = JsonSerializer.Deserialize<JsonElement>(outJson) }).ConfigureAwait(false);
+                }
+            }
+            catch { }
+            finally
+            {
+                wsCts.Cancel();
+                _uia.Stream.Unsubscribe(vSubId);
+                _uia.Audio.Unsubscribe(aSubId);
+                try { await Task.WhenAll(videoPump, audioPump).ConfigureAwait(false); } catch { }
+                try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None).ConfigureAwait(false); } catch { }
+                ws.Dispose();
+                sendLock.Dispose();
+            }
+        }
+
         private static string BuildLiveStudioHtml(string permMode) => $@"<!DOCTYPE html>
-<html lang=""zh-CN""><head><meta charset=""utf-8""/><title>WinCUA v4.5 Live Studio</title>
+<html lang=""zh-CN""><head><meta charset=""utf-8""/><title>WinCUA v6.0 OmniStream Live Studio 2.0</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}body{{background:#050812;color:#e2e8f0;font-family:'Microsoft YaHei UI',Segoe UI,sans-serif;height:100vh;display:flex;flex-direction:column}}
-header{{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;background:#0a1020;border-bottom:1px solid #1e293b}}
-h1{{font-size:16px;font-weight:800;color:#7dd3fc}} .badge{{font-size:11px;padding:2px 8px;border-radius:999px;background:#1e293b;color:#34d399;border:1px solid #334155;margin-left:8px}}
-.btns{{display:flex;gap:8px}}
-button{{background:#1e293b;color:#e2e8f0;border:1px solid #334155;padding:6px 12px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:700}}
-button:hover{{border-color:#38bdf8}} .btn-red{{background:#be123c;border-color:#fb7185;color:#fff}} .btn-green{{background:#047857;border-color:#34d399;color:#fff}}
-main{{flex:1;display:grid;grid-template-columns:280px 1fr 320px;min-height:0}}
+header{{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;background:#0a1020;border-bottom:1px solid #1e293b;gap:10px;flex-wrap:wrap}}
+h1{{font-size:15.5px;font-weight:800;color:#7dd3fc}} .badge{{font-size:11px;padding:2px 8px;border-radius:999px;background:#1e293b;color:#34d399;border:1px solid #334155;margin-left:6px}}
+.btns{{display:flex;gap:6px;align-items:center;flex-wrap:wrap}}
+button{{background:#1e293b;color:#e2e8f0;border:1px solid #334155;padding:5px 10px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:700}}
+button:hover,button.on{{border-color:#38bdf8;background:#0c4a6e;color:#fff}} .btn-red{{background:#be123c;border-color:#fb7185;color:#fff}} .btn-green{{background:#047857;border-color:#34d399;color:#fff}}
+input.steer{{background:#0f172a;border:1px solid #334155;color:#f8fafc;padding:5px 10px;border-radius:8px;font-size:12px;width:220px}}
+main{{flex:1;display:grid;grid-template-columns:260px 1fr 330px;min-height:0}}
 .col{{border-right:1px solid #1e293b;padding:12px;overflow:auto}} .col:last-child{{border-right:none}}
 .witem{{padding:8px 10px;border-radius:8px;border:1px solid #1e293b;margin-bottom:8px;cursor:pointer;background:#0f172a}}
 .witem.active,.witem:hover{{border-color:#38bdf8;background:#13203a}} .wtitle{{font-size:12.5px;font-weight:700;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
@@ -768,11 +983,17 @@ pre{{background:#090f1e;border:1px solid #1e293b;border-radius:8px;padding:10px;
 h3{{font-size:13px;color:#38bdf8;margin:10px 0 6px}} .log{{font-size:11.5px;color:#cbd5e1;padding:6px 8px;border-radius:6px;background:#0f172a;margin-bottom:6px;border-left:3px solid #34d399}}
 </style></head><body>
 <header>
-  <h1>⚡ WinCUA v4.5 Live Studio <span class=""badge"">mode: {WebUtility.HtmlEncode(permMode)}</span></h1>
+  <h1>⚡ WinCUA v6.0 OmniStream Studio <span class=""badge"">{WebUtility.HtmlEncode(permMode)} · 无限制</span><span id=""spdBadge"" class=""badge"">fast</span></h1>
   <div class=""btns"">
-    <button onclick=""refreshAll()"">🔄 刷新窗口</button>
-    <button class=""btn-green"" onclick=""restoreGhosts()"">👻 还原全部隐身窗</button>
-    <button class=""btn-red"" onclick=""panicStop()"">⏹ 紧急终止</button>
+    <button onclick=""setSpd('demo')"">🐢 Demo</button>
+    <button onclick=""setSpd('normal')"">🚶 Normal</button>
+    <button onclick=""setSpd('fast')"">⚡ Fast</button>
+    <button onclick=""setSpd('hyper')"">🚀 Hyper</button>
+    <input id=""steerIn"" class=""steer"" placeholder=""中途实时纠偏指令 (回车发送)..."" onkeydown=""if(event.key==='Enter')sendSteer()"" />
+    <button onclick=""sendSteer()"">🎯 纠偏</button>
+    <button onclick=""refreshAll()"">🔄 刷新</button>
+    <button class=""btn-green"" onclick=""restoreGhosts()"">👻 还原隐身</button>
+    <button class=""btn-red"" onclick=""panicStop()"">⏹ 急停 (双按Esc)</button>
   </div>
 </header>
 <main>
@@ -784,6 +1005,8 @@ h3{{font-size:13px;color:#38bdf8;margin:10px 0 6px}} .log{{font-size:11.5px;colo
   <div class=""col"">
     <h3 style=""margin-top:0"">🎯 元素拾取器（点击中间画面）</h3>
     <pre id=""pickOut"">等待拾取...</pre>
+    <h3>📡 OmniStream 实时遥测</h3>
+    <pre id=""teleOut"">加载中...</pre>
     <h3>🤖 AutoPilot 审计日志</h3>
     <div id=""apLog""></div>
     <h3>🔔 桌面事件反应堆</h3>
@@ -796,6 +1019,11 @@ function esc(s){{ return String(s ?? '').replace(/[&<>""']/g, c => ({{'&':'&amp;
 async function rpc(method, params={{}}){{
   const r = await fetch('/rpc', {{method:'POST',credentials:'same-origin',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{id:'s',method,params}})}});
   return (await r.json()).result;
+}}
+async function setSpd(preset){{ await rpc('set_speed_profile', {{preset}}); document.getElementById('spdBadge').textContent = preset; }}
+async function sendSteer(){{
+  const el = document.getElementById('steerIn'); const txt = el.value.trim(); if(!txt) return;
+  await rpc('steer_push', {{kind:'redirect', text:txt, source:'studio'}}); el.value = ''; refreshAll();
 }}
 async function refreshAll(){{
   const wins = await rpc('list_windows', {{includeMinimized:false}}) || [];
@@ -813,6 +1041,9 @@ async function refreshAll(){{
     d.onclick = () => selectWin(w);
     el.appendChild(d);
   }}
+  const st = await rpc('stream_status', {{}});
+  const au = await rpc('audio_status', {{}});
+  document.getElementById('teleOut').textContent = JSON.stringify({{stream: st, audio: au}}, null, 2);
   const hist = (await rpc('autopilot_history', {{clear:false}}))?.entries || [];
   document.getElementById('apLog').innerHTML = hist.slice(-8).reverse().map(e=>`<div class=""log""><b>${{esc(e.title)}}</b> → ${{esc(e.clickedButton||e.action)}} (${{esc(e.elapsedMs)}}ms)</div>`).join('') || '<div style=""color:#64748b;font-size:12px"">暂无记录</div>';
   const tev = (await rpc('trigger_events', {{clear:false}}))?.events || [];

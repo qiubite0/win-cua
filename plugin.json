@@ -1,8 +1,8 @@
 {
   "name": "win-cua",
-  "displayName": "WinCUA v5.0 (OS-Native Closed-Loop Desktop Kernel)",
-  "version": "5.0.0",
-  "description": "Windows-native v5.0 Closed-Loop Autonomous Desktop Kernel: Causal 3-channel self-healing execution + RouteOracle, Shadow UI Graph (<2ms zero-dirty hit) + 3-tier deterministic rebind, GPU Dirty-ROI Delta Vision (-70~90% tokens), 0-Token Auto-Distilled Semantic Recipes, WGC 12 FPS native non-activating PiP mirror (Ghost-capable) + trapezoidal physics cursor, [secure] root password redaction, WGC+D3D11 63.5 FPS, SetWinEventHook DialogAutoPilot, and 0 npm/NuGet deps.",
+  "displayName": "WinCUA v6.0 OmniStream (Unrestricted Real-Time OS Kernel)",
+  "version": "6.0.0",
+  "description": "WinCUA v6.0 OmniStream Unrestricted OS-Native Real-Time Windows Desktop Kernel: Always-Warm <1ms StreamEngine + WebSocket/SSE Delta Stream, Native 16kHz PCM Audio VAD + Gemini Live Pilot, Zero-Disk RAM WinRT OCR + clickText, Continuous Gestures (drag/dragPath/hover/holdKey/zoom), Zero-Dep CDP Browser/WebView2 DOM Bridge, HyperExecutor >1000 clicks/min Burst + Multi-Window Parallel, UIA-Locked CoachOverlay, Double-Esc Atomic Abort + SteerMailbox, Shadow UI Graph, RouteOracle, 0-Token Recipes, 12FPS PiP, Ghost Mode, COM & Unrestricted 8 App Adapters (0 npm/NuGet deps).",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Run cua.desktopDigest() and open WGC PiP preview or Live Studio",
