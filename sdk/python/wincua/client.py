@@ -1,4 +1,4 @@
-"""Zero-dependency Python SDK for WinCUA v4.5 (HTTP + Session Lease + Declarative run_steps)."""
+"""Zero-dependency Python SDK for WinCUA v6.0 OmniStream (Unrestricted Real-Time OS Kernel)."""
 
 from __future__ import annotations
 
@@ -156,7 +156,7 @@ class WinHandle:
 
 
 class WinCuaClient:
-    """Synchronous zero-dependency WinCUA v4.5 client over authenticated loopback HTTP with session leases."""
+    """Synchronous zero-dependency WinCUA v6.0 OmniStream client over authenticated loopback HTTP."""
 
     def __init__(
         self,
@@ -391,6 +391,58 @@ class WinCuaClient:
             "text": text, "verifyEffect": verify_effect, "selfHeal": self_heal,
             "settleMs": settle_ms, "returnDiff": return_diff,
         })
+
+    # WinCUA v6.0 OmniStream helpers
+    def set_speed(self, preset: str = "fast", **kwargs: Any) -> Dict[str, Any]:
+        return self.call("set_speed_profile", {"preset": preset, **kwargs})
+
+    def stream_start(self, hwnd: int, *, fps: int = 15, idle_timeout_ms: int = 15000, include_jpeg: bool = True) -> Dict[str, Any]:
+        return self.call("stream_start", {"hwnd": hwnd, "fps": fps, "idleTimeoutMs": idle_timeout_ms, "includeJpeg": include_jpeg})
+
+    def stream_stop(self, hwnd: int = 0) -> Dict[str, Any]:
+        return self.call("stream_stop", {"hwnd": hwnd})
+
+    def stream_poll(self, since_seq: int = 0, *, hwnd: int = 0, limit: int = 20) -> Dict[str, Any]:
+        return self.call("stream_poll", {"sinceSeq": since_seq, "hwnd": hwnd, "limit": limit})
+
+    def stream_status(self) -> Dict[str, Any]:
+        return self.call("stream_status")
+
+    def audio_start(self, *, sample_rate: int = 16000, vad_threshold: float = 0.015) -> Dict[str, Any]:
+        return self.call("audio_start", {"sampleRate": sample_rate, "vadThreshold": vad_threshold})
+
+    def audio_stop(self) -> Dict[str, Any]:
+        return self.call("audio_stop")
+
+    def audio_status(self) -> Dict[str, Any]:
+        return self.call("audio_status")
+
+    def ocr_window(self, hwnd: int, *, lang: Optional[str] = None) -> Dict[str, Any]:
+        return self.call("ocr_window", {"hwnd": hwnd, "lang": lang})
+
+    def click_text(self, hwnd: int, query: str, *, regex: bool = False, occurrence: int = 0) -> Dict[str, Any]:
+        return self.call("click_text", {"hwnd": hwnd, "query": query, "regex": regex, "occurrence": occurrence})
+
+    def burst(self, hwnd: int, actions: List[Dict[str, Any]], *, speed: str = "hyper", stop_on_error: bool = False) -> Dict[str, Any]:
+        return self.call("burst", {"hwnd": hwnd, "actions": actions, "speed": speed, "stopOnError": stop_on_error}, timeout_sec=120.0)
+
+    def parallel_windows(self, tasks: List[Dict[str, Any]]) -> Dict[str, Any]:
+        return self.call("parallel_windows", {"tasks": tasks}, timeout_sec=120.0)
+
+    def coach(self, hwnd: int, items: List[Dict[str, Any]], *, clear_existing: bool = True) -> Dict[str, Any]:
+        return self.call("coach_annotate", {"hwnd": hwnd, "items": items, "clearExisting": clear_existing})
+
+    def coach_clear(self) -> Dict[str, Any]:
+        return self.call("coach_clear")
+
+    def steer_push(self, kind: str = "redirect", text: Optional[str] = None, *, speed: Optional[str] = None) -> Dict[str, Any]:
+        return self.call("steer_push", {"kind": kind, "text": text, "speed": speed})
+
+    def watch_file(self, directory: str, *, filter: str = "*.*", watch_id: Optional[str] = None) -> Dict[str, Any]:
+        return self.call("watch_file", {"id": watch_id, "directory": directory, "filter": filter})
+
+    def drag(self, hwnd: int, x1: int, y1: int, x2: int, y2: int, *, steps: int = 16, duration_ms: int = 220) -> Dict[str, Any]:
+        return self.call("drag", {"hwnd": hwnd, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "steps": steps, "durationMs": duration_ms})
 
 
 class AsyncWinCuaClient:

@@ -15,6 +15,8 @@ export interface WinCuaClientOptions {
   timeoutMs?: number;
 }
 
+export type SpeedProfile = "demo" | "normal" | "fast" | "hyper";
+
 export interface DeclarativeStep {
   op: string;
   hwnd?: number;
@@ -35,7 +37,7 @@ export class WinHandle {
   setValue(nodeId: number, text: string, verify?: boolean): Promise<Record<string, unknown>>;
   typeText(text: string, opts?: { nodeId?: number; clearFirst?: boolean; mode?: string }): Promise<Record<string, unknown>>;
   sendKeys(keys: string, nodeId?: number | null): Promise<Record<string, unknown>>;
-  screenshot(opts?: { format?: "png" | "jpeg"; quality?: number; includeBase64?: boolean; annotate?: boolean }): Promise<Record<string, unknown>>;
+  screenshot(opts?: { format?: "png" | "jpeg"; quality?: number; includeBase64?: boolean; annotate?: boolean; annotateMode?: "som" | "grid" | "hybrid"; ephemeral?: boolean; roiDiff?: boolean }): Promise<Record<string, unknown>>;
   enterGhostMode(opts?: { alpha?: number; clickThrough?: boolean }): Promise<Record<string, unknown>>;
   exitGhostMode(): Promise<Record<string, unknown>>;
   waitVisualStable(opts?: { quietMs?: number; timeoutMs?: number }): Promise<Record<string, unknown>>;
@@ -68,4 +70,21 @@ export class WinCuaClient {
   recipeRun(id: string, vars?: Record<string, string>, opts?: { hwnd?: number | null }): Promise<Record<string, unknown>>;
   recipeDelete(id: string): Promise<Record<string, unknown>>;
   act(hwnd: number, opts?: { op?: string; role?: string; name?: string; automationId?: string; text?: string; verifyEffect?: boolean; selfHeal?: boolean; settleMs?: number; returnDiff?: boolean }): Promise<Record<string, unknown>>;
+  setSpeed(preset?: SpeedProfile, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  streamStart(hwnd: number, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  streamStop(hwnd?: number): Promise<Record<string, unknown>>;
+  streamPoll(sinceSeq?: number, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  streamStatus(): Promise<Record<string, unknown>>;
+  audioStart(opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  audioStop(): Promise<Record<string, unknown>>;
+  audioStatus(): Promise<Record<string, unknown>>;
+  ocrWindow(hwnd: number, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  clickText(hwnd: number, query: string, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  burst(hwnd: number, actions: Array<Record<string, unknown>>, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  parallelWindows(tasks: Array<{ hwnd: number; actions?: Array<Record<string, unknown>>; ops?: Array<Record<string, unknown>> }>): Promise<Record<string, unknown>>;
+  coach(hwnd: number, items: Record<string, unknown> | Array<Record<string, unknown>>, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  coachClear(): Promise<Record<string, unknown>>;
+  steerPush(kind?: string, text?: string | null, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  watchFile(directory: string, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  drag(hwnd: number, x1: number, y1: number, x2: number, y2: number, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
 }

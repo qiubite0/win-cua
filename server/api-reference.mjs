@@ -1,34 +1,30 @@
-export const CUA_API_REFERENCE = `# WinCUA v5.0.0 API Reference — OS-Native Closed-Loop Autonomous Desktop Kernel
+export const CUA_API_REFERENCE = `# WinCUA v6.0.0 OmniStream API Reference — Unrestricted Real-Time Windows OS Kernel
 
-\`cua_run_code\` (standard/unrestricted) and \`cua_run_steps\` (all modes including immutable \`bounded\` manifests) execute against the shared **WinCuaDaemon_v2** (Named Pipe + Loopback HTTP \`127.0.0.1:17892\` with \`X-WinCua-Session\` leases + XSS-hardened Live Studio \`/studio\` + MJPEG GPU \`/stream\`). Zero npm / zero NuGet dependencies.
+All operations execute inside \`cua_run_code\` against global \`cua\` and persistent \`state\`.
+Zero npm / Zero NuGet dependencies. Unrestricted by default (DangerGuard OFF, Focus/Keyboard/Pointer open, 600s batch timeout, Double-Esc <800ms atomic abort).
 
-## Core Pillars (v5.0 Breakthrough)
-1. **Causal Action Loop + Self-Learning \`RouteOracle\`**: 3-channel in-kernel causal verification (\`32×32\` GPU global+local luma diff + \`SetWinEventHook\` + UIA state) with automatic in-place escalation across L0 \`WM_COMMAND\` → L1 \`UIA3\` → L1.5 \`LegacyIAccessible.DoDefaultAction()\` → L2 recursive leaf-HWND full mouse chain. Remembers per-\`(process, windowClass, role)\` winning channels in \`state/route-oracle.json\`.
-2. **Persistent Shadow UI Graph (\`<2ms\` Zero-Dirty Hit) + 3-Tier Deterministic Rebind**: Reuses \`SetWinEventHook\` dirty generations + GPU \`32×32\` clean validation for sub-millisecond hot hits. Emits \`observationId\`, opaque \`targetHandle\`, \`untrusted: true\`, and enforces fail-closed \`STALE_OBSERVATION\` / \`AMBIGUOUS_TARGET\` + 4-level ancestor-fingerprint rebinding.
-3. **GPU Dirty-ROI Delta Vision**: \`win.screenshot({ roiDiff: true })\` computes exact changed bounding box in \`<0.3ms\` in RAM and transmits native-res changed crop + coordinate map, reducing visual tokens by 70–90%.
-4. **0-Token Auto-Distilled Semantic Recipes (\`cua.recipe\`)**: Automatically records coordinate-free, ID-free semantic workflows (with \`{{var}}\` slots) and replays them natively in C# in \`<200ms\` with 0 LLM tokens, yielding exact surgical fallback context (failed step + ROI crop) only on unrecoverable drift.
-5. **WGC 12 FPS Native Non-Activating PiP Mirror + Trapezoidal Physics Cursor**: \`cua.pip.show(hwnd)\` / \`wincua pip <hwnd>\` opens a frameless TopMost \`WS_EX_NOACTIVATE\` + \`WDA_EXCLUDEFROMCAPTURE\` floating preview driven directly from GPU RAM (even mirrors Ghost Mode invisible windows; double-click 1×/2×/3×, close \`×\` 5s cooldown).
-6. **Root \`[secure]\` Password Redaction + Host-Owned Policies**: \`UIA_IsPasswordPropertyId\` / \`ES_PASSWORD\` fields are redacted to \`[secure]\` at the driver root (never leaked to LLM, HUD, logs, or recipes). Host owns \`focusPolicy\`, \`keyboardPolicy\`, \`pointerInputPolicy\`.
-7. **Native WGC + D3D11 63.5 FPS Zero-Occlusion + Ghost Mode + \`DialogAutoPilot\` + \`DangerGuard\`**: Full v4.5 foundation preserved with 0 npm / 0 NuGet dependencies.
+## 10 Core Pillars (v6.0 OmniStream)
+1. **Always-Warm \`cua.stream\` (<1ms Hot Frame) + WebSocket \`/live\` & SSE \`/stream/events\`**: WGC/RAM ring-buffer with change-only delta keyframes & auto-idle 0% CPU.
+2. **Native \`cua.audio\` (16kHz PCM + RMS VAD) + \`cua.live.run(goal, { voice })\`**: Pure \`winmm.dll\` microphone capture + Windows-native Skydive multimodal live pilot (0 static-frame quota burn).
+3. **In-Process Zero-Disk RAM WinRT OCR (\`win.ocr\` / \`win.clickText\` / \`win.waitText\`) + \`act\` Tier-4**: ~32–46ms pure RAM OCR (0 PowerShell, 0 disk PNG) for WeChat 4.0 Qt, AutoCAD, Canvas, RDP.
+4. **HyperExecutor \`cua.burst\` + 4-Tier \`cua.setSpeed('demo'|'normal'|'fast'|'hyper')\` + \`cua.parallel\`**: Sub-millisecond zero-IPC burst (20 real clicks in 0.68ms) + concurrent multi-window execution.
+5. **Continuous Physical Gestures**: \`win.hover\`, \`win.drag\`, \`win.dragPath\`, \`win.mouseDown/Up\`, \`cua.keyDown/Up\`, \`cua.holdKey\`, \`win.zoom\` + Per-Monitor DPI accuracy.
+6. **Zero-Dep CDP Direct DOM Bridge (\`cua.cdp.*\`)**: Native WebSocket \`<5ms\` DOM control for Edge, Chrome, Electron (VS Code/Cursor/Feishu/DingTalk), and WebView2.
+7. **Semantic-Locked On-Screen Teaching (\`win.coach\` / \`cua.coach\`)**: Click-through \`circle\`/\`box\`/\`arrow\`/\`spotlight\` + step badges + custom colors + 30Hz HWND tracking + \`WDA_EXCLUDEFROMCAPTURE\` + \`win.coachWaitClick\`.
+8. **Double-Esc (<800ms) Atomic Hard-Abort + \`cua.steer\` Live Mailbox**: Zero leaked in-flight actions; mid-flight \`redirect\`/\`pause\`/\`resume\`/\`skip\`/\`speed\`/\`abort\`.
+9. **Visual SoM/Grid Hybrid (\`annotateMode: 'som'|'grid'|'hybrid'\`) + Ephemeral Zero-Disk (\`ephemeral: true\`) + \`cua.os\` File/Clipboard Reactor**.
+10. **Full v5.0 Foundation**: Causal 3-channel self-healing \`win.act\` + \`cua.oracle\` + Shadow UI Graph (<1ms) + \`roiDiff\` (-92.2% pixels) + 0-Token \`cua.recipe\` + 12 FPS \`cua.pip\` + Ghost Mode + \`cua.com.*\` + Unrestricted \`cua.apps.*\`.
 
-## \`cua\` Top-Level API
-- **Global Observe**: \`desktopDigest()\`, \`status()\`, \`doctor()\`, \`monitors()\`, \`listApps()\`, \`listWindows(filter?)\`, \`findWindow(filter)\`, \`getWindow(hwnd)\`, \`elementAtPoint(x?, y?)\`, \`captureMonitor(index, { format="jpeg", attach? })\`, \`studioUrl()\`
-- **v5.0 Closed-Loop / PiP / Oracle / Recipes**:
-  - \`cua.pip.show(hwnd, { title?, zoom=1 })\` / \`hide()\` / \`status()\`
-  - \`cua.oracle.status()\` / \`reset()\`
-  - \`cua.recipe.startRecording(id, desc?, proc?)\` / \`stopRecording(save=true)\` / \`save(id, steps, opts?)\` / \`list()\` / \`get(id)\` / \`delete(id)\` / \`run(id, vars?, opts?)\`
-- **Declarative Batch**: \`runSteps(steps, { targetHwnd?, stopOnError?, final? })\`
-- **AutoPilot & Triggers**: \`cua.autopilot.{arm, armPreset, disarm, status, history}\`, \`cua.triggers.{add, remove, list, events}\`
-- **Macros & Workspace**: \`cua.macro.{save, list, get, delete, run}\`, \`cua.workspace.restoreAllGhostWindows()\`
-- **Policy / Process / Clipboard**: \`setMode(...)\`, \`setPolicy({ dangerGuardEnabled?, focusPolicy?, keyboardPolicy?, pointerInputPolicy?, ... })\`, \`emergencyStop()\`, \`process.{launch, launchOrFocus}\`, \`clipboard.{getText, setText, setFiles}\`, \`reloadDriver()\`, \`done()\`
-
-## \`WinHandle\` API
-- **Observe**: \`state({ diffOnly?, forceRefresh?, roiDiff?, includeDialogs?, includeScreenshot?, budgetMs? })\`, \`inspectDialog()\`, \`info()\`, \`tree(opts?)\`, \`find(q)\`, \`findOne(q)\`, \`waitFor(q)\`, \`dialogs()\`, \`waitDialog(ms?)\`, \`resolveActive()\`, \`wakeAccessibility()\`
-- **Single-RPC Closed-Loop Act**: \`act({ op="click"|"set_value"|"type"|"send_keys", role?, name?, automationId?, text?, verifyEffect=true, selfHeal=true, settleMs=80, returnDiff=true })\`
-- **Act & Self-Heal**: \`click(t, { targetHandle?, observationId?, allowRebind=true, verifyEffect?, selfHeal?, settleMs?, returnDiff?, force? })\`, \`setValue(n, text, opts?)\`, \`type(n, text, opts?)\`, \`smartClick\`, \`smartFill\`, \`clickDialogButton\`, \`toggle\`, \`select\`, \`expand\`, \`collapse\`, \`setRange\`, \`pasteText\`, \`pasteFiles\`, \`drag\`, \`keys\`, \`scroll\`
-- **Ghost & GPU Vision**: \`enterGhostMode\`, \`exitGhostMode\`, \`screenshot({ format="png"|"jpeg", quality=82, useGpu=true, roiDiff=false, attach?, annotate? })\`, \`benchmarkCapture\`, \`waitVisualStable\`, \`waitVisualChange\`, \`ocr\`, \`findText\`, \`clickText\`, \`findImage\`, \`clickImage\`
-
-## COM Lane & 8 App Adapters
-- \`cua.com.{excel, cad, word}\`
-- \`cua.apps.{revit, fileDialog, cad, wechat, excel, word, explorer, browser}\`
+## Quick Reference
+- **Discovery**: \`cua.desktopDigest()\`, \`cua.windows()\`, \`cua.findWindow({ process, titleContains })\`, \`cua.monitors()\`, \`cua.doctor()\`
+- **State & Vision**: \`win.state({ diffOnly, forceRefresh })\`, \`win.screenshot({ format, roiDiff, annotateMode, ephemeral, attach })\`, \`win.ocr()\`, \`win.clickText(query)\`, \`win.waitText(query)\`
+- **Actions & Gestures**: \`win.act({ op, role, name, automationId, text, verifyEffect, selfHeal, returnDiff })\`, \`win.click(...)\`, \`win.hover(...)\`, \`win.drag(x1,y1,x2,y2)\`, \`win.dragPath(points)\`, \`win.zoom(x,y,delta)\`, \`cua.holdKey(key, ms)\`
+- **Speed, Burst & Parallel**: \`cua.setSpeed('demo'|'normal'|'fast'|'hyper')\`, \`win.burst(actions, { speed })\`, \`cua.parallel([{ hwnd, actions }, ...])\`
+- **Realtime Stream & Live Pilot**: \`cua.stream.start(hwnd, { fps })\`, \`cua.stream.poll()\`, \`cua.audio.start()\`, \`cua.live.run(goal, { hwnd, voice })\`
+- **Browser/WebView2 CDP**: \`cua.cdp.discover()\`, \`cua.cdp.launch({ port, url })\`, \`const page = await cua.cdp.attach({ port }); await page.click('#submit'); await page.fill('input', 'val');\`
+- **On-Screen Coaching**: \`win.coach([{ role, name, shape: 'circle'|'box'|'arrow'|'spotlight', label, stepBadge, accentColor, bgColor, textColor }])\`, \`win.coachWaitClick(rect)\`, \`cua.coach.clear()\`
+- **Live Steer & OS Reactor**: \`cua.steer.push('redirect'|'pause'|'resume'|'speed'|'abort', text)\`, \`cua.os.watchFile(dir, { filter })\`, \`cua.os.waitFile(dir, { filter })\`, \`cua.os.watchClipboard(true)\`
+- **PiP, Ghost, Recipes, Oracle**: \`cua.pip.show(hwnd, { zoom })\`, \`win.enterGhostMode()\`, \`cua.recipe.startRecording(id)\`, \`cua.recipe.run(id, vars)\`, \`cua.oracle.status()\`
+- **COM & Unrestricted Apps**: \`cua.com.excel / word / powerpoint / autocad / revit\`, \`cua.apps.wechat / browser / notepad / fileDialog / ...\`
+- **Finish**: \`cua.done()\` or pass \`final: true\`
 `;

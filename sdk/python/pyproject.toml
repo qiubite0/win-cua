@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wincua"
-version = "4.5.0"
-description = "Zero-dependency Python SDK for WinCUA v4.5 OS-Native Windows Desktop Kernel"
+version = "6.0.0"
+description = "Zero-dependency Python SDK for WinCUA v6.0 OmniStream Unrestricted Real-Time Windows Desktop Kernel"
 requires-python = ">=3.9"
 dependencies = []
 

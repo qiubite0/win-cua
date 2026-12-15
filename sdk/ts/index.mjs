@@ -186,4 +186,21 @@ export class WinCuaClient {
   recipeRun(id, vars = {}, opts = {}) { return this.call("recipe_run", { id, vars, hwnd: opts.hwnd ?? null }, 90000); }
   recipeDelete(id) { return this.call("recipe_delete", { id }); }
   act(hwnd, opts = {}) { return this.call("act", { hwnd, ...opts }); }
+  setSpeed(preset = "fast", opts = {}) { return this.call("set_speed_profile", { preset, ...opts }); }
+  streamStart(hwnd, opts = {}) { return this.call("stream_start", { hwnd, ...opts }); }
+  streamStop(hwnd = 0) { return this.call("stream_stop", { hwnd }); }
+  streamPoll(sinceSeq = 0, opts = {}) { return this.call("stream_poll", { sinceSeq, ...opts }); }
+  streamStatus() { return this.call("stream_status"); }
+  audioStart(opts = {}) { return this.call("audio_start", opts); }
+  audioStop() { return this.call("audio_stop"); }
+  audioStatus() { return this.call("audio_status"); }
+  ocrWindow(hwnd, opts = {}) { return this.call("ocr_window", { hwnd, ...opts }); }
+  clickText(hwnd, query, opts = {}) { return this.call("click_text", { hwnd, query, ...opts }); }
+  burst(hwnd, actions, opts = {}) { return this.call("burst", { hwnd, actions, ...opts }, 120000); }
+  parallelWindows(tasks) { return this.call("parallel_windows", { tasks }, 120000); }
+  coach(hwnd, items, opts = {}) { return this.call("coach_annotate", { hwnd, items: Array.isArray(items) ? items : [items], ...opts }); }
+  coachClear() { return this.call("coach_clear"); }
+  steerPush(kind = "redirect", text = null, opts = {}) { return this.call("steer_push", { kind, text, ...opts }); }
+  watchFile(directory, opts = {}) { return this.call("watch_file", { directory, ...opts }); }
+  drag(hwnd, x1, y1, x2, y2, opts = {}) { return this.call("drag", { hwnd, x1, y1, x2, y2, ...opts }); }
 }
