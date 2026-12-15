@@ -1231,14 +1231,14 @@ namespace WinCuaDriver
             return p.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         }
 
-        private static object ExecuteBurstPipeline(JsonElement p, SafetyGuard guard, UiaEngine uia, string captureDir)
+        private static object ExecuteBurstPipeline(JsonElement p, SafetyGuard guard, UiaEngine uia, string captureDir, bool allowSpeedOverride = true)
         {
             if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("actions", out var arr) || arr.ValueKind != JsonValueKind.Array)
                 throw new CuaException("INVALID_ARGUMENT", "burst requires an 'actions' array.");
 
             IntPtr defaultHwnd = GetHwnd(p, "hwnd", required: false);
             bool stopOnError = GetBool(p, "stopOnError", true);
-            string? speedOverride = GetString(p, "speed");
+            string? speedOverride = allowSpeedOverride ? GetString(p, "speed") : null;
             var prevSpeed = guard.Speed;
             if (!string.IsNullOrWhiteSpace(speedOverride))
                 guard.SetSpeedProfile(speedOverride);
@@ -1309,14 +1309,15 @@ namespace WinCuaDriver
                             "click_text" => uia.ClickTextInWindow(
                                 h, GetString(act, "query") ?? GetString(act, "text") ?? "", GetBool(act, "regex", false),
                                 GetInt(act, "occurrence", 0), GetString(act, "button") ?? "left", GetInt(act, "clicks", 1),
-                                null, null, null, null, GetString(act, "lang")),
+                                GetNullableInt(act, "x"), GetNullableInt(act, "y"), GetNullableInt(act, "width"), GetNullableInt(act, "height"),
+                                GetString(act, "lang")),
                             "set_value" or "setvalue" => uia.SetValue(h, GetInt(act, "nodeId", -1), GetString(act, "text") ?? "", GetBool(act, "verify", false)),
                             "type_text" or "typetext" => uia.TypeText(h, GetNullableInt(act, "nodeId"), GetString(act, "text") ?? "", GetBool(act, "clearFirst", false), GetString(act, "mode") ?? "auto"),
                             "send_keys" or "sendkeys" => uia.SendKeys(h, GetNullableInt(act, "nodeId"), GetString(act, "keys") ?? ""),
                             "hover" => uia.Hover(h, GetNullableInt(act, "nodeId"), GetNullableInt(act, "x"), GetNullableInt(act, "y"), GetInt(act, "durationMs", 0)),
                             "drag" => uia.Drag(h, GetInt(act, "x1", 0), GetInt(act, "y1", 0), GetInt(act, "x2", 0), GetInt(act, "y2", 0), GetString(act, "button") ?? "left", GetInt(act, "steps", 12), GetInt(act, "durationMs", 150)),
                             "scroll" => uia.Scroll(h, GetNullableInt(act, "nodeId"), GetString(act, "direction") ?? "down", GetInt(act, "amount", 3)),
-                            "sleep" or "wait" => SleepCancelable(GetInt(act, "ms", 20), guard.BatchToken),
+                            "sleep" or "wait" => SleepCancelable(GetInt(act, "ms", 20), guard),
                             _ => throw new CuaException("UNSUPPORTED_OP", $"Unsupported burst op '{op}'.")
                         };
                         results.Add(new { step = idx, op, ok = true, elapsedMs = stepSw.ElapsedMilliseconds, result = stepRes });
@@ -1360,10 +1361,16 @@ namespace WinCuaDriver
             };
         }
 
-        private static object SleepCancelable(int ms, CancellationToken ct)
+        private static object SleepCancelable(int ms, SafetyGuard guard)
         {
             int clamped = Math.Clamp(ms, 0, 30000);
-            if (clamped > 0) ct.WaitHandle.WaitOne(clamped);
+            var ct = guard.BatchToken;
+            if (clamped > 0)
+            {
+                try { ct.WaitHandle.WaitOne(clamped); }
+                catch (ObjectDisposedException) { }
+            }
+            guard.ThrowIfStopped();
             return new { sleptMs = clamped };
         }
 
@@ -1375,40 +1382,55 @@ namespace WinCuaDriver
             var taskSpecs = arr.EnumerateArray().Select(el => el.Clone()).ToList();
             var sw = Stopwatch.StartNew();
             var results = new object[taskSpecs.Count];
+            CuaException? stopEx = null;
 
-            System.Threading.Tasks.Parallel.For(0, taskSpecs.Count, new System.Threading.Tasks.ParallelOptions
+            try
             {
-                MaxDegreeOfParallelism = Math.Clamp(taskSpecs.Count, 1, 6),
-                CancellationToken = guard.BatchToken
-            }, i =>
+                System.Threading.Tasks.Parallel.For(0, taskSpecs.Count, new System.Threading.Tasks.ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Clamp(taskSpecs.Count, 1, 6),
+                    CancellationToken = guard.BatchToken
+                }, i =>
+                {
+                    var spec = taskSpecs[i];
+                    try
+                    {
+                        results[i] = new
+                        {
+                            index = i,
+                            hwnd = GetLong(spec, "hwnd", 0),
+                            ok = true,
+                            burst = ExecuteBurstPipeline(spec, guard, uia, captureDir, allowSpeedOverride: false)
+                        };
+                    }
+                    catch (CuaException cex) when (cex.Code == "USER_STOPPED")
+                    {
+                        Interlocked.CompareExchange(ref stopEx, cex, null);
+                    }
+                    catch (Exception ex)
+                    {
+                        results[i] = new
+                        {
+                            index = i,
+                            hwnd = GetLong(spec, "hwnd", 0),
+                            ok = false,
+                            error = ex.Message
+                        };
+                    }
+                });
+            }
+            catch (OperationCanceledException)
             {
-                var spec = taskSpecs[i];
-                try
-                {
-                    results[i] = new
-                    {
-                        index = i,
-                        hwnd = GetLong(spec, "hwnd", 0),
-                        ok = true,
-                        burst = ExecuteBurstPipeline(spec, guard, uia, captureDir)
-                    };
-                }
-                catch (Exception ex)
-                {
-                    results[i] = new
-                    {
-                        index = i,
-                        hwnd = GetLong(spec, "hwnd", 0),
-                        ok = false,
-                        error = ex.Message
-                    };
-                }
-            });
+                throw new CuaException("USER_STOPPED", "parallel_windows aborted by user.");
+            }
+
+            if (stopEx != null) throw stopEx;
+            guard.ThrowIfStopped();
 
             sw.Stop();
             return new
             {
-                ok = results.All(r => (bool)((dynamic)r).ok),
+                ok = results.All(r => r != null && (bool)((dynamic)r).ok),
                 taskCount = taskSpecs.Count,
                 elapsedMs = sw.ElapsedMilliseconds,
                 results

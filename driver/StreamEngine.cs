@@ -70,6 +70,8 @@ namespace WinCuaDriver
 
             public readonly CancellationTokenSource Cts = new();
             public Thread? Worker;
+            private int _disposedFlag;
+            public bool IsDisposed => Volatile.Read(ref _disposedFlag) != 0;
 
             public HwndStreamSession(IntPtr hwnd, int fps, int idleSleepMs, double minDiff, bool includeJpeg, int quality, int maxWidth)
             {
@@ -86,11 +88,21 @@ namespace WinCuaDriver
 
             public void Touch() => Volatile.Write(ref LastTouchTick, Environment.TickCount64);
 
+            public void SignalChangeSafe()
+            {
+                if (IsDisposed) return;
+                try { ChangeSignal.Set(); } catch (ObjectDisposedException) { }
+            }
+
             public void Dispose()
             {
+                if (Interlocked.Exchange(ref _disposedFlag, 1) != 0) return;
                 try { Cts.Cancel(); } catch { }
                 try { ChangeSignal.Set(); } catch { }
-                try { Worker?.Join(400); } catch { }
+                if (Worker != null && Worker != Thread.CurrentThread)
+                {
+                    try { Worker.Join(500); } catch { }
+                }
                 try { Cts.Dispose(); } catch { }
                 try { ChangeSignal.Dispose(); } catch { }
             }
@@ -125,16 +137,17 @@ namespace WinCuaDriver
             int quality = 72,
             int maxWidth = 1280)
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(StreamEngine));
             if (hwnd == IntPtr.Zero || !Win32Input.IsWindow(hwnd))
                 throw new CuaException("WINDOW_NOT_FOUND", $"Window 0x{hwnd.ToInt64():X} does not exist.");
 
             long key = hwnd.ToInt64();
-            if (_sessions.TryGetValue(key, out var existing))
+            if (_sessions.TryGetValue(key, out var existing) && !existing.IsDisposed)
             {
                 existing.TargetFps = Math.Clamp(fps, 1, 60);
                 existing.IdleSleepMs = Math.Clamp(idleTimeoutMs, 2000, 600000);
                 existing.MinDiff = Math.Clamp(minDiff, 0.0005, 0.5);
-                existing.IncludeJpeg = includeJpeg;
+                if (includeJpeg) existing.IncludeJpeg = true;
                 existing.JpegQuality = Math.Clamp(quality, 35, 95);
                 existing.MaxWidth = Math.Clamp(maxWidth, 320, 3840);
                 existing.Touch();
@@ -149,14 +162,20 @@ namespace WinCuaDriver
             }
 
             var session = new HwndStreamSession(hwnd, fps, idleTimeoutMs, minDiff, includeJpeg, quality, maxWidth);
+            CaptureTick(session, forceEmit: true, reasonOverride: "initial");
+
             if (!_sessions.TryAdd(key, session))
             {
                 session.Dispose();
                 return StartStream(hwnd, fps, idleTimeoutMs, minDiff, includeJpeg, quality, maxWidth);
             }
 
-            // Capture immediate warm frame synchronously so first <1ms read hits right away
-            CaptureTick(session, forceEmit: true, reasonOverride: "initial");
+            if (_disposed || session.IsDisposed)
+            {
+                _sessions.TryRemove(KeyValuePair.Create(key, session));
+                session.Dispose();
+                return new { ok = false, hwnd = key };
+            }
 
             session.Worker = new Thread(() => RunSessionLoop(session))
             {
@@ -223,20 +242,9 @@ namespace WinCuaDriver
         public byte[]? TryGetLatestJpeg(IntPtr hwnd, int quality = 75, int maxWidth = 1280)
         {
             if (_disposed || hwnd == IntPtr.Zero) return null;
-            if (_sessions.TryGetValue(hwnd.ToInt64(), out var s))
-            {
-                s.Touch();
-                lock (s.FrameLock)
-                {
-                    if (s.LatestJpegBytes != null && s.LatestJpegBytes.Length > 0)
-                        return s.LatestJpegBytes;
-                    if (s.LatestFrame != null)
-                        return EncodeBgraToJpegBytes(s.LatestFrame, null, maxWidth, quality);
-                }
-            }
-            var fresh = _frameProvider(hwnd);
-            if (fresh == null) return null;
-            return EncodeBgraToJpegBytes(fresh, null, maxWidth, quality);
+            GpuFrame? frame = TryGetWarmFrame(hwnd, maxAgeMs: 250) ?? _frameProvider(hwnd);
+            if (frame == null) return null;
+            return EncodeBgraToJpegBytes(frame, null, maxWidth, quality);
         }
 
         /// <summary>
@@ -261,10 +269,11 @@ namespace WinCuaDriver
                     if (Volatile.Read(ref session.LatestSeq) != baseSeq) return true;
                 }
                 int rem = Math.Max(1, Math.Min(8, maxWaitMs - (int)sw.ElapsedMilliseconds));
-                if (session != null)
+                if (session != null && !session.IsDisposed)
                 {
-                    try { session.ChangeSignal.Wait(rem, ct); } catch (OperationCanceledException) { return false; }
-                    session.ChangeSignal.Reset();
+                    try { session.ChangeSignal.Wait(rem, ct); }
+                    catch (OperationCanceledException) { return false; }
+                    catch (ObjectDisposedException) { Thread.Sleep(rem); }
                 }
                 else
                 {
@@ -276,6 +285,7 @@ namespace WinCuaDriver
 
         public (Guid SubId, ChannelReader<StreamKeyframeEvent> Reader) Subscribe()
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(StreamEngine));
             var id = Guid.NewGuid();
             var ch = Channel.CreateBounded<StreamKeyframeEvent>(new BoundedChannelOptions(16)
             {
@@ -383,10 +393,8 @@ namespace WinCuaDriver
             catch { }
             finally
             {
-                if (_sessions.TryRemove(s.HwndValue, out var removed) && ReferenceEquals(removed, s))
-                {
-                    try { s.Cts.Cancel(); } catch { }
-                }
+                _sessions.TryRemove(KeyValuePair.Create(s.HwndValue, s));
+                s.Dispose();
             }
         }
 
@@ -454,7 +462,7 @@ namespace WinCuaDriver
                 if (jpeg != null) s.LatestJpegBytes = jpeg;
                 s.LatestSeq = seq;
             }
-            s.ChangeSignal.Set();
+            s.SignalChangeSafe();
 
             Interlocked.Increment(ref _totalKeyframes);
             Interlocked.Increment(ref s.KeyframesEmitted);
@@ -526,7 +534,8 @@ namespace WinCuaDriver
             if (codec != null)
             {
                 using var ep = new EncoderParameters(1);
-                ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)Math.Clamp(quality, 35, 95));
+                using var qParam = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)Math.Clamp(quality, 35, 95));
+                ep.Param[0] = qParam;
                 outBmp.Save(ms, codec, ep);
             }
             else

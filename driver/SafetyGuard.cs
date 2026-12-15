@@ -147,8 +147,6 @@ namespace WinCuaDriver
         private SpeedProfileSpec _speed = SpeedProfileSpec.FromPreset("fast");
         private readonly System.Collections.Concurrent.ConcurrentQueue<SteerDirective> _steerQueue = new();
         private long _steerSeq;
-        private long _lastEscPressTick;
-        private bool _escWasDown;
 
         public event Action? EmergencyStopTriggered;
         public CancellationToken BatchToken
@@ -161,7 +159,22 @@ namespace WinCuaDriver
 
         public SpeedProfileSpec Speed
         {
-            get { lock (_lock) return _speed; }
+            get
+            {
+                lock (_lock)
+                {
+                    return new SpeedProfileSpec
+                    {
+                        Name = _speed.Name,
+                        CursorPxPerSec = _speed.CursorPxPerSec,
+                        SettleMs = _speed.SettleMs,
+                        ClickHoldMs = _speed.ClickHoldMs,
+                        TypeIntervalMs = _speed.TypeIntervalMs,
+                        NonBlockingCursor = _speed.NonBlockingCursor,
+                        EventDrivenSettle = _speed.EventDrivenSettle
+                    };
+                }
+            }
         }
 
         public bool EphemeralPrivacy { get { lock (_lock) return _policy.EphemeralPrivacy; } }
@@ -170,15 +183,29 @@ namespace WinCuaDriver
 
         public void ThrowIfStopped()
         {
-            if (_userStopRequested || (_batchCts != null && _batchCts.IsCancellationRequested))
+            var cts = Volatile.Read(ref _batchCts);
+            if (_userStopRequested || (cts != null && cts.IsCancellationRequested))
                 throw new CuaException("USER_STOPPED", _humanInterruptReason ?? "Stopped by user (Double-Esc / HUD Stop).");
         }
 
         public object SetSpeedProfile(string? preset, double? cursorPxPerSec = null, int? settleMs = null, int? clickHoldMs = null, int? typeIntervalMs = null, bool? nonBlockingCursor = null, bool persist = false)
         {
+            if (persist && Capabilities?.IsBounded == true)
+                throw new CuaException("PERMISSION_DENIED_BOUNDED", "Policy cannot be persisted under bounded permission mode.");
             lock (_lock)
             {
-                var spec = string.IsNullOrWhiteSpace(preset) ? _speed : SpeedProfileSpec.FromPreset(preset);
+                var spec = string.IsNullOrWhiteSpace(preset)
+                    ? new SpeedProfileSpec
+                    {
+                        Name = _speed.Name,
+                        CursorPxPerSec = _speed.CursorPxPerSec,
+                        SettleMs = _speed.SettleMs,
+                        ClickHoldMs = _speed.ClickHoldMs,
+                        TypeIntervalMs = _speed.TypeIntervalMs,
+                        NonBlockingCursor = _speed.NonBlockingCursor,
+                        EventDrivenSettle = _speed.EventDrivenSettle
+                    }
+                    : SpeedProfileSpec.FromPreset(preset);
                 if (cursorPxPerSec.HasValue) spec.CursorPxPerSec = Math.Clamp(cursorPxPerSec.Value, 0.0, 20000.0);
                 if (settleMs.HasValue) spec.SettleMs = Math.Clamp(settleMs.Value, 0, 3000);
                 if (clickHoldMs.HasValue) spec.ClickHoldMs = Math.Clamp(clickHoldMs.Value, 0, 500);
@@ -223,6 +250,8 @@ namespace WinCuaDriver
             {
                 _manualPaused = false;
                 _humanInterrupted = false;
+                _humanInterruptReason = null;
+                RefreshInputBaseline();
             }
             else if (k == "speed" && !string.IsNullOrWhiteSpace(speed))
             {
@@ -685,8 +714,7 @@ namespace WinCuaDriver
                 _batchStartInputTick = GetLastInputTick();
                 _activeTargetRootHwnd = targetHwnd != IntPtr.Zero ? GetRootWindow(targetHwnd) : IntPtr.Zero;
                 _batchActive = true;
-                try { _batchCts?.Dispose(); } catch { }
-                _batchCts = new CancellationTokenSource();
+                Volatile.Write(ref _batchCts, new CancellationTokenSource());
                 _hud?.SetModeAndAgent(IsUltimateMode, _activeAgentId, _queuedCount);
                 _hud?.SetSpeedProfile(_speed.Name, _speed.CursorPxPerSec, _speed.NonBlockingCursor);
 
@@ -695,8 +723,6 @@ namespace WinCuaDriver
                 {
                     _escCts = new CancellationTokenSource();
                     var escCt = _escCts.Token;
-                    _lastEscPressTick = 0;
-                    _escWasDown = false;
                     _escThread = new Thread(() => MonitorDoubleEscLoop(escCt))
                     {
                         IsBackground = true,
@@ -742,8 +768,7 @@ namespace WinCuaDriver
             {
                 _batchActive = false;
                 _activeTargetRootHwnd = IntPtr.Zero;
-                try { _batchCts?.Dispose(); } catch { }
-                _batchCts = null;
+                Volatile.Write(ref _batchCts, null);
                 StopMonitorUnlocked();
             }
 
@@ -773,8 +798,7 @@ namespace WinCuaDriver
                 _manualPaused = false;
                 _userStopRequested = false;
                 _humanInterruptReason = null;
-                try { _batchCts?.Dispose(); } catch { }
-                _batchCts = null;
+                Volatile.Write(ref _batchCts, null);
                 while (_steerQueue.TryDequeue(out _)) { }
             }
             _hud?.HideAllImmediate();
@@ -899,34 +923,39 @@ namespace WinCuaDriver
 
         private void StopMonitorUnlocked()
         {
-            try { _monitorCts?.Cancel(); } catch { }
+            var mCts = _monitorCts;
             _monitorCts = null;
             _monitorThread = null;
-            try { _escCts?.Cancel(); } catch { }
+            if (mCts != null) { try { mCts.Cancel(); } catch { } try { mCts.Dispose(); } catch { } }
+
+            var eCts = _escCts;
             _escCts = null;
             _escThread = null;
+            if (eCts != null) { try { eCts.Cancel(); } catch { } try { eCts.Dispose(); } catch { } }
         }
 
         private void MonitorDoubleEscLoop(CancellationToken ct)
         {
             const int VK_ESCAPE = 0x1B;
+            long lastEscTick = 0;
+            bool escWasDown = false;
             while (!ct.IsCancellationRequested && _batchActive)
             {
                 try
                 {
                     bool down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-                    if (down && !_escWasDown)
+                    if (down && !escWasDown)
                     {
                         long now = Environment.TickCount64;
-                        if (_lastEscPressTick > 0 && (now - _lastEscPressTick) <= 800)
+                        if (lastEscTick > 0 && (now - lastEscTick) <= 800)
                         {
-                            _lastEscPressTick = 0;
+                            lastEscTick = 0;
                             RequestEmergencyStop("双按 Esc (<800ms) 原子急停");
                             break;
                         }
-                        _lastEscPressTick = now;
+                        lastEscTick = now;
                     }
-                    _escWasDown = down;
+                    escWasDown = down;
                     Thread.Sleep(18);
                 }
                 catch { break; }

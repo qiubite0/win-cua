@@ -92,10 +92,11 @@ namespace WinCuaDriver
         private IntPtr _ocrStatics;
         private IntPtr _langFactory;
         private readonly Dictionary<string, IntPtr> _engines = new(StringComparer.OrdinalIgnoreCase);
-        private bool _initAttempted;
-        private bool _available;
+        private volatile bool _initAttempted;
+        private volatile bool _available;
         private string _initError = string.Empty;
         private volatile bool _disposed;
+        private int _inFlightCalls;
 
         public bool IsAvailable
         {
@@ -108,18 +109,17 @@ namespace WinCuaDriver
 
         private void EnsureInitialized()
         {
-            if (_initAttempted) return;
+            if (_disposed || _initAttempted) return;
             lock (_lock)
             {
-                if (_initAttempted) return;
-                _initAttempted = true;
+                if (_disposed || _initAttempted) return;
                 try
                 {
                     RoInitialize(1); // RO_INIT_MULTITHREADED (ignore RPC_E_CHANGED_MODE)
                     _bufferFactory = GetActivationFactory("Windows.Storage.Streams.Buffer", IID_IBufferFactory);
                     _bmpStatics = GetActivationFactory("Windows.Graphics.Imaging.SoftwareBitmap", IID_ISoftwareBitmapStatics);
                     _ocrStatics = GetActivationFactory("Windows.Media.Ocr.OcrEngine", IID_IOcrEngineStatics);
-                    _langFactory = GetActivationFactory("Windows.Globalization.Language", IID_ILanguageFactory);
+                    try { _langFactory = GetActivationFactory("Windows.Globalization.Language", IID_ILanguageFactory); } catch { _langFactory = IntPtr.Zero; }
                     _available = _bufferFactory != IntPtr.Zero && _bmpStatics != IntPtr.Zero && _ocrStatics != IntPtr.Zero;
                 }
                 catch (Exception ex)
@@ -127,12 +127,31 @@ namespace WinCuaDriver
                     _available = false;
                     _initError = ex.Message;
                 }
+                finally
+                {
+                    _initAttempted = true;
+                }
             }
         }
 
         public NativeOcrResult RecognizeBgra(byte[] bgra, int width, int height, Rectangle? crop = null, string? langTag = null)
         {
             var sw = Stopwatch.StartNew();
+            if (_disposed) return new NativeOcrResult { Ok = false, Error = "NativeOcrEngine disposed.", ElapsedMs = 0 };
+            Interlocked.Increment(ref _inFlightCalls);
+            try
+            {
+                if (_disposed) return new NativeOcrResult { Ok = false, Error = "NativeOcrEngine disposed.", ElapsedMs = 0 };
+                return RecognizeBgraCore(bgra, width, height, crop, langTag, sw);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _inFlightCalls);
+            }
+        }
+
+        private NativeOcrResult RecognizeBgraCore(byte[] bgra, int width, int height, Rectangle? crop, string? langTag, Stopwatch sw)
+        {
             EnsureInitialized();
             if (!_available)
             {
@@ -228,6 +247,17 @@ namespace WinCuaDriver
                 }
                 if (status != 1) // 1 = Completed
                 {
+                    if (status == 0)
+                    {
+                        try
+                        {
+                            var cancelFn = (delegate* unmanaged[Stdcall]<IntPtr, int>)GetVtblSlot(asyncInfo, 9);
+                            cancelFn(asyncInfo);
+                            var closeFn = (delegate* unmanaged[Stdcall]<IntPtr, int>)GetVtblSlot(asyncInfo, 10);
+                            closeFn(asyncInfo);
+                        }
+                        catch { }
+                    }
                     return new NativeOcrResult { Ok = false, Error = $"WinRT OCR async did not complete (status={status}).", ElapsedMs = sw.ElapsedMilliseconds };
                 }
 
@@ -360,25 +390,41 @@ namespace WinCuaDriver
             var hits = new List<OcrLineItem>();
             if (!ocr.Ok || string.IsNullOrWhiteSpace(query)) return hits;
 
-            string qCompact = Regex.Replace(query.Trim(), @"[\s_\-]+", "");
-            Regex? rx = isRegex ? new Regex(query, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)) : null;
+            string qTrim = query.Trim();
+            string qCompact = Regex.Replace(qTrim, @"[\s_\-]+", "");
+            Regex? rx = null;
+            if (isRegex)
+            {
+                try { rx = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)); }
+                catch (ArgumentException ex) { throw new CuaException("INVALID_REGEX", $"Invalid regex pattern '{query}': {ex.Message}"); }
+            }
 
             foreach (var line in ocr.Lines)
             {
                 string lt = line.Text ?? string.Empty;
                 string ltCompact = Regex.Replace(lt, @"[\s_\-]+", "");
-                bool matched = rx != null
-                    ? (rx.IsMatch(lt) || rx.IsMatch(ltCompact))
-                    : (lt.IndexOf(query.Trim(), StringComparison.OrdinalIgnoreCase) >= 0
-                       || ltCompact.IndexOf(qCompact, StringComparison.OrdinalIgnoreCase) >= 0);
+                bool matched;
+                try
+                {
+                    matched = rx != null
+                        ? (rx.IsMatch(lt) || rx.IsMatch(ltCompact))
+                        : (lt.IndexOf(qTrim, StringComparison.OrdinalIgnoreCase) >= 0
+                           || (qCompact.Length > 0 && ltCompact.IndexOf(qCompact, StringComparison.OrdinalIgnoreCase) >= 0));
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    matched = false;
+                }
 
                 if (matched)
                 {
-                    // Prefer word-level tight box if a single word matches closely
                     OcrWordItem? tightWord = null;
                     foreach (var w in line.Words)
                     {
-                        if (rx != null ? rx.IsMatch(w.Text) : w.Text.IndexOf(query.Trim(), StringComparison.OrdinalIgnoreCase) >= 0)
+                        bool wordHit;
+                        try { wordHit = rx != null ? rx.IsMatch(w.Text) : w.Text.IndexOf(qTrim, StringComparison.OrdinalIgnoreCase) >= 0; }
+                        catch (RegexMatchTimeoutException) { wordHit = false; }
+                        if (wordHit)
                         {
                             tightWord = w;
                             break;
@@ -420,20 +466,22 @@ namespace WinCuaDriver
                 if (key != "user-profile" && _langFactory != IntPtr.Zero)
                 {
                     eng = TryCreateEngineForTag(key);
-                }
-                if (eng == IntPtr.Zero)
-                {
-                    // Try zh-Hans-CN, en-US, then user-profile
-                    if (key == "user-profile")
+                    if (eng != IntPtr.Zero)
                     {
-                        var fromUserFn = (delegate* unmanaged[Stdcall]<IntPtr, out IntPtr, int>)GetVtblSlot(_ocrStatics, 10);
-                        if (fromUserFn(_ocrStatics, out eng) != 0) eng = IntPtr.Zero;
+                        _engines[key] = eng;
+                        return eng;
                     }
-                    if (eng == IntPtr.Zero) eng = TryCreateEngineForTag("zh-Hans-CN");
-                    if (eng == IntPtr.Zero) eng = TryCreateEngineForTag("en-US");
                 }
-                if (eng != IntPtr.Zero)
-                    _engines[key] = eng;
+                if (_engines.TryGetValue("user-profile", out var fallbackCached) && fallbackCached != IntPtr.Zero)
+                {
+                    resolvedLang = "user-profile";
+                    return fallbackCached;
+                }
+                var fromUserFn = (delegate* unmanaged[Stdcall]<IntPtr, out IntPtr, int>)GetVtblSlot(_ocrStatics, 10);
+                if (fromUserFn(_ocrStatics, out eng) != 0) eng = IntPtr.Zero;
+                if (eng == IntPtr.Zero) { eng = TryCreateEngineForTag("zh-Hans-CN"); if (eng != IntPtr.Zero) resolvedLang = "zh-Hans-CN"; }
+                if (eng == IntPtr.Zero) { eng = TryCreateEngineForTag("en-US"); if (eng != IntPtr.Zero) resolvedLang = "en-US"; }
+                if (eng != IntPtr.Zero) _engines["user-profile"] = eng;
                 return eng;
             }
         }
@@ -550,6 +598,10 @@ namespace WinCuaDriver
         {
             if (_disposed) return;
             _disposed = true;
+            _available = false;
+            var sw = Stopwatch.StartNew();
+            while (Volatile.Read(ref _inFlightCalls) > 0 && sw.ElapsedMilliseconds < 1500)
+                Thread.Sleep(5);
             lock (_lock)
             {
                 foreach (var eng in _engines.Values)

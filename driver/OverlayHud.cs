@@ -474,20 +474,23 @@ namespace WinCuaDriver
                         _islandForm?.UnregisterPanicHotkey();
                         _cursorForm?.Close();
                         _pipForm?.Close();
+                        _coachForm?.Close();
                         _glowForm?.Close();
                         _islandForm?.Close();
+                        if (_ownsTrayMutex)
+                        {
+                            try { _trayMutex?.ReleaseMutex(); } catch { }
+                            _ownsTrayMutex = false;
+                        }
                         Application.ExitThread();
                     }));
+                    try { _uiThread?.Join(800); } catch { }
                 }
             }
             catch { }
 
-            if (_ownsTrayMutex)
-            {
-                try { _trayMutex?.ReleaseMutex(); } catch { }
-                _ownsTrayMutex = false;
-            }
             try { _trayMutex?.Dispose(); } catch { }
+            try { _ready.Dispose(); } catch { }
         }
 
         // =========================================================================
@@ -1926,12 +1929,15 @@ namespace WinCuaDriver
                 // Resolve all items to screen rectangles & compute tight union canvas
                 var resolved = new List<(CoachAnnotationItem item, Rectangle sr)>(_items.Count);
                 bool hasSpotlight = false;
+                IntPtr spotlightHwnd = IntPtr.Zero;
                 Rectangle union = Rectangle.Empty;
                 foreach (var it in _items)
                 {
-                    Rectangle sr = it.Rect;
-                    if (it.Hwnd != IntPtr.Zero && Win32Input.IsWindow(it.Hwnd) && Win32Input.GetWindowBounds(it.Hwnd, out var wr))
+                    Rectangle sr;
+                    if (it.Hwnd != IntPtr.Zero)
                     {
+                        if (!Win32Input.IsWindow(it.Hwnd) || Win32Input.IsIconic(it.Hwnd) || !Win32Input.GetWindowBounds(it.Hwnd, out var wr))
+                            continue; // Target window closed or minimized — never render at (0,0) screen coords!
                         sr = new Rectangle(wr.Left + it.Rect.X, wr.Top + it.Rect.Y, Math.Max(16, it.Rect.Width), Math.Max(16, it.Rect.Height));
                     }
                     else
@@ -1939,16 +1945,25 @@ namespace WinCuaDriver
                         sr = new Rectangle(it.Rect.X, it.Rect.Y, Math.Max(16, it.Rect.Width), Math.Max(16, it.Rect.Height));
                     }
                     if (string.Equals(it.Shape, "spotlight", StringComparison.OrdinalIgnoreCase))
+                    {
                         hasSpotlight = true;
+                        if (spotlightHwnd == IntPtr.Zero && it.Hwnd != IntPtr.Zero) spotlightHwnd = it.Hwnd;
+                    }
                     resolved.Add((it, sr));
                     union = union.IsEmpty ? sr : Rectangle.Union(union, sr);
+                }
+
+                if (resolved.Count == 0)
+                {
+                    if (Visible) ShowWindow(Handle, SW_HIDE);
+                    return;
                 }
 
                 Rectangle canvas;
                 if (hasSpotlight)
                 {
-                    var firstHwnd = resolved[0].item.Hwnd;
-                    if (firstHwnd != IntPtr.Zero && Win32Input.GetWindowBounds(firstHwnd, out var wr) && (wr.Right - wr.Left) > 40)
+                    var spotHwnd = spotlightHwnd != IntPtr.Zero ? spotlightHwnd : resolved[0].item.Hwnd;
+                    if (spotHwnd != IntPtr.Zero && Win32Input.IsWindow(spotHwnd) && Win32Input.GetWindowBounds(spotHwnd, out var wr) && (wr.Right - wr.Left) > 40 && (wr.Bottom - wr.Top) > 40)
                         canvas = new Rectangle(wr.Left, wr.Top, wr.Right - wr.Left, wr.Bottom - wr.Top);
                     else
                         canvas = Screen.FromPoint(new Point(union.Left, union.Top)).Bounds;
@@ -1959,7 +1974,11 @@ namespace WinCuaDriver
                     var vs = SystemInformation.VirtualScreen;
                     canvas = Rectangle.Intersect(canvas, vs);
                 }
-                if (canvas.Width < 32 || canvas.Height < 32) return;
+                if (canvas.Width < 32 || canvas.Height < 32)
+                {
+                    if (Visible) ShowWindow(Handle, SW_HIDE);
+                    return;
+                }
 
                 using var bmp = new Bitmap(canvas.Width, canvas.Height, PixelFormat.Format32bppPArgb);
                 using (var g = Graphics.FromImage(bmp))

@@ -99,9 +99,11 @@ namespace WinCuaDriver
         private readonly List<IntPtr> _bufPtrs = new();
         private volatile bool _running;
         private volatile bool _disposed;
-        private int _sampleRate = DefaultSampleRate;
+        private volatile int _sampleRate = DefaultSampleRate;
         private double _vadThreshold = 0.015;
-        private bool _emitSilence;
+        private volatile bool _emitSilence;
+        private long _sessionGen;
+        private int _inCallback;
 
         private long _seq;
         private long _totalChunks;
@@ -164,23 +166,39 @@ namespace WinCuaDriver
                     };
                 }
 
-                int chunkBytes = (_sampleRate * DefaultChannels * (BitsPerSample / 8) * ChunkMs) / 1000;
+                int blockAlign = DefaultChannels * (BitsPerSample / 8);
+                int chunkBytes = ((_sampleRate * ChunkMs) / 1000) * blockAlign;
+                if (chunkBytes < blockAlign) chunkBytes = blockAlign;
                 int hdrSize = Marshal.SizeOf<WAVEHDR>();
-                for (int i = 0; i < BufferCount; i++)
+                long gen = Interlocked.Increment(ref _sessionGen);
+                try
                 {
-                    IntPtr dataPtr = Marshal.AllocHGlobal(chunkBytes);
-                    IntPtr hdrPtr = Marshal.AllocHGlobal(hdrSize);
-                    var hdr = new WAVEHDR
+                    for (int i = 0; i < BufferCount; i++)
                     {
-                        lpData = dataPtr,
-                        dwBufferLength = (uint)chunkBytes,
-                        dwFlags = 0
-                    };
-                    Marshal.StructureToPtr(hdr, hdrPtr, false);
-                    waveInPrepareHeader(_hWaveIn, hdrPtr, hdrSize);
-                    waveInAddBuffer(_hWaveIn, hdrPtr, hdrSize);
-                    _bufPtrs.Add(dataPtr);
-                    _hdrPtrs.Add(hdrPtr);
+                        IntPtr dataPtr = Marshal.AllocHGlobal(chunkBytes);
+                        IntPtr hdrPtr = Marshal.AllocHGlobal(hdrSize);
+                        var hdr = new WAVEHDR
+                        {
+                            lpData = dataPtr,
+                            dwBufferLength = (uint)chunkBytes,
+                            dwFlags = 0
+                        };
+                        Marshal.StructureToPtr(hdr, hdrPtr, false);
+                        _bufPtrs.Add(dataPtr);
+                        _hdrPtrs.Add(hdrPtr);
+                        int prepRes = waveInPrepareHeader(_hWaveIn, hdrPtr, hdrSize);
+                        int addRes = prepRes == 0 ? waveInAddBuffer(_hWaveIn, hdrPtr, hdrSize) : prepRes;
+                        if (addRes != 0)
+                        {
+                            StopLocked();
+                            return new { ok = false, code = "AUDIO_BUFFER_FAILED", message = $"waveIn prepare/add buffer failed with MMRESULT={addRes}." };
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    StopLocked();
+                    return new { ok = false, code = "AUDIO_ALLOC_FAILED", message = ex.Message };
                 }
 
                 _running = true;
@@ -223,21 +241,24 @@ namespace WinCuaDriver
 
         public object GetStatus()
         {
-            return new
+            lock (_lock)
             {
-                ok = true,
-                running = _running,
-                deviceCount = SafeGetDeviceCount(),
-                sampleRate = _sampleRate,
-                channels = DefaultChannels,
-                vadThreshold = _vadThreshold,
-                emitSilence = _emitSilence,
-                totalChunks = Volatile.Read(ref _totalChunks),
-                voiceChunks = Volatile.Read(ref _voiceChunks),
-                lastRms = Math.Round(_lastRms, 4),
-                latestSeq = Volatile.Read(ref _seq),
-                subscribers = _subscribers.Count
-            };
+                return new
+                {
+                    ok = true,
+                    running = _running,
+                    deviceCount = SafeGetDeviceCount(),
+                    sampleRate = _sampleRate,
+                    channels = DefaultChannels,
+                    vadThreshold = _vadThreshold,
+                    emitSilence = _emitSilence,
+                    totalChunks = Volatile.Read(ref _totalChunks),
+                    voiceChunks = Volatile.Read(ref _voiceChunks),
+                    lastRms = Math.Round(Volatile.Read(ref _lastRms), 4),
+                    latestSeq = Volatile.Read(ref _seq),
+                    subscribers = _subscribers.Count
+                };
+            }
         }
 
         public object Poll(long sinceSeq = 0, int limit = 20, bool voiceOnly = false)
@@ -272,6 +293,7 @@ namespace WinCuaDriver
 
         public (Guid SubId, ChannelReader<AudioChunkEvent> Reader) Subscribe()
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(AudioCaptureEngine));
             var id = Guid.NewGuid();
             var ch = Channel.CreateBounded<AudioChunkEvent>(new BoundedChannelOptions(32)
             {
@@ -292,8 +314,11 @@ namespace WinCuaDriver
         private void OnWaveInCallback(IntPtr hwi, int uMsg, IntPtr dwInstance, IntPtr dwParam1, IntPtr dwParam2)
         {
             if (uMsg != WIM_DATA || !_running || dwParam1 == IntPtr.Zero) return;
+            Interlocked.Increment(ref _inCallback);
+            long myGen = Volatile.Read(ref _sessionGen);
             try
             {
+                if (!_running || myGen != Volatile.Read(ref _sessionGen)) return;
                 var hdr = Marshal.PtrToStructure<WAVEHDR>(dwParam1);
                 int recorded = (int)hdr.dwBytesRecorded;
                 if (recorded > 0 && hdr.lpData != IntPtr.Zero)
@@ -301,8 +326,8 @@ namespace WinCuaDriver
                     byte[] pcm = new byte[recorded];
                     Marshal.Copy(hdr.lpData, pcm, 0, recorded);
                     double rms = ComputePcm16Rms(pcm);
-                    _lastRms = rms;
-                    bool active = rms >= _vadThreshold;
+                    Volatile.Write(ref _lastRms, rms);
+                    bool active = rms >= Volatile.Read(ref _vadThreshold);
                     Interlocked.Increment(ref _totalChunks);
                     if (active) Interlocked.Increment(ref _voiceChunks);
 
@@ -327,15 +352,14 @@ namespace WinCuaDriver
                     }
                 }
 
-                // Re-queue buffer on threadpool to avoid calling waveInAddBuffer directly inside winmm callback
-                if (_running && hwi != IntPtr.Zero)
+                if (_running && hwi != IntPtr.Zero && myGen == Volatile.Read(ref _sessionGen))
                 {
                     IntPtr hdrPtr = dwParam1;
                     ThreadPool.QueueUserWorkItem(_ =>
                     {
                         lock (_lock)
                         {
-                            if (_running && _hWaveIn == hwi)
+                            if (_running && _hWaveIn == hwi && myGen == Volatile.Read(ref _sessionGen))
                             {
                                 try { waveInAddBuffer(_hWaveIn, hdrPtr, Marshal.SizeOf<WAVEHDR>()); } catch { }
                             }
@@ -344,6 +368,10 @@ namespace WinCuaDriver
                 }
             }
             catch { }
+            finally
+            {
+                Interlocked.Decrement(ref _inCallback);
+            }
         }
 
         private static double ComputePcm16Rms(byte[] pcm)
@@ -363,12 +391,16 @@ namespace WinCuaDriver
         private void StopLocked()
         {
             _running = false;
+            Interlocked.Increment(ref _sessionGen);
             if (_hWaveIn != IntPtr.Zero)
             {
                 IntPtr h = _hWaveIn;
                 _hWaveIn = IntPtr.Zero;
                 try { waveInStop(h); } catch { }
                 try { waveInReset(h); } catch { }
+                // Wait briefly for in-flight WIM_DATA callbacks to drain before freeing unmanaged headers
+                int spins = 0;
+                while (Volatile.Read(ref _inCallback) > 0 && spins++ < 50) Thread.Sleep(4);
                 int hdrSize = Marshal.SizeOf<WAVEHDR>();
                 foreach (var hp in _hdrPtrs)
                 {
@@ -380,7 +412,6 @@ namespace WinCuaDriver
             foreach (var bp in _bufPtrs) { try { Marshal.FreeHGlobal(bp); } catch { } }
             _hdrPtrs.Clear();
             _bufPtrs.Clear();
-            _callbackPin = null;
         }
 
         private static int SafeGetDeviceCount()

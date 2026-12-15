@@ -2862,7 +2862,16 @@ namespace WinCuaDriver
                 var frame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 20);
                 if (frame != null && frame.Width > 0 && frame.Height > 0)
                 {
-                    var ocr = _nativeOcr.RecognizeBgra(frame.Bgra, frame.Width, frame.Height, null, lang);
+                    System.Drawing.Rectangle? crop = null;
+                    if (rx.HasValue || ry.HasValue || rw.HasValue || rh.HasValue)
+                    {
+                        int cx = Math.Clamp(rx ?? 0, 0, Math.Max(0, frame.Width - 1));
+                        int cy = Math.Clamp(ry ?? 0, 0, Math.Max(0, frame.Height - 1));
+                        int cw = Math.Clamp(rw ?? (frame.Width - cx), 1, Math.Max(1, frame.Width - cx));
+                        int ch = Math.Clamp(rh ?? (frame.Height - cy), 1, Math.Max(1, frame.Height - cy));
+                        crop = new System.Drawing.Rectangle(cx, cy, cw, ch);
+                    }
+                    var ocr = _nativeOcr.RecognizeBgra(frame.Bgra, frame.Width, frame.Height, crop, lang);
                     var hits = NativeOcrEngine.MatchLines(ocr, query, isRegex);
                     if (hits.Count > 0)
                     {

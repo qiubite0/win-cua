@@ -347,9 +347,23 @@ namespace WinCuaDriver
 
                     if (expiredOwner != null)
                     {
-                        _guard.Capabilities?.WriteAudit("watchdog", "lease_expired", true, "LEASE_TIMEOUT", expiredOwner, "Auto-released stale HTTP batch lease");
-                        try { _guard.EndBatch(false, 0, true, 0, IntPtr.Zero, null); } catch { }
-                        ReleaseBatchSlot(expiredOwner, force: true);
+                        bool released = false;
+                        lock (_queueLock)
+                        {
+                            if (string.Equals(_activeOwnerClientId, expiredOwner, StringComparison.Ordinal))
+                            {
+                                _activeOwnerClientId = null;
+                                _activeAgentId = null;
+                                _activeLeaseExpiresTick = 0;
+                                released = true;
+                            }
+                        }
+                        if (released)
+                        {
+                            _guard.Capabilities?.WriteAudit("watchdog", "lease_expired", true, "LEASE_TIMEOUT", expiredOwner, "Auto-released stale HTTP batch lease");
+                            try { _guard.EndBatch(false, 0, true, 0, IntPtr.Zero, null); } catch { }
+                            try { _batchGate.Release(); } catch { }
+                        }
                     }
 
                     foreach (var kv in _studioTickets)
@@ -814,7 +828,9 @@ namespace WinCuaDriver
             bool includeJpeg = !string.Equals(req.QueryString["jpeg"], "0", StringComparison.OrdinalIgnoreCase);
 
             if (hwndVal != 0 && Win32Input.IsWindow(new IntPtr(hwndVal)))
-                _uia.Stream.StartStream(new IntPtr(hwndVal), fps: fps, idleTimeoutMs: 60000, includeJpeg: includeJpeg);
+            {
+                try { _uia.Stream.StartStream(new IntPtr(hwndVal), fps: fps, idleTimeoutMs: 60000, includeJpeg: includeJpeg); } catch { }
+            }
 
             resp.StatusCode = 200;
             resp.ContentType = "text/event-stream; charset=utf-8";
@@ -829,26 +845,41 @@ namespace WinCuaDriver
                 await resp.OutputStream.WriteAsync(hello, 0, hello.Length, ct).ConfigureAwait(false);
                 await resp.OutputStream.FlushAsync(ct).ConfigureAwait(false);
 
-                await foreach (var ev in reader.ReadAllAsync(ct).ConfigureAwait(false))
+                while (!ct.IsCancellationRequested)
                 {
-                    if (hwndVal != 0 && ev.Hwnd != hwndVal) continue;
-                    var json = JsonSerializer.Serialize(new
+                    var waitTask = reader.WaitToReadAsync(ct).AsTask();
+                    var delayTask = Task.Delay(8000, ct);
+                    var winner = await Task.WhenAny(waitTask, delayTask).ConfigureAwait(false);
+                    if (winner == delayTask)
                     {
-                        seq = ev.Seq,
-                        hwnd = ev.Hwnd,
-                        timestampMs = ev.TimestampMs,
-                        reason = ev.Reason,
-                        diffScore = Math.Round(ev.DiffScore, 4),
-                        dirtyGen = ev.DirtyGen,
-                        width = ev.Width,
-                        height = ev.Height,
-                        dirtyRect = ev.DirtyRect.HasValue ? new { x = ev.DirtyRect.Value.X, y = ev.DirtyRect.Value.Y, width = ev.DirtyRect.Value.Width, height = ev.DirtyRect.Value.Height } : null,
-                        jpegBytes = ev.JpegBytes,
-                        jpegBase64 = includeJpeg ? ev.JpegBase64 : null
-                    }, JsonOpts);
-                    var chunk = Encoding.UTF8.GetBytes($"event: keyframe\ndata: {json}\n\n");
-                    await resp.OutputStream.WriteAsync(chunk, 0, chunk.Length, ct).ConfigureAwait(false);
-                    await resp.OutputStream.FlushAsync(ct).ConfigureAwait(false);
+                        // Periodic SSE keepalive detects disconnected clients so Subscribe() never leaks!
+                        var ka = Encoding.ASCII.GetBytes(": keepalive\n\n");
+                        await resp.OutputStream.WriteAsync(ka, 0, ka.Length, ct).ConfigureAwait(false);
+                        await resp.OutputStream.FlushAsync(ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    if (!await waitTask.ConfigureAwait(false)) break;
+                    while (reader.TryRead(out var ev))
+                    {
+                        if (hwndVal != 0 && ev.Hwnd != hwndVal) continue;
+                        var json = JsonSerializer.Serialize(new
+                        {
+                            seq = ev.Seq,
+                            hwnd = ev.Hwnd,
+                            timestampMs = ev.TimestampMs,
+                            reason = ev.Reason,
+                            diffScore = Math.Round(ev.DiffScore, 4),
+                            dirtyGen = ev.DirtyGen,
+                            width = ev.Width,
+                            height = ev.Height,
+                            dirtyRect = ev.DirtyRect.HasValue ? new { x = ev.DirtyRect.Value.X, y = ev.DirtyRect.Value.Y, width = ev.DirtyRect.Value.Width, height = ev.DirtyRect.Value.Height } : null,
+                            jpegBytes = ev.JpegBytes,
+                            jpegBase64 = includeJpeg ? ev.JpegBase64 : null
+                        }, JsonOpts);
+                        var chunk = Encoding.UTF8.GetBytes($"event: keyframe\ndata: {json}\n\n");
+                        await resp.OutputStream.WriteAsync(chunk, 0, chunk.Length, ct).ConfigureAwait(false);
+                        await resp.OutputStream.FlushAsync(ct).ConfigureAwait(false);
+                    }
                 }
             }
             catch { }
@@ -877,15 +908,14 @@ namespace WinCuaDriver
             long hwndVal = 0;
             long.TryParse(ctx.Request.QueryString["hwnd"], out hwndVal);
             bool withAudio = string.Equals(ctx.Request.QueryString["audio"], "1", StringComparison.OrdinalIgnoreCase);
-            if (hwndVal != 0 && Win32Input.IsWindow(new IntPtr(hwndVal)))
-                _uia.Stream.StartStream(new IntPtr(hwndVal), fps: 12, idleTimeoutMs: 120000, includeJpeg: true);
-            if (withAudio)
-                _uia.Audio.Start();
-
-            var (vSubId, vReader) = _uia.Stream.Subscribe();
-            var (aSubId, aReader) = _uia.Audio.Subscribe();
+            bool startedAudioHere = false;
+            Guid? vSubId = null;
+            Guid? aSubId = null;
             using var wsCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
-            var sendLock = new SemaphoreSlim(1, 1);
+            using var sendLock = new SemaphoreSlim(1, 1);
+            string clientId = "ws-" + Guid.NewGuid().ToString("N")[..8];
+            Task? videoPump = null;
+            Task? audioPump = null;
 
             async Task SendJsonAsync(object payload)
             {
@@ -900,52 +930,68 @@ namespace WinCuaDriver
                 finally { sendLock.Release(); }
             }
 
-            var videoPump = Task.Run(async () =>
-            {
-                try
-                {
-                    await foreach (var ev in vReader.ReadAllAsync(wsCts.Token).ConfigureAwait(false))
-                    {
-                        if (hwndVal != 0 && ev.Hwnd != hwndVal) continue;
-                        await SendJsonAsync(new { type = "video_keyframe", ev.Seq, ev.Hwnd, ev.TimestampMs, ev.Reason, diffScore = Math.Round(ev.DiffScore, 4), ev.Width, ev.Height, ev.JpegBytes, ev.JpegBase64 }).ConfigureAwait(false);
-                    }
-                }
-                catch { }
-            });
-
-            var audioPump = Task.Run(async () =>
-            {
-                try
-                {
-                    await foreach (var ac in aReader.ReadAllAsync(wsCts.Token).ConfigureAwait(false))
-                    {
-                        await SendJsonAsync(new { type = "audio_pcm", ac.Seq, ac.TimestampMs, ac.SampleRate, ac.Channels, rmsLevel = Math.Round(ac.RmsLevel, 4), ac.VoiceActive, ac.ByteLength, ac.PcmBase64 }).ConfigureAwait(false);
-                    }
-                }
-                catch { }
-            });
-
             try
             {
+                if (hwndVal != 0 && Win32Input.IsWindow(new IntPtr(hwndVal)))
+                {
+                    try { _uia.Stream.StartStream(new IntPtr(hwndVal), fps: 12, idleTimeoutMs: 120000, includeJpeg: true); } catch { }
+                }
+                if (withAudio)
+                {
+                    try { _uia.Audio.Start(); startedAudioHere = true; } catch { }
+                }
+
+                var vSub = _uia.Stream.Subscribe();
+                vSubId = vSub.SubId;
+                var aSub = _uia.Audio.Subscribe();
+                aSubId = aSub.SubId;
+
+                videoPump = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await foreach (var ev in vSub.Reader.ReadAllAsync(wsCts.Token).ConfigureAwait(false))
+                        {
+                            if (hwndVal != 0 && ev.Hwnd != hwndVal) continue;
+                            await SendJsonAsync(new { type = "video_keyframe", ev.Seq, ev.Hwnd, ev.TimestampMs, ev.Reason, diffScore = Math.Round(ev.DiffScore, 4), ev.Width, ev.Height, ev.JpegBytes, ev.JpegBase64 }).ConfigureAwait(false);
+                        }
+                    }
+                    catch { }
+                });
+
+                audioPump = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await foreach (var ac in aSub.Reader.ReadAllAsync(wsCts.Token).ConfigureAwait(false))
+                        {
+                            await SendJsonAsync(new { type = "audio_pcm", ac.Seq, ac.TimestampMs, ac.SampleRate, ac.Channels, rmsLevel = Math.Round(ac.RmsLevel, 4), ac.VoiceActive, ac.ByteLength, ac.PcmBase64 }).ConfigureAwait(false);
+                        }
+                    }
+                    catch { }
+                });
+
                 await SendJsonAsync(new { type = "hello", version = Program.Version, hwnd = hwndVal, audio = withAudio }).ConfigureAwait(false);
                 var buf = new byte[65536];
-                string clientId = "ws-" + Guid.NewGuid().ToString("N")[..8];
+                const int maxWsMessageBytes = 4 * 1024 * 1024;
                 while (ws.State == WebSocketState.Open && !wsCts.IsCancellationRequested)
                 {
-                    var sb = new MemoryStream();
+                    using var sb = new MemoryStream();
                     WebSocketReceiveResult r;
+                    bool oversized = false;
                     do
                     {
                         r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), wsCts.Token).ConfigureAwait(false);
                         if (r.MessageType == WebSocketMessageType.Close) break;
+                        if (sb.Length + r.Count > maxWsMessageBytes) { oversized = true; break; }
                         sb.Write(buf, 0, r.Count);
                     } while (!r.EndOfMessage);
 
-                    if (r.MessageType == WebSocketMessageType.Close) break;
+                    if (r.MessageType == WebSocketMessageType.Close || oversized) break;
                     string msg = Encoding.UTF8.GetString(sb.ToArray()).Trim();
                     if (string.IsNullOrEmpty(msg)) continue;
 
-                    string outJson = ExecuteRpcLine(msg, clientId);
+                    string outJson = await Task.Run(() => ExecuteRpcLine(msg, clientId), wsCts.Token).ConfigureAwait(false);
                     await SendJsonAsync(new { type = "rpc_result", raw = JsonSerializer.Deserialize<JsonElement>(outJson) }).ConfigureAwait(false);
                 }
             }
@@ -953,12 +999,28 @@ namespace WinCuaDriver
             finally
             {
                 wsCts.Cancel();
-                _uia.Stream.Unsubscribe(vSubId);
-                _uia.Audio.Unsubscribe(aSubId);
-                try { await Task.WhenAll(videoPump, audioPump).ConfigureAwait(false); } catch { }
-                try { if (ws.State == WebSocketState.Open) await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None).ConfigureAwait(false); } catch { }
+                if (vSubId.HasValue) _uia.Stream.Unsubscribe(vSubId.Value);
+                if (aSubId.HasValue) _uia.Audio.Unsubscribe(aSubId.Value);
+                if (startedAudioHere) { try { _uia.Audio.Stop(); } catch { } }
+                try { if (videoPump != null) await videoPump.ConfigureAwait(false); } catch { }
+                try { if (audioPump != null) await audioPump.ConfigureAwait(false); } catch { }
+                // Guarantee no batch-slot deadlock if a WS client disconnects mid-batch!
+                try
+                {
+                    if (string.Equals(_activeOwnerClientId, clientId, StringComparison.Ordinal))
+                    {
+                        try { _guard.EndBatch(false, 0, true, 0, IntPtr.Zero, null); } catch { }
+                        ReleaseBatchSlot(clientId);
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (ws.State == WebSocketState.Open || ws.State == WebSocketState.CloseReceived)
+                        await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None).ConfigureAwait(false);
+                }
+                catch { }
                 ws.Dispose();
-                sendLock.Dispose();
             }
         }
 

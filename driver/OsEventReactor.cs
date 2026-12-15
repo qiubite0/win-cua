@@ -43,6 +43,7 @@ namespace WinCuaDriver
         private readonly ManualResetEventSlim _signal = new(false);
         private const int MaxEvents = 256;
 
+        private readonly object _clipLock = new();
         private long _seq;
         private uint _lastClipSeq;
         private volatile bool _clipWatchEnabled;
@@ -57,6 +58,7 @@ namespace WinCuaDriver
 
         public object AddFileWatch(string? id, string directory, string? filter = "*.*", bool includeSubdirectories = false)
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(OsEventReactor));
             if (string.IsNullOrWhiteSpace(directory))
                 throw new CuaException("INVALID_ARGUMENT", "watch_file requires a directory path.");
 
@@ -70,27 +72,39 @@ namespace WinCuaDriver
                 throw new CuaException("DIRECTORY_NOT_FOUND", $"Directory not found: {expanded}");
 
             string watchId = string.IsNullOrWhiteSpace(id) ? $"fw_{Guid.NewGuid():N}"[..12] : id.Trim();
-            RemoveFileWatch(watchId);
-
             string flt = string.IsNullOrWhiteSpace(filter) ? "*.*" : filter.Trim();
+
             var fsw = new FileSystemWatcher(expanded, flt)
             {
                 IncludeSubdirectories = includeSubdirectories,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime | NotifyFilters.Size,
-                EnableRaisingEvents = true
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime | NotifyFilters.Size
             };
-
             fsw.Created += (_, e) => Emit("file_created", watchId, e.FullPath, e.Name);
             fsw.Changed += (_, e) => Emit("file_changed", watchId, e.FullPath, e.Name);
             fsw.Renamed += (_, e) => Emit("file_renamed", watchId, e.FullPath, $"{e.OldName} -> {e.Name}");
+            fsw.Error += (_, e) => Emit("file_watch_error", watchId, expanded, e.GetException()?.Message);
 
-            _fileWatches[watchId] = new FileWatchEntry
+            try
+            {
+                fsw.EnableRaisingEvents = true;
+            }
+            catch
+            {
+                fsw.Dispose();
+                throw;
+            }
+
+            var newEntry = new FileWatchEntry
             {
                 Id = watchId,
                 Directory = expanded,
                 Filter = flt,
                 Watcher = fsw
             };
+
+            FileWatchEntry? replaced = null;
+            _fileWatches.AddOrUpdate(watchId, newEntry, (_, old) => { replaced = old; return newEntry; });
+            replaced?.Dispose();
 
             return new
             {
@@ -115,15 +129,21 @@ namespace WinCuaDriver
 
         public object WaitForFile(string directory, string? filter = "*.*", int timeoutMs = 15000, CancellationToken ct = default)
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(OsEventReactor));
             long baseSeq = Volatile.Read(ref _seq);
             string tempId = $"wait_{Guid.NewGuid():N}"[..12];
             AddFileWatch(tempId, directory, filter, includeSubdirectories: false);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token);
             try
             {
                 var sw = Stopwatch.StartNew();
                 int limitMs = Math.Clamp(timeoutMs, 100, 600000);
-                while (sw.ElapsedMilliseconds < limitMs && !ct.IsCancellationRequested)
+                while (sw.ElapsedMilliseconds < limitMs)
                 {
+                    if (ct.IsCancellationRequested)
+                        throw new CuaException("USER_STOPPED", "wait_file aborted by user.");
+                    if (_cts.IsCancellationRequested || _disposed) break;
+
                     foreach (var ev in _events)
                     {
                         if (ev.Seq > baseSeq && ev.WatchId == tempId && !string.IsNullOrWhiteSpace(ev.Path))
@@ -139,9 +159,15 @@ namespace WinCuaDriver
                             };
                         }
                     }
-                    int wait = Math.Max(5, Math.Min(40, limitMs - (int)sw.ElapsedMilliseconds));
-                    try { _signal.Wait(wait, ct); } catch (OperationCanceledException) { break; }
-                    _signal.Reset();
+                    int wait = Math.Max(5, Math.Min(35, limitMs - (int)sw.ElapsedMilliseconds));
+                    try { _signal.Wait(wait, linked.Token); }
+                    catch (OperationCanceledException)
+                    {
+                        if (ct.IsCancellationRequested)
+                            throw new CuaException("USER_STOPPED", "wait_file aborted by user.");
+                        break;
+                    }
+                    catch (ObjectDisposedException) { break; }
                 }
                 return new { ok = true, matched = false, elapsedMs = sw.ElapsedMilliseconds };
             }
@@ -153,18 +179,25 @@ namespace WinCuaDriver
 
         public object SetClipboardWatch(bool enabled)
         {
-            _clipWatchEnabled = enabled;
-            if (enabled && _clipThread == null)
+            if (_disposed) throw new ObjectDisposedException(nameof(OsEventReactor));
+            lock (_clipLock)
             {
-                try { _lastClipSeq = GetClipboardSequenceNumber(); } catch { }
-                _clipThread = new Thread(RunClipboardWatchLoop)
+                if (enabled)
                 {
-                    IsBackground = true,
-                    Name = "WinCuaClipboardReactor"
-                };
-                _clipThread.Start();
+                    try { _lastClipSeq = GetClipboardSequenceNumber(); } catch { }
+                }
+                _clipWatchEnabled = enabled;
+                if (enabled && _clipThread == null)
+                {
+                    _clipThread = new Thread(RunClipboardWatchLoop)
+                    {
+                        IsBackground = true,
+                        Name = "WinCuaClipboardReactor"
+                    };
+                    _clipThread.Start();
+                }
+                return new { ok = true, clipboardWatchEnabled = _clipWatchEnabled, sequence = _lastClipSeq };
             }
-            return new { ok = true, clipboardWatchEnabled = _clipWatchEnabled, sequence = _lastClipSeq };
         }
 
         public object PollEvents(long sinceSeq = 0, string? kind = null, int limit = 40)
