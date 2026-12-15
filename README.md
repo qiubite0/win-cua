@@ -188,7 +188,7 @@ with client.session() as s:
     ocr = s.ocr(hwnd)
     s.click_text(hwnd, "导出明细表")
     s.coach_annotate(hwnd, text="已完成导出，请核对图纸", shape="spotlight", duration_ms=3000)
-    s.burst(hwnd, [{"op": "click", "name": "刷新"}, {"op": "send_keys", "keys": "^s"}], speed="hyper")
+    s.burst(hwnd, [{"type": "act", "action": "click", "name": "刷新"}, {"type": "sendKeys", "keys": "Ctrl+S"}], speed="hyper")
 ```
 
 ---
