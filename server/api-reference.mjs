@@ -1,30 +1,27 @@
-export const CUA_API_REFERENCE = `# WinCUA v6.0.0 OmniStream API Reference — Unrestricted Real-Time Windows OS Kernel
+export const CUA_API_REFERENCE = `# WinCUA v7.0.0 FlashCore API Reference — Real-Time Hybrid-RIL Windows OS Kernel
 
-All operations execute inside \`cua_run_code\` against global \`cua\` and persistent \`state\`.
+All operations execute inside \`cua_run_code\` (global \`cua\` + persistent \`state\`) or ultra-compact \`cua_run_ril\`.
 Zero npm / Zero NuGet dependencies. Unrestricted by default (DangerGuard OFF, Focus/Keyboard/Pointer open, 600s batch timeout, Double-Esc <800ms atomic abort).
 
-## 10 Core Pillars (v6.0 OmniStream)
-1. **Always-Warm \`cua.stream\` (<1ms Hot Frame) + WebSocket \`/live\` & SSE \`/stream/events\`**: WGC/RAM ring-buffer with change-only delta keyframes & auto-idle 0% CPU.
-2. **Native \`cua.audio\` (16kHz PCM + RMS VAD) + \`cua.live.run(goal, { voice })\`**: Pure \`winmm.dll\` microphone capture + Windows-native Skydive multimodal live pilot (0 static-frame quota burn).
-3. **In-Process Zero-Disk RAM WinRT OCR (\`win.ocr\` / \`win.clickText\` / \`win.waitText\`) + \`act\` Tier-4**: ~32–46ms pure RAM OCR (0 PowerShell, 0 disk PNG) for WeChat 4.0 Qt, AutoCAD, Canvas, RDP.
-4. **HyperExecutor \`cua.burst\` + 4-Tier \`cua.setSpeed('demo'|'normal'|'fast'|'hyper')\` + \`cua.parallel\`**: Sub-millisecond zero-IPC burst (20 real clicks in 0.68ms) + concurrent multi-window execution.
-5. **Continuous Physical Gestures**: \`win.hover\`, \`win.drag\`, \`win.dragPath\`, \`win.mouseDown/Up\`, \`cua.keyDown/Up\`, \`cua.holdKey\`, \`win.zoom\` + Per-Monitor DPI accuracy.
-6. **Zero-Dep CDP Direct DOM Bridge (\`cua.cdp.*\`)**: Native WebSocket \`<5ms\` DOM control for Edge, Chrome, Electron (VS Code/Cursor/Feishu/DingTalk), and WebView2.
-7. **Semantic-Locked On-Screen Teaching (\`win.coach\` / \`cua.coach\`)**: Click-through \`circle\`/\`box\`/\`arrow\`/\`spotlight\` + step badges + custom colors + 30Hz HWND tracking + \`WDA_EXCLUDEFROMCAPTURE\` + \`win.coachWaitClick\`.
-8. **Double-Esc (<800ms) Atomic Hard-Abort + \`cua.steer\` Live Mailbox**: Zero leaked in-flight actions; mid-flight \`redirect\`/\`pause\`/\`resume\`/\`skip\`/\`speed\`/\`abort\`.
-9. **Visual SoM/Grid Hybrid (\`annotateMode: 'som'|'grid'|'hybrid'\`) + Ephemeral Zero-Disk (\`ephemeral: true\`) + \`cua.os\` File/Clipboard Reactor**.
-10. **Full v5.0 Foundation**: Causal 3-channel self-healing \`win.act\` + \`cua.oracle\` + Shadow UI Graph (<1ms) + \`roiDiff\` (-92.2% pixels) + 0-Token \`cua.recipe\` + 12 FPS \`cua.pip\` + Ghost Mode + \`cua.com.*\` + Unrestricted \`cua.apps.*\`.
+## v7.0 FlashCore 6 Real-Time Breakthroughs (CMU FlashCUA Paradigms + Windows OS Superpowers)
+1. **Hybrid RIL (\`cua_run_ril\` / \`cua.ril\` / \`win.ril\`)**: Compresses 50–120 token JSON tool calls into 4–9 token commands while fusing pixels, SoM badges, UIA3 semantics, and 35ms RAM OCR:
+   - \`«c!511,413»\` / \`«c2!511,413»\` / \`«rc!511,413»\` (0..1000 norm or pixel coords)
+   - \`«c!#14»\` (SoM badge #14 click — zero coordinate drift)
+   - \`«a!导出»\` / \`«a!Button:确定»\` (4-channel UIA/Shadow/Win32/OCR semantic click)
+   - \`«o!确定»\` (direct 35ms zero-disk RAM WinRT OCR click)
+   - \`«t!"hello"»\` / \`«t+!#5,"replace"»\` (stream-type text) | \`«k!Ctrl+S»\` | \`«d!100,200>480,200»\` | \`«s!-3»\` | \`«w!250»\` | \`«done!summary»\`
+2. **Streaming Actions (\`cua.rilStream.open/push/close\` + SSE Live Pilot)**: Executes each RIL command as soon as \`»\` arrives and streams characters inside \`«t!"...»\` live token-by-token into the target window (0 leaked chars on Double-Esc abort).
+3. **Multi-Tile Delta Atlas (\`win.deltaTiles\` / \`cua.tileDelta\`)**: 8-connected 32×32 chroma clustering (max K=4 disjoint clusters) packed into a single coordinate-labeled JPEG Atlas (or \`tiles\` list), with automatic \`>45%\` full-frame fallback — eliminates single-ROI degeneration on disjoint updates.
+4. **2D Pipelined Overlapping Turns (\`cua.pipelinePrefetch\` / \`win.pipelineNextFrame\`)**: Immediately launches event-driven background capture + Multi-Tile Delta encoding after every action so the next turn consumes the hot delta frame in \`<1ms\`.
+5. **Ahead-of-Time Context Compaction (\`server/context-compactor.mjs\`)**: Async background folding of older turns into single-line anchors + immutable System Prefix for Prompt/KV Cache hits and zero compaction stalls.
+6. **Behavior Temporal Guard (\`win.temporalState\` + \`dedupWindowMs\`)**: Injects \`[t+142ms | last=... | uiΔ=0 | pxΔ=0.001 | settling=true]\` per frame + optional OS-lag duplicate-click dedup so ultra-fast agents never double-click slow OS animations.
 
-## Quick Reference
-- **Discovery**: \`cua.desktopDigest()\`, \`cua.windows()\`, \`cua.findWindow({ process, titleContains })\`, \`cua.monitors()\`, \`cua.doctor()\`
-- **State & Vision**: \`win.state({ diffOnly, forceRefresh })\`, \`win.screenshot({ format, roiDiff, annotateMode, ephemeral, attach })\`, \`win.ocr()\`, \`win.clickText(query)\`, \`win.waitText(query)\`
-- **Actions & Gestures**: \`win.act({ op, role, name, automationId, text, verifyEffect, selfHeal, returnDiff })\`, \`win.click(...)\`, \`win.hover(...)\`, \`win.drag(x1,y1,x2,y2)\`, \`win.dragPath(points)\`, \`win.zoom(x,y,delta)\`, \`cua.holdKey(key, ms)\`
-- **Speed, Burst & Parallel**: \`cua.setSpeed('demo'|'normal'|'fast'|'hyper')\`, \`win.burst(actions, { speed })\`, \`cua.parallel([{ hwnd, actions }, ...])\`
-- **Realtime Stream & Live Pilot**: \`cua.stream.start(hwnd, { fps })\`, \`cua.stream.poll()\`, \`cua.audio.start()\`, \`cua.live.run(goal, { hwnd, voice })\`
-- **Browser/WebView2 CDP**: \`cua.cdp.discover()\`, \`cua.cdp.launch({ port, url })\`, \`const page = await cua.cdp.attach({ port }); await page.click('#submit'); await page.fill('input', 'val');\`
-- **On-Screen Coaching**: \`win.coach([{ role, name, shape: 'circle'|'box'|'arrow'|'spotlight', label, stepBadge, accentColor, bgColor, textColor }])\`, \`win.coachWaitClick(rect)\`, \`cua.coach.clear()\`
-- **Live Steer & OS Reactor**: \`cua.steer.push('redirect'|'pause'|'resume'|'speed'|'abort', text)\`, \`cua.os.watchFile(dir, { filter })\`, \`cua.os.waitFile(dir, { filter })\`, \`cua.os.watchClipboard(true)\`
-- **PiP, Ghost, Recipes, Oracle**: \`cua.pip.show(hwnd, { zoom })\`, \`win.enterGhostMode()\`, \`cua.recipe.startRecording(id)\`, \`cua.recipe.run(id, vars)\`, \`cua.oracle.status()\`
-- **COM & Unrestricted Apps**: \`cua.com.excel / word / powerpoint / autocad / revit\`, \`cua.apps.wechat / browser / notepad / fileDialog / ...\`
+## Full v6.0 OmniStream + v5.0 Foundation Retained (100% Backward Compatible)
+- **Warm Video & Audio**: \`cua.stream.start/stop/poll/status\`, \`cua.audio.start/stop/poll/status\`, \`cua.live.run(goal, { provider: 'gemini'|'openai', format: 'ril'|'json', deltaMode: 'atlas'|'tiles'|'full', streaming: true })\`
+- **Zero-Disk RAM WinRT OCR**: \`win.ocr()\`, \`win.clickText(query)\`, \`win.waitText(query)\` (~32–46ms)
+- **HyperExecutor & Gestures**: \`cua.setSpeed('demo'|'normal'|'fast'|'hyper')\`, \`cua.burst\`, \`cua.parallel\`, \`win.hover\`, \`win.drag\`, \`win.dragPath\`, \`win.zoom\`, \`cua.holdKey\`
+- **Browser/WebView2 CDP**: \`cua.cdp.discover()\`, \`cua.cdp.launch()\`, \`cua.cdp.attach()\` (<5ms DOM)
+- **Coaching, Steer & OS Reactor**: \`win.coach\`, \`win.coachWaitClick\`, \`cua.steer.push\`, \`cua.os.watchFile/waitFile/watchClipboard\`
+- **Shadow UI Graph, Recipes, PiP, Ghost, COM & 8 App Adapters**: \`win.state({ diffOnly })\`, \`win.act\`, \`cua.recipe\`, \`cua.pip\`, \`win.enterGhostMode\`, \`cua.com.*\`, \`cua.apps.*\`
 - **Finish**: \`cua.done()\` or pass \`final: true\`
 `;

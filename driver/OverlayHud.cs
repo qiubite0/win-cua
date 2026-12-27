@@ -155,7 +155,7 @@ namespace WinCuaDriver
                 if (!_ownsTrayMutex) return;
 
                 var menu = new ContextMenuStrip();
-                var header = new ToolStripMenuItem("WinCUA v5.0 · OS 闭环自治内核") { Enabled = false };
+                var header = new ToolStripMenuItem("WinCUA v7.0 FlashCore · 实时 Hybrid-RIL 桌面内核") { Enabled = false };
                 var miGlow = new ToolStripMenuItem("彩色流光 HUD 与操作留痕") { CheckOnClick = false };
                 var miUltimate = new ToolStripMenuItem("⚡ 终极模式（鼠标不打断，仅点终止才停）");
                 var miSoft = new ToolStripMenuItem("人手让路：柔和软暂停 (2.5s 自动继续)");
@@ -211,7 +211,7 @@ namespace WinCuaDriver
                 _trayIcon = new NotifyIcon
                 {
                     Icon = CreateAuroraTrayIcon(),
-                    Text = "WinCUA v4.5 — OS 原生多 Agent 桌面内核",
+                    Text = "WinCUA v7.0 FlashCore — OS 原生实时桌面内核",
                     ContextMenuStrip = menu,
                     Visible = true
                 };

@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "   WinCUA v6.0 OmniStream — 无限制全实时 Windows 桌面 AI 内核" -ForegroundColor Cyan
+Write-Host "   WinCUA v7.0 FlashCore — 实时 Hybrid-RIL Windows 桌面 AI 内核" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 $SrcRoot   = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,7 +28,7 @@ $choice = Read-Host "输入数字 [1/2/3]"
 if ([string]::IsNullOrWhiteSpace($choice)) { $choice = "3" }
 
 # 3. Copy clean plugin files
-Write-Host "`n正在复制 WinCUA v6.0.0 OmniStream 文件到: $TargetDir" -ForegroundColor Cyan
+Write-Host "`n正在复制 WinCUA v7.0.0 FlashCore 文件到: $TargetDir" -ForegroundColor Cyan
 Get-Process WinCuaDriver -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 250
 New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
@@ -68,7 +68,7 @@ if ((Test-Path $driverExe9) -and ($runtimes -match "Microsoft\.WindowsDesktop\.A
     elseif ($sdks -match "(?m)^6\.") { $targetTfm = "net6.0-windows" }
 
     if ($targetTfm) {
-        Write-Host "[INFO] 正在使用本机 .NET SDK ($targetTfm) 编译 WinCuaDriver v6.0..." -ForegroundColor Yellow
+        Write-Host "[INFO] 正在使用本机 .NET SDK ($targetTfm) 编译 WinCuaDriver v7.0..." -ForegroundColor Yellow
         $csproj = Join-Path $driverDir "WinCuaDriver.csproj"
         $xml = Get-Content $csproj -Raw -Encoding UTF8
         $xml = $xml -replace "<TargetFramework>net\d+\.0-windows</TargetFramework>", "<TargetFramework>$targetTfm</TargetFramework>"
@@ -84,7 +84,7 @@ if ((Test-Path $driverExe9) -and ($runtimes -match "Microsoft\.WindowsDesktop\.A
             if (Test-Path $dstOut) { Remove-Item $dstOut -Recurse -Force }
             Copy-Item $srcOut $dstOut -Recurse -Force
         }
-        Write-Host "[OK] WinCuaDriver v6.0 编译完成。" -ForegroundColor Green
+        Write-Host "[OK] WinCuaDriver v7.0 编译完成。" -ForegroundColor Green
         $needBuild = $false
     }
 }
@@ -116,12 +116,12 @@ if ($choice -eq "2" -or $choice -eq "3") {
 }
 
 # 6. Smoke test shared WinCuaDaemon_v2 via wincua CLI
-Write-Host "`n正在执行 v6.0 OmniStream 共享总线、UIA 3.0、WGC GPU、内存 WinRT OCR 与全实时内核自检..." -ForegroundColor Cyan
+Write-Host "`n正在执行 v7.0 FlashCore 共享总线、Hybrid-RIL、Multi-Tile Delta、UIA 3.0、WGC GPU 与内存 OCR 自检..." -ForegroundColor Cyan
 & $nodeExe (Join-Path $TargetDir "bin\wincua.mjs") doctor
 if ($LASTEXITCODE -eq 0) {
-    Write-Host "`n🎉 WinCUA v5.0 安装与自检全部通过！" -ForegroundColor Green
-    Write-Host "  • 默认开启：⚡ 终极模式 + WGC+D3D11 零遮挡 + 因果闭环自愈 + Shadow UI 图 + 0-Token 语义蓝图 + WGC 12 FPS 原生 PiP" -ForegroundColor White
-    Write-Host "  • 新开终端可直接运行: wincua doctor / wincua pip <hwnd> / wincua oracle / wincua recipe list / wincua studio" -ForegroundColor White
+    Write-Host "`n🎉 WinCUA v7.0 FlashCore 安装与自检全部通过！" -ForegroundColor Green
+    Write-Host "  • 默认开启：Hybrid-RIL 紧凑动作 + 流式逐字执行 + Multi-Tile Delta Atlas + 2D 流水线预采 + AoT 上下文压缩 + TemporalGuard 防抖" -ForegroundColor White
+    Write-Host "  • 新开终端可直接运行: wincua doctor / wincua ril <hwnd> \"«a!导出»\" / wincua delta <hwnd> / wincua live \"<目标>\" / wincua studio" -ForegroundColor White
     Write-Host "  • 如需穿透操控管理员权限版 Revit/AutoCAD/安装器，可运行:" -ForegroundColor Yellow
     Write-Host "    powershell -ExecutionPolicy Bypass -File `"$TargetDir\scripts\Enable-AdminDaemon.ps1`"" -ForegroundColor Cyan
 }

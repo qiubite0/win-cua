@@ -9,8 +9,11 @@
         "cua_get_api_reference": {
           "eager": false
         },
+        "cua_run_ril": {
+          "eager": false
+        },
         "cua_run_code": {
-          "eager": true
+          "eager": false
         },
         "cua_run_steps": {
           "eager": false

@@ -1,12 +1,12 @@
 {
   "name": "win-cua",
-  "displayName": "WinCUA v6.0 OmniStream (Unrestricted Real-Time OS Kernel)",
-  "version": "6.0.0",
-  "description": "WinCUA v6.0 OmniStream Unrestricted OS-Native Real-Time Windows Desktop Kernel: Always-Warm <1ms StreamEngine + WebSocket/SSE Delta Stream, Native 16kHz PCM Audio VAD + Gemini Live Pilot, Zero-Disk RAM WinRT OCR + clickText, Continuous Gestures (drag/dragPath/hover/holdKey/zoom), Zero-Dep CDP Browser/WebView2 DOM Bridge, HyperExecutor >1000 clicks/min Burst + Multi-Window Parallel, UIA-Locked CoachOverlay, Double-Esc Atomic Abort + SteerMailbox, Shadow UI Graph, RouteOracle, 0-Token Recipes, 12FPS PiP, Ghost Mode, COM & Unrestricted 8 App Adapters (0 npm/NuGet deps).",
+  "displayName": "WinCUA v7.0 FlashCore (Real-Time Hybrid-RIL OS Kernel)",
+  "version": "7.0.0",
+  "description": "WinCUA v7.0 FlashCore Real-Time Windows OS Kernel: Hybrid RIL (4-9 tok/action fusing pixels, SoM #id, UIA3 semantics & 35ms RAM OCR), Token-by-Token SSE Streaming Actions (Gemini + OpenAI-compatible), 8-Connected Multi-Tile Delta Atlas (45% auto-full fallback), 2D Pipelined Speculative Prefetch (<1ms hot consume), Ahead-of-Time Context Compaction, Behavior TemporalGuard + OS-Lag Dedup, plus full v6.0 OmniStream (Always-Warm StreamEngine, Audio VAD, CDP DOM Bridge, HyperExecutor Burst/Parallel, CoachOverlay, Double-Esc Atomic Abort, Shadow UI Graph, RouteOracle, 0-Token Recipes, PiP, Ghost Mode, COM & 8 App Adapters — 0 npm/NuGet deps).",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Run cua.desktopDigest() and open WGC PiP preview or Live Studio",
-    "Use win.act({ role, name, verifyEffect: true, selfHeal: true, returnDiff: true }) for single-RPC closed-loop control",
-    "Distill a recurring Revit / CAD / Excel / WeChat workflow into a 0-Token self-healing recipe via cua.recipe"
+    "Run cua_run_ril for ultra-compact 4-9 token desktop actions («a!Export» «k!Ctrl+S»)",
+    "Use win.deltaTiles({ mode: 'atlas', attach: true }) for multi-region disjoint visual diffing",
+    "Launch cua.live.run(goal, { provider: 'openai'|'gemini', format: 'ril', streaming: true }) for FlashCore SSE streaming pilot"
   ]
 }

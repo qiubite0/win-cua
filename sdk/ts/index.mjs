@@ -203,4 +203,12 @@ export class WinCuaClient {
   steerPush(kind = "redirect", text = null, opts = {}) { return this.call("steer_push", { kind, text, ...opts }); }
   watchFile(directory, opts = {}) { return this.call("watch_file", { directory, ...opts }); }
   drag(hwnd, x1, y1, x2, y2, opts = {}) { return this.call("drag", { hwnd, x1, y1, x2, y2, ...opts }); }
+  rilExec(hwnd, ril, opts = {}) { return this.call("ril_exec", { hwnd, ril, ...opts }, 120000); }
+  rilStreamOpen(hwnd, opts = {}) { return this.call("ril_stream_open", { hwnd, ...opts }); }
+  rilStreamPush(sessionId, chunk, flush = false) { return this.call("ril_stream_push", { sessionId, chunk, flush }); }
+  rilStreamClose(sessionId) { return this.call("ril_stream_close", { sessionId }); }
+  tileDelta(hwnd, opts = {}) { return this.call("tile_delta", { hwnd, ...opts }); }
+  pipelinePrefetch(hwnd, opts = {}) { return this.call("pipeline_prefetch", { hwnd, ...opts }); }
+  pipelineNextFrame(hwnd, opts = {}) { return this.call("pipeline_next_frame", { hwnd, ...opts }); }
+  temporalState(hwnd) { return this.call("temporal_state", { hwnd }); }
 }

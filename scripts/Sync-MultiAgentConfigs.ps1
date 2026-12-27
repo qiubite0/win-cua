@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  安全备份并同步接入 WinCUA v5.0 到本机全部多 Agent 生态（Claude Code、Codex、Cursor 模板 + 全局 wincua CLI PATH）。
+  安全备份并同步接入 WinCUA v7.0 FlashCore 到本机全部多 Agent 生态（Antigravity、Claude Code、Codex、.agents、Cursor 模板 + 全局 wincua CLI PATH）。
 #>
 $ErrorActionPreference = 'Stop'
 
@@ -8,6 +8,7 @@ $pluginRoot = Split-Path -Parent $PSScriptRoot
 $mcpScript  = (Join-Path $pluginRoot 'server\mcp-server.mjs').Replace('\', '/')
 $binDir     = Join-Path $pluginRoot 'bin'
 $stateDir   = Join-Path $pluginRoot 'state'
+$skillSrc   = Join-Path $pluginRoot 'skills\win-cua\SKILL.md'
 $stamp      = Get-Date -Format 'yyyyMMdd-HHmmss'
 
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
@@ -24,7 +25,7 @@ if (-not ($parts | Where-Object { $_.TrimEnd('\') -ieq $binDir.TrimEnd('\') })) 
     Write-Host "[PATH] $binDir 已在用户 PATH 中" -ForegroundColor Cyan
 }
 
-# 2. Sync Claude Code (~/.claude.json) with backup
+# 2. Sync Claude Code (~/.claude.json + ~/.claude/skills/win-cua/SKILL.md) with backup
 $claudePath = Join-Path $env:USERPROFILE '.claude.json'
 if (Test-Path -LiteralPath $claudePath) {
     Copy-Item -LiteralPath $claudePath -Destination "$claudePath.bak.$stamp" -Force
@@ -44,12 +45,19 @@ if (Test-Path -LiteralPath $claudePath) {
         $json.mcpServers | Add-Member -NotePropertyName 'win-cua' -NotePropertyValue $entry
     }
     [IO.File]::WriteAllText($claudePath, ($json | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
-    Write-Host "[Claude Code] 已备份并同步接入 win-cua MCP -> $claudePath" -ForegroundColor Green
+    Write-Host "[Claude Code] 已备份并同步接入 win-cua v7.0 MCP -> $claudePath" -ForegroundColor Green
 } else {
     Write-Host "[Claude Code] 未检测到 $claudePath，跳过" -ForegroundColor Yellow
 }
 
-# 3. Sync Codex (~/.codex/config.toml) with backup (idempotent section update)
+$claudeSkillsDir = Join-Path $env:USERPROFILE '.claude\skills\win-cua'
+if ((Test-Path -LiteralPath $skillSrc) -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.claude'))) {
+    New-Item -ItemType Directory -Force -Path $claudeSkillsDir | Out-Null
+    Copy-Item -LiteralPath $skillSrc -Destination (Join-Path $claudeSkillsDir 'SKILL.md') -Force
+    Write-Host "[Claude Code Skill] 已同步 v7.0 SKILL.md -> $claudeSkillsDir" -ForegroundColor Green
+}
+
+# 3. Sync Codex (~/.codex/config.toml + ~/.codex/skills/win-cua/SKILL.md) with backup
 $codexPath = Join-Path $env:USERPROFILE '.codex\config.toml'
 if (Test-Path -LiteralPath $codexPath) {
     Copy-Item -LiteralPath $codexPath -Destination "$codexPath.bak.$stamp" -Force
@@ -69,12 +77,28 @@ WINCUA_AGENT_ID = "codex"
         $raw = $raw.TrimEnd() + "`r`n" + $block + "`r`n"
     }
     [IO.File]::WriteAllText($codexPath, $raw, [Text.UTF8Encoding]::new($false))
-    Write-Host "[Codex] 已备份并同步接入 win-cua MCP -> $codexPath" -ForegroundColor Green
+    Write-Host "[Codex] 已备份并同步接入 win-cua v7.0 MCP -> $codexPath" -ForegroundColor Green
 } else {
     Write-Host "[Codex] 未检测到 $codexPath，跳过" -ForegroundColor Yellow
 }
 
-# 4. Generate ready-to-drop Cursor / Windsurf snippet
+$codexSkillsDir = Join-Path $env:USERPROFILE '.codex\skills\win-cua'
+if ((Test-Path -LiteralPath $skillSrc) -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.codex'))) {
+    New-Item -ItemType Directory -Force -Path $codexSkillsDir | Out-Null
+    Copy-Item -LiteralPath $skillSrc -Destination (Join-Path $codexSkillsDir 'SKILL.md') -Force
+    Write-Host "[Codex Skill] 已同步 v7.0 SKILL.md -> $codexSkillsDir" -ForegroundColor Green
+}
+
+# 4. Sync shared ~/.agents/skills/win-cua/SKILL.md if ~/.agents exists
+$agentsRoot = Join-Path $env:USERPROFILE '.agents'
+if ((Test-Path -LiteralPath $skillSrc) -and (Test-Path -LiteralPath $agentsRoot)) {
+    $agentsSkillDir = Join-Path $agentsRoot 'skills\win-cua'
+    New-Item -ItemType Directory -Force -Path $agentsSkillDir | Out-Null
+    Copy-Item -LiteralPath $skillSrc -Destination (Join-Path $agentsSkillDir 'SKILL.md') -Force
+    Write-Host "[Shared .agents Skill] 已同步 v7.0 SKILL.md -> $agentsSkillDir" -ForegroundColor Green
+}
+
+# 5. Generate ready-to-drop Cursor / Windsurf snippet
 $cursorSnippet = @{
     mcpServers = @{
         'win-cua' = @{

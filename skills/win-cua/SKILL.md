@@ -1,28 +1,21 @@
 ---
 name: win-cua
-description: WinCUA v6.0 OmniStream Unrestricted OS-Native Real-Time Windows Desktop Kernel — Always-Warm <1ms StreamEngine + WebSocket/SSE Delta Stream, Native 16kHz PCM Audio VAD + Gemini Live Pilot, Zero-Disk RAM WinRT OCR (~35ms) + clickText + act Tier-4 grounding, Continuous Gestures (drag/dragPath/hover/holdKey/zoom), Zero-Dep CDP Browser/WebView2 DOM Bridge, HyperExecutor >1000 clicks/min Burst + Multi-Window Parallel, UIA-Locked CoachOverlay, Double-Esc Atomic Abort + SteerMailbox, Shadow UI Graph, RouteOracle, 0-Token Recipes, 12FPS PiP, Ghost Mode, COM & Unrestricted 8 App Adapters (0 npm/NuGet deps).
+description: WinCUA v7.0 FlashCore Real-Time Hybrid-RIL Windows Desktop Kernel — Hybrid RIL (4-9 tok/action fusing pixels, SoM #id, UIA3 semantics & 34ms RAM OCR, -88.5% tokens), Token-by-Token SSE Streaming Actions (3ms TTFA, Gemini + OpenAI-compatible), 8-Connected Multi-Tile Delta Atlas (10.7% vs 93.6% single-ROI, >45% auto-full, 0B static), 2D Pipelined Speculative Prefetch (0.005ms hot consume), AoT Context Compaction (0.03ms zero-stall swap), TemporalGuard OS-lag dedup, plus full v6.0 OmniStream (Always-Warm StreamEngine, Audio VAD, CDP DOM Bridge, HyperExecutor Burst/Parallel, CoachOverlay, Double-Esc Atomic Abort, Shadow UI Graph, RouteOracle, 0-Token Recipes, PiP, Ghost Mode, COM & Unrestricted 8 App Adapters — 0 npm/NuGet deps).
 ---
 
-# WinCUA v6.0 OmniStream — 零限制实时全感官 Windows 桌面内核
+# WinCUA v7.0 FlashCore — 实时 Hybrid-RIL Windows 桌面内核
 
-## 核心铁律（零人工限制 · 默认极速直通）
-1. **实时变化流 + 音视频全双工领航 (`cua.stream` / `cua.audio` / `cua.live`)**：
-   - `cua.stream.start(hwnd, { fps: 15 })` 开启 WGC/RAM 零拷贝热环缓冲（`<1ms` 读热帧、5s 空闲自动休眠 0% CPU），Daemon HTTP 提供 `/stream/events`（SSE 变化帧）、`/stream/latest.jpg` 与全双工 WebSocket `/live`；
-   - `cua.audio.start()` 启动原生 `winmm.dll` 16kHz PCM + RMS VAD 麦克风流；`cua.live.run(goal, { hwnd, voice })` / `wincua live "<目标>"` 开箱即用实现 Windows 原生 Skydive 音视频+语义实时领航，静态画面 0 帧不烧额度。
-2. **驱动内置零落盘 WinRT 内存 OCR (`win.ocr` / `win.clickText` / `win.waitText`) + `act` Tier-4 兜底**：
-   - 彻底告别外部 PowerShell 读盘 OCR：直接吃内存 BGRA 帧 **~32–45ms** 识别中英文与精确词框；
-   - `win.act({ op: "click", name: "..." })` 在零 UIA 节点软件（微信 4.0 Qt、AutoCAD、广联达、Canvas、RDP）上自动降级走 Tier-4 内存 OCR 文字定位。
-3. **HyperExecutor 零 Sleep 突发管道 + 4 档独立调速 + 多窗并行**：
-   - `cua.setSpeed("demo" | "normal" | "fast" | "hyper")` 独立调节光标速度与事件驱动早返；
-   - `cua.burst(actions, { hwnd, speed: "hyper" })` 驱动内零 IPC 往返连发（实测 20 次真实按钮点击 **0.68ms**）；
-   - `cua.parallel([{ hwnd: h1, actions: [...] }, { hwnd: h2, actions: [...] }])` 多窗并发后台操控（零鼠标抢占）。
-4. **完整物理连续手势 + 浏览器/Electron/WebView2 零截屏 CDP 直连**：
-   - 补齐 `win.hover`、`win.drag`、`win.dragPath`、`win.mouseDown/Up`、`cua.keyDown/Up`、`cua.holdKey`、`win.zoom`；
-   - `cua.cdp.discover()` / `cua.cdp.launch()` / `cua.cdp.attach()` 零 npm 依赖原生 WebSocket `<5ms` 直接操控 Chrome/Edge/Electron/WebView2 DOM。
-5. **UIA 语义锁定可交互屏幕教学层 (`win.coach` / `cua.coach`) + SoM/网格视觉标注**：
-   - `win.coach([{ role, name, shape: "circle"|"box"|"arrow"|"spotlight", label, stepBadge, accentColor, bgColor, textColor }])` 穿透绘制、防截屏污染（`WDA_EXCLUDEFROMCAPTURE`）、30Hz 跟随窗口移动不飘移，配合 `win.coachWaitClick` 实现交互式分步教学；
-   - `win.screenshot({ annotateMode: "som"|"grid"|"hybrid", roiDiff: true, ephemeral: true })` 支持 UIA+OCR 融合标号、脏区裁剪与零落盘内存直出。
-6. **双按 `Esc`（<800ms）原子零漏发急停 + 实时纠偏 `cua.steer` + OS 文件/剪贴板事件反应堆 `cua.os`**：
-   - 默认全放开无人工限制（`DangerGuard=false`、`Focus/Keyboard/Pointer` 全通、微信直发零确认）；
-   - 任务中随时 `cua.steer.push("redirect"|"pause"|"resume"|"skip"|"speed"|"abort", ...)` 实时改口，或双按 `Esc` 原子中止（0 在途动作漏发）；
-   - `cua.os.watchFile` / `waitFile` / `watchClipboard` 在文件落地或剪贴板变化瞬间毫秒级唤醒。
+## 核心铁律（v7.0 FlashCore 实时加速 + 零人工限制直通）
+1. **Hybrid RIL 紧凑动作语言 (`cua_run_ril` / `win.ril` / `wincua ril`)**：
+   - 简单连续操控首选 `cua_run_ril` 或 `win.ril('«a!导出» «c!#14» «t+!#5,"hello"» «o!确定» «k!Ctrl+S»')`（4–9 tok/步，比 JSON 节省 **88.5%** 输出 Token，同时融合像素坐标、SoM 标号 `#id`、UIA 语义与 34ms 内存 OCR，ASCII `<<...>>` 同等兼容）；
+   - SoM `#id` 已绑定 `ObservationId + TargetHandle + NativeHwnd + AutomationId` 稳定重映射，跨树重建零漂移。
+2. **字符级流式动作执行 (`cua.rilStream` / `cua.live.run`)**：
+   - `cua.live.run(goal, { hwnd, provider: "gemini"|"openai", format: "ril", deltaMode: "atlas", streaming: true })` 基于双 SSE 流边吐字边下发驱动实时敲字（首动 TTFA **3 ms**），原生兼容 Gemini 与本地 vLLM/SGLang（Qwen/DeepSeek），且驱动已升级 `PostMessageW + EM_SETSEL` 彻底根治后台中文乱码与光标倒插。
+3. **8-邻域多块脏区图集 (`win.deltaTiles` / `cua.tileDelta`) + 2D 流水线热预取 (`win.pipelineNextFrame`)**：
+   - 离散多区域画面变化走 `win.deltaTiles({ mode: "atlas", attach: true })`（最多 4 簇合成单图带坐标条，对角变化 10.7% vs 单 ROI 93.6%，`>45%` 自动熔断回退整图，静态 `0 B`）；
+   - RIL / Burst 落地后自动触发后台预取，`pipeline_next_frame` `<1ms`（实测 `0.005 ms`）热槽秒取下一帧。
+4. **提前上下文压缩 (AoT Compaction) + 超高速时间轴防抖 (`win.temporalState`)**：
+   - `live-pilot` 空闲窗口异步折叠旧帧并保持固定 System Prefix（`maxSwap = 0.03 ms`）；
+   - 每帧附带 `[t+...ms | last=... | uiΔ=... | settling=...]` 时间头，开启 `dedupWindowMs` 防止高速代理在 OS 动画未完成时重复误点。
+5. **完整保留 v6.0 + v5.0 工业底座**：
+   - `win.ocr` / `win.clickText`（34ms 零落盘内存 WinRT OCR）、`cua.burst(..., { speed: "hyper" })`（20 击 2.89ms）、`cua.parallel`（双窗并发 2ms）、`cua.cdp.*`（`<5ms` Edge/Chrome/Electron/WebView2 DOM）、`win.coach`（30Hz UIA 语义锁定画圈教学）、`cua.stream` + `cua.audio`、`cua.os` 文件/剪贴板反应堆、`cua.recipe` 0-Token 复跑、`cua.pip` 12FPS 隐身监看、`cua.steer` 中途改口与物理双按 `Esc` 原子急停（流式 0 字符漏发）。

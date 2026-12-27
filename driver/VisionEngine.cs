@@ -384,6 +384,476 @@ namespace WinCuaDriver
             return (true, diffRatio, changedCells, roi, Math.Round(areaRatio, 4));
         }
 
+        public sealed class DirtyTileInfo
+        {
+            public int Index { get; init; }
+            public Rectangle PixelRect { get; init; }
+            public int NormX { get; init; }
+            public int NormY { get; init; }
+            public int NormW { get; init; }
+            public int NormH { get; init; }
+            public int ChangedCells { get; init; }
+        }
+
+        public sealed class MultiTileClusterResult
+        {
+            public bool Changed { get; init; }
+            public double DiffRatio { get; init; }
+            public int ChangedCells { get; init; }
+            public List<DirtyTileInfo> Tiles { get; init; } = new();
+            public double TileAreaRatio { get; init; }
+            public double SingleRoiAreaRatio { get; init; }
+            public Rectangle SingleRoiRect { get; init; }
+        }
+
+        public sealed class MultiTileDeltaPayload
+        {
+            public string Kind { get; init; } = "full"; // "unchanged" | "full" | "atlas" | "tiles"
+            public int WindowWidth { get; init; }
+            public int WindowHeight { get; init; }
+            public int OutputWidth { get; init; }
+            public int OutputHeight { get; init; }
+            public double DiffRatio { get; init; }
+            public int ChangedCells { get; init; }
+            public double TileAreaRatio { get; init; }
+            public double SingleRoiAreaRatio { get; init; }
+            public double PixelReductionPct { get; init; }
+            public double ExtraSavingsOverSingleRoiPct { get; init; }
+            public int TotalBytes { get; init; }
+            public string? AtlasBase64 { get; init; }
+            public List<object> Tiles { get; init; } = new();
+        }
+
+        /// <summary>
+        /// WinCUA v7.0 FlashCore 8-connected multi-tile dirty region clustering over the 32x32 chroma grid.
+        /// Eliminates the single-bounding-box degeneration when 2+ disjoint screen areas change simultaneously
+        /// (e.g. top-left menu + bottom-right status/button).
+        /// </summary>
+        public static MultiTileClusterResult ComputeDirtyTileClusters(
+            byte[] beforeGrid32,
+            GpuFrame afterFrame,
+            int padPx = 20,
+            int minLumaDelta = 14,
+            int maxClusters = 4)
+        {
+            const int side = 32;
+            const int total = side * side;
+            const int expectedBytes = total * 3;
+            if (afterFrame.Width <= 0 || afterFrame.Height <= 0)
+                return new MultiTileClusterResult { Changed = false };
+
+            var afterGrid = ComputeLumaGrid32(afterFrame);
+            if (beforeGrid32.Length != expectedBytes || afterGrid.Length != expectedBytes)
+            {
+                var fullRect = new Rectangle(0, 0, afterFrame.Width, afterFrame.Height);
+                return new MultiTileClusterResult
+                {
+                    Changed = true,
+                    DiffRatio = 1.0,
+                    ChangedCells = total,
+                    TileAreaRatio = 1.0,
+                    SingleRoiAreaRatio = 1.0,
+                    SingleRoiRect = fullRect,
+                    Tiles = new List<DirtyTileInfo>
+                    {
+                        new DirtyTileInfo { Index = 1, PixelRect = fullRect, NormX = 0, NormY = 0, NormW = 1000, NormH = 1000, ChangedCells = total }
+                    }
+                };
+            }
+
+            var dirtyMask = new bool[side, side];
+            int changed = 0;
+            double diffSum = 0;
+            int minC = side, minR = side, maxC = -1, maxR = -1;
+
+            for (int r = 0; r < side; r++)
+            {
+                int rowOff = r * side * 3;
+                for (int c = 0; c < side; c++)
+                {
+                    int i = rowOff + c * 3;
+                    int db = Math.Abs(beforeGrid32[i] - afterGrid[i]);
+                    int dg = Math.Abs(beforeGrid32[i + 1] - afterGrid[i + 1]);
+                    int dr = Math.Abs(beforeGrid32[i + 2] - afterGrid[i + 2]);
+                    int maxCh = Math.Max(dr, Math.Max(dg, db));
+                    diffSum += maxCh / 255.0;
+                    if (maxCh >= minLumaDelta)
+                    {
+                        dirtyMask[r, c] = true;
+                        changed++;
+                        if (c < minC) minC = c;
+                        if (c > maxC) maxC = c;
+                        if (r < minR) minR = r;
+                        if (r > maxR) maxR = r;
+                    }
+                }
+            }
+
+            double diffRatio = Math.Round(diffSum / total, 5);
+            if (changed == 0)
+            {
+                return new MultiTileClusterResult
+                {
+                    Changed = false,
+                    DiffRatio = diffRatio,
+                    ChangedCells = 0,
+                    TileAreaRatio = 0.0,
+                    SingleRoiAreaRatio = 0.0,
+                    SingleRoiRect = Rectangle.Empty
+                };
+            }
+
+            // Single-ROI bounding box for comparison
+            Rectangle GridToPixelRect(int c0, int r0, int c1, int r1)
+            {
+                int x0 = Math.Clamp((int)Math.Floor(c0 * afterFrame.Width / (double)side) - padPx, 0, Math.Max(0, afterFrame.Width - 1));
+                int y0 = Math.Clamp((int)Math.Floor(r0 * afterFrame.Height / (double)side) - padPx, 0, Math.Max(0, afterFrame.Height - 1));
+                int x1 = Math.Clamp((int)Math.Ceiling((c1 + 1) * afterFrame.Width / (double)side) + padPx, x0 + 1, afterFrame.Width);
+                int y1 = Math.Clamp((int)Math.Ceiling((r1 + 1) * afterFrame.Height / (double)side) + padPx, y0 + 1, afterFrame.Height);
+                return new Rectangle(x0, y0, x1 - x0, y1 - y0);
+            }
+
+            var singleRoi = GridToPixelRect(minC, minR, maxC, maxR);
+            long winArea = Math.Max(1L, (long)afterFrame.Width * afterFrame.Height);
+            double singleAreaRatio = Math.Round((singleRoi.Width * (long)singleRoi.Height) / (double)winArea, 4);
+
+            // 8-connected component BFS in 32x32 grid
+            var visited = new bool[side, side];
+            var rawRects = new List<(Rectangle rect, int cells)>();
+            var queue = new Queue<(int r, int c)>();
+
+            for (int r = 0; r < side; r++)
+            {
+                for (int c = 0; c < side; c++)
+                {
+                    if (!dirtyMask[r, c] || visited[r, c]) continue;
+                    visited[r, c] = true;
+                    queue.Enqueue((r, c));
+                    int cc0 = c, cc1 = c, rr0 = r, rr1 = r, cnt = 0;
+                    while (queue.Count > 0)
+                    {
+                        var (cr, cc) = queue.Dequeue();
+                        cnt++;
+                        if (cc < cc0) cc0 = cc;
+                        if (cc > cc1) cc1 = cc;
+                        if (cr < rr0) rr0 = cr;
+                        if (cr > rr1) rr1 = cr;
+                        for (int dr = -1; dr <= 1; dr++)
+                        {
+                            for (int dc = -1; dc <= 1; dc++)
+                            {
+                                if (dr == 0 && dc == 0) continue;
+                                int nr = cr + dr, nc = cc + dc;
+                                if (nr >= 0 && nr < side && nc >= 0 && nc < side && dirtyMask[nr, nc] && !visited[nr, nc])
+                                {
+                                    visited[nr, nc] = true;
+                                    queue.Enqueue((nr, nc));
+                                }
+                            }
+                        }
+                    }
+                    rawRects.Add((GridToPixelRect(cc0, rr0, cc1, rr1), cnt));
+                }
+            }
+
+            // Merge overlapping or near-adjacent rectangles (gap <= 16px)
+            bool mergedAny = true;
+            while (mergedAny)
+            {
+                mergedAny = false;
+                for (int i = 0; i < rawRects.Count && !mergedAny; i++)
+                {
+                    var expanded = Rectangle.Inflate(rawRects[i].rect, 16, 16);
+                    for (int j = i + 1; j < rawRects.Count; j++)
+                    {
+                        if (expanded.IntersectsWith(rawRects[j].rect))
+                        {
+                            var u = Rectangle.Union(rawRects[i].rect, rawRects[j].rect);
+                            rawRects[i] = (u, rawRects[i].cells + rawRects[j].cells);
+                            rawRects.RemoveAt(j);
+                            mergedAny = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Reduce to <= maxClusters by greedily merging the pair with minimum area growth
+            int limit = Math.Clamp(maxClusters, 1, 8);
+            while (rawRects.Count > limit)
+            {
+                int bestI = 0, bestJ = 1;
+                long bestWaste = long.MaxValue;
+                for (int i = 0; i < rawRects.Count; i++)
+                {
+                    for (int j = i + 1; j < rawRects.Count; j++)
+                    {
+                        var u = Rectangle.Union(rawRects[i].rect, rawRects[j].rect);
+                        long unionArea = (long)u.Width * u.Height;
+                        long sumArea = (long)rawRects[i].rect.Width * rawRects[i].rect.Height + (long)rawRects[j].rect.Width * rawRects[j].rect.Height;
+                        long waste = unionArea - sumArea;
+                        if (waste < bestWaste)
+                        {
+                            bestWaste = waste;
+                            bestI = i;
+                            bestJ = j;
+                        }
+                    }
+                }
+                var merged = Rectangle.Union(rawRects[bestI].rect, rawRects[bestJ].rect);
+                rawRects[bestI] = (merged, rawRects[bestI].cells + rawRects[bestJ].cells);
+                rawRects.RemoveAt(bestJ);
+            }
+
+            // Stable reading order: top-to-bottom, left-to-right
+            rawRects = rawRects.OrderBy(t => t.rect.Y).ThenBy(t => t.rect.X).ToList();
+
+            var tiles = new List<DirtyTileInfo>(rawRects.Count);
+            long tileAreaSum = 0;
+            for (int i = 0; i < rawRects.Count; i++)
+            {
+                var r = Rectangle.Intersect(new Rectangle(0, 0, afterFrame.Width, afterFrame.Height), rawRects[i].rect);
+                if (r.Width < 8 || r.Height < 8) continue;
+                tileAreaSum += (long)r.Width * r.Height;
+                tiles.Add(new DirtyTileInfo
+                {
+                    Index = tiles.Count + 1,
+                    PixelRect = r,
+                    NormX = (int)Math.Round(r.X * 1000.0 / afterFrame.Width),
+                    NormY = (int)Math.Round(r.Y * 1000.0 / afterFrame.Height),
+                    NormW = Math.Max(1, (int)Math.Round(r.Width * 1000.0 / afterFrame.Width)),
+                    NormH = Math.Max(1, (int)Math.Round(r.Height * 1000.0 / afterFrame.Height)),
+                    ChangedCells = rawRects[i].cells
+                });
+            }
+
+            double tileAreaRatio = Math.Round(Math.Min(1.0, tileAreaSum / (double)winArea), 4);
+            return new MultiTileClusterResult
+            {
+                Changed = tiles.Count > 0,
+                DiffRatio = diffRatio,
+                ChangedCells = changed,
+                Tiles = tiles,
+                TileAreaRatio = tileAreaRatio,
+                SingleRoiAreaRatio = singleAreaRatio,
+                SingleRoiRect = singleRoi
+            };
+        }
+
+        /// <summary>
+        /// Encodes a GPU BGRA frame into either a compact Multi-Tile Delta Atlas (single composite JPEG with
+        /// coordinate headers for single-image VLMs), a list of individual tile JPEGs, or an automatic full-frame
+        /// fallback when changed area exceeds fullFallbackRatio (default 45%).
+        /// </summary>
+        public static MultiTileDeltaPayload EncodeMultiTileDelta(
+            GpuFrame frame,
+            byte[]? beforeGrid32,
+            string mode = "atlas",
+            int maxWidth = 1024,
+            int quality = 72,
+            int padPx = 20,
+            int minLumaDelta = 14,
+            double fullFallbackRatio = 0.45,
+            int maxClusters = 4)
+        {
+            string m = string.IsNullOrWhiteSpace(mode) ? "atlas" : mode.Trim().ToLowerInvariant();
+            if (beforeGrid32 == null || m == "full")
+            {
+                byte[] fullBytes = StreamEngine.EncodeBgraToJpegBytes(frame, null, maxWidth, quality) ?? Array.Empty<byte>();
+                return new MultiTileDeltaPayload
+                {
+                    Kind = "full",
+                    WindowWidth = frame.Width,
+                    WindowHeight = frame.Height,
+                    OutputWidth = Math.Min(frame.Width, maxWidth > 0 ? maxWidth : frame.Width),
+                    OutputHeight = frame.Width > 0 && maxWidth > 0 && frame.Width > maxWidth
+                        ? Math.Max(1, (int)Math.Round(frame.Height * (maxWidth / (double)frame.Width)))
+                        : frame.Height,
+                    DiffRatio = 1.0,
+                    ChangedCells = 1024,
+                    TileAreaRatio = 1.0,
+                    SingleRoiAreaRatio = 1.0,
+                    PixelReductionPct = 0.0,
+                    ExtraSavingsOverSingleRoiPct = 0.0,
+                    TotalBytes = fullBytes.Length,
+                    AtlasBase64 = fullBytes.Length > 0 ? Convert.ToBase64String(fullBytes) : null
+                };
+            }
+
+            var cluster = ComputeDirtyTileClusters(beforeGrid32, frame, padPx, minLumaDelta, maxClusters);
+            if (!cluster.Changed || cluster.Tiles.Count == 0)
+            {
+                return new MultiTileDeltaPayload
+                {
+                    Kind = "unchanged",
+                    WindowWidth = frame.Width,
+                    WindowHeight = frame.Height,
+                    OutputWidth = 0,
+                    OutputHeight = 0,
+                    DiffRatio = cluster.DiffRatio,
+                    ChangedCells = 0,
+                    TileAreaRatio = 0.0,
+                    SingleRoiAreaRatio = 0.0,
+                    PixelReductionPct = 100.0,
+                    ExtraSavingsOverSingleRoiPct = 0.0,
+                    TotalBytes = 0
+                };
+            }
+
+            if (cluster.TileAreaRatio > Math.Clamp(fullFallbackRatio, 0.15, 0.95))
+            {
+                byte[] fullBytes = StreamEngine.EncodeBgraToJpegBytes(frame, null, maxWidth, quality) ?? Array.Empty<byte>();
+                return new MultiTileDeltaPayload
+                {
+                    Kind = "full",
+                    WindowWidth = frame.Width,
+                    WindowHeight = frame.Height,
+                    OutputWidth = Math.Min(frame.Width, maxWidth > 0 ? maxWidth : frame.Width),
+                    OutputHeight = frame.Width > 0 && maxWidth > 0 && frame.Width > maxWidth
+                        ? Math.Max(1, (int)Math.Round(frame.Height * (maxWidth / (double)frame.Width)))
+                        : frame.Height,
+                    DiffRatio = cluster.DiffRatio,
+                    ChangedCells = cluster.ChangedCells,
+                    TileAreaRatio = cluster.TileAreaRatio,
+                    SingleRoiAreaRatio = cluster.SingleRoiAreaRatio,
+                    PixelReductionPct = 0.0,
+                    ExtraSavingsOverSingleRoiPct = 0.0,
+                    TotalBytes = fullBytes.Length,
+                    AtlasBase64 = fullBytes.Length > 0 ? Convert.ToBase64String(fullBytes) : null
+                };
+            }
+
+            double extraVsSingle = cluster.SingleRoiAreaRatio > 0.0001
+                ? Math.Round(Math.Max(0.0, (1.0 - cluster.TileAreaRatio / cluster.SingleRoiAreaRatio) * 100.0), 1)
+                : 0.0;
+
+            if (m == "tiles")
+            {
+                var tileList = new List<object>(cluster.Tiles.Count);
+                int totalBytes = 0;
+                foreach (var t in cluster.Tiles)
+                {
+                    byte[] tb = StreamEngine.EncodeBgraToJpegBytes(frame, t.PixelRect, maxWidth, quality) ?? Array.Empty<byte>();
+                    totalBytes += tb.Length;
+                    tileList.Add(new
+                    {
+                        index = t.Index,
+                        x = t.PixelRect.X,
+                        y = t.PixelRect.Y,
+                        width = t.PixelRect.Width,
+                        height = t.PixelRect.Height,
+                        norm = new { x = t.NormX, y = t.NormY, w = t.NormW, h = t.NormH },
+                        changedCells = t.ChangedCells,
+                        bytes = tb.Length,
+                        base64 = tb.Length > 0 ? Convert.ToBase64String(tb) : null
+                    });
+                }
+                return new MultiTileDeltaPayload
+                {
+                    Kind = "tiles",
+                    WindowWidth = frame.Width,
+                    WindowHeight = frame.Height,
+                    DiffRatio = cluster.DiffRatio,
+                    ChangedCells = cluster.ChangedCells,
+                    TileAreaRatio = cluster.TileAreaRatio,
+                    SingleRoiAreaRatio = cluster.SingleRoiAreaRatio,
+                    PixelReductionPct = Math.Round((1.0 - cluster.TileAreaRatio) * 100.0, 1),
+                    ExtraSavingsOverSingleRoiPct = extraVsSingle,
+                    TotalBytes = totalBytes,
+                    Tiles = tileList
+                };
+            }
+
+            // Default: compact single-image Delta Atlas (packs K disjoint tiles with [T#:x,y,w,h] coordinate headers)
+            const int headerH = 18;
+            const int gap = 6;
+            int maxRowW = Math.Clamp(maxWidth > 0 ? maxWidth : 1024, 320, 2048);
+
+            using var srcBmp = new Bitmap(frame.Width, frame.Height, PixelFormat.Format32bppArgb);
+            var bd = srcBmp.LockBits(new Rectangle(0, 0, frame.Width, frame.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try { Marshal.Copy(frame.Bgra, 0, bd.Scan0, frame.Width * frame.Height * 4); }
+            finally { srcBmp.UnlockBits(bd); }
+
+            // Compute shelf layout
+            var placements = new List<(DirtyTileInfo tile, int dstX, int dstY, int drawW, int drawH)>(cluster.Tiles.Count);
+            int curX = gap, curY = gap, rowH = 0, atlasW = gap;
+            foreach (var t in cluster.Tiles)
+            {
+                int dw = t.PixelRect.Width;
+                int dh = t.PixelRect.Height;
+                if (dw > maxRowW - gap * 2)
+                {
+                    double sc = (maxRowW - gap * 2) / (double)dw;
+                    dw = maxRowW - gap * 2;
+                    dh = Math.Max(8, (int)Math.Round(dh * sc));
+                }
+                int boxH = dh + headerH;
+                if (curX > gap && curX + dw + gap > maxRowW)
+                {
+                    curX = gap;
+                    curY += rowH + gap;
+                    rowH = 0;
+                }
+                placements.Add((t, curX, curY, dw, dh));
+                curX += dw + gap;
+                if (curX > atlasW) atlasW = curX;
+                if (boxH > rowH) rowH = boxH;
+            }
+            int atlasH = Math.Max(24, curY + rowH + gap);
+
+            using var atlas = new Bitmap(Math.Max(24, atlasW), atlasH, PixelFormat.Format24bppRgb);
+            var tileMeta = new List<object>(placements.Count);
+            using (var g = Graphics.FromImage(atlas))
+            {
+                g.Clear(Color.FromArgb(15, 23, 42));
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+                using var hdrBg = new SolidBrush(Color.FromArgb(30, 41, 59));
+                using var hdrFg = new SolidBrush(Color.FromArgb(56, 189, 248));
+                using var borderPen = new Pen(Color.FromArgb(56, 189, 248), 1f);
+                using var font = new Font("Consolas", 8.5f, FontStyle.Bold);
+
+                foreach (var (t, dx, dy, dw, dh) in placements)
+                {
+                    g.FillRectangle(hdrBg, dx, dy, dw, headerH);
+                    string label = $"T{t.Index} [{t.NormX},{t.NormY},{t.NormW},{t.NormH}]";
+                    g.DrawString(label, font, hdrFg, dx + 3, dy + 2);
+                    g.DrawImage(srcBmp, new Rectangle(dx, dy + headerH, dw, dh), t.PixelRect, GraphicsUnit.Pixel);
+                    g.DrawRectangle(borderPen, dx, dy, dw - 1, dh + headerH - 1);
+
+                    tileMeta.Add(new
+                    {
+                        index = t.Index,
+                        x = t.PixelRect.X,
+                        y = t.PixelRect.Y,
+                        width = t.PixelRect.Width,
+                        height = t.PixelRect.Height,
+                        norm = new { x = t.NormX, y = t.NormY, w = t.NormW, h = t.NormH },
+                        atlasBox = new { x = dx, y = dy + headerH, width = dw, height = dh },
+                        changedCells = t.ChangedCells
+                    });
+                }
+            }
+
+            byte[] atlasBytes = GpuCaptureEngine.EncodeJpegBytes(atlas, quality);
+            return new MultiTileDeltaPayload
+            {
+                Kind = "atlas",
+                WindowWidth = frame.Width,
+                WindowHeight = frame.Height,
+                OutputWidth = atlas.Width,
+                OutputHeight = atlas.Height,
+                DiffRatio = cluster.DiffRatio,
+                ChangedCells = cluster.ChangedCells,
+                TileAreaRatio = cluster.TileAreaRatio,
+                SingleRoiAreaRatio = cluster.SingleRoiAreaRatio,
+                PixelReductionPct = Math.Round((1.0 - cluster.TileAreaRatio) * 100.0, 1),
+                ExtraSavingsOverSingleRoiPct = extraVsSingle,
+                TotalBytes = atlasBytes.Length,
+                AtlasBase64 = atlasBytes.Length > 0 ? Convert.ToBase64String(atlasBytes) : null,
+                Tiles = tileMeta
+            };
+        }
+
         public static object CompareFrames(string pathA, string pathB)
         {
             var gA = LoadThumbnail32(pathA);

@@ -87,4 +87,12 @@ export class WinCuaClient {
   steerPush(kind?: string, text?: string | null, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
   watchFile(directory: string, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
   drag(hwnd: number, x1: number, y1: number, x2: number, y2: number, opts?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  rilExec(hwnd: number, ril: string, opts?: { coordSpace?: "norm1000" | "pixel"; speed?: SpeedProfile; stopOnError?: boolean; dedupWindowMs?: number; prefetchAfter?: boolean }): Promise<Record<string, unknown>>;
+  rilStreamOpen(hwnd: number, opts?: { coordSpace?: "norm1000" | "pixel"; speed?: SpeedProfile; stopOnError?: boolean; dedupWindowMs?: number; prefetchAfter?: boolean }): Promise<Record<string, unknown>>;
+  rilStreamPush(sessionId: string, chunk: string, flush?: boolean): Promise<Record<string, unknown>>;
+  rilStreamClose(sessionId: string): Promise<Record<string, unknown>>;
+  tileDelta(hwnd: number, opts?: { mode?: "atlas" | "tiles" | "full"; maxWidth?: number; quality?: number; resetBaseline?: boolean; fullFallbackRatio?: number; maxClusters?: number }): Promise<Record<string, unknown>>;
+  pipelinePrefetch(hwnd: number, opts?: { deltaMode?: "atlas" | "tiles" | "full"; maxWidth?: number; quality?: number; waitChangeMs?: number }): Promise<Record<string, unknown>>;
+  pipelineNextFrame(hwnd: number, opts?: { deltaMode?: "atlas" | "tiles" | "full"; maxWidth?: number; quality?: number; maxAgeMs?: number; forceFull?: boolean; waitChangeMs?: number }): Promise<Record<string, unknown>>;
+  temporalState(hwnd: number): Promise<Record<string, unknown>>;
 }

@@ -71,6 +71,21 @@ namespace WinCuaDriver
         public DateTime CapturedAtUtc { get; set; }
     }
 
+    public sealed class SomMarkCacheItem
+    {
+        public int Mark { get; init; }
+        public string Source { get; init; } = "uia";
+        public int? NodeId { get; init; }
+        public string? TargetHandle { get; init; }
+        public string? ObservationId { get; init; }
+        public string? Role { get; init; }
+        public string? AutomationId { get; init; }
+        public long NativeHwnd { get; init; }
+        public string Label { get; init; } = string.Empty;
+        public int CenterX { get; init; }
+        public int CenterY { get; init; }
+    }
+
     public sealed class UiaEngine : IDisposable
     {
         private readonly SafetyGuard _guard;
@@ -84,8 +99,10 @@ namespace WinCuaDriver
         private readonly NativeOcrEngine _nativeOcr;
         private readonly AudioCaptureEngine _audio;
         private readonly OsEventReactor _osReactor;
+        private readonly RilEngine _ril;
         private readonly Dictionary<long, WindowCache> _windowCaches = new Dictionary<long, WindowCache>();
         private readonly Dictionary<long, byte[]> _lastShotLuma = new Dictionary<long, byte[]>();
+        private readonly Dictionary<long, Dictionary<int, SomMarkCacheItem>> _lastSomMarks = new Dictionary<long, Dictionary<int, SomMarkCacheItem>>();
         private readonly object _cacheLock = new object();
         private static int _captureWriteCounter;
 
@@ -119,7 +136,118 @@ namespace WinCuaDriver
             _stream = new StreamEngine(
                 h => CaptureRawFrameDirect(h, waitNewFrameMs: 16),
                 h => _watcher.GetWindowDirtyGen(h));
+            _ril = new RilEngine(guard, this);
             _hud.CapturePipFrame = h => TryCaptureFrameWithFallback(h, waitNewFrameMs: 12);
+        }
+
+        public bool TryResolveSomMark(IntPtr hwnd, int markId, out SomMarkCacheItem item)
+        {
+            item = null!;
+            if (hwnd == IntPtr.Zero || markId <= 0) return false;
+            SomMarkCacheItem? found = null;
+            WindowCache? liveCache = null;
+            lock (_cacheLock)
+            {
+                if (_lastSomMarks.TryGetValue(hwnd.ToInt64(), out var map) && map.TryGetValue(markId, out var raw))
+                    found = raw;
+                _windowCaches.TryGetValue(hwnd.ToInt64(), out liveCache);
+            }
+            if (found == null) return false;
+
+            // Invariant guard: if _windowCaches[hwnd] was rebuilt (e.g. interactiveOnly=true -> false BFS),
+            // re-bind the cached SoM mark to the current live NodeId using stable identity (TargetHandle / NativeHwnd / AutomationId / Role+Coords).
+            int? resolvedNodeId = found.NodeId;
+            if (found.Source == "uia" && liveCache != null &&
+                !string.IsNullOrEmpty(found.ObservationId) &&
+                !string.Equals(liveCache.ObservationId, found.ObservationId, StringComparison.Ordinal))
+            {
+                NodeSnapshot? matched = null;
+                if (!string.IsNullOrEmpty(found.TargetHandle))
+                    matched = liveCache.Snapshots.FirstOrDefault(s => string.Equals(s.TargetHandle, found.TargetHandle, StringComparison.Ordinal));
+                if (matched == null && found.NativeHwnd != 0)
+                    matched = liveCache.Snapshots.FirstOrDefault(s => s.NativeHwnd == found.NativeHwnd);
+                if (matched == null && !string.IsNullOrEmpty(found.AutomationId))
+                    matched = liveCache.Snapshots.FirstOrDefault(s => string.Equals(s.AutomationId, found.AutomationId, StringComparison.Ordinal) &&
+                                                                      (string.IsNullOrEmpty(found.Role) || string.Equals(s.Role, found.Role, StringComparison.OrdinalIgnoreCase)));
+                if (matched == null && !string.IsNullOrEmpty(found.Role))
+                {
+                    matched = liveCache.Snapshots
+                        .Where(s => string.Equals(s.Role, found.Role, StringComparison.OrdinalIgnoreCase) &&
+                                    (string.IsNullOrEmpty(found.Label) || string.Equals(s.Name, found.Label, StringComparison.Ordinal)))
+                        .OrderBy(s => Math.Abs((s.Rect.X + s.Rect.Width / 2) - found.CenterX) + Math.Abs((s.Rect.Y + s.Rect.Height / 2) - found.CenterY))
+                        .FirstOrDefault();
+                }
+                if (matched != null)
+                {
+                    resolvedNodeId = matched.Id;
+                }
+                else
+                {
+                    // Never allow a stale numeric NodeId to silently hit an unrelated control
+                    resolvedNodeId = null;
+                }
+            }
+
+            item = new SomMarkCacheItem
+            {
+                Mark = found.Mark,
+                Source = found.Source,
+                NodeId = resolvedNodeId,
+                TargetHandle = found.TargetHandle,
+                ObservationId = liveCache?.ObservationId ?? found.ObservationId,
+                Role = found.Role,
+                AutomationId = found.AutomationId,
+                NativeHwnd = found.NativeHwnd,
+                Label = found.Label,
+                CenterX = found.CenterX,
+                CenterY = found.CenterY
+            };
+            return true;
+        }
+
+        public object GetTileDelta(
+            IntPtr hwnd,
+            string mode = "atlas",
+            int maxWidth = 1024,
+            int quality = 72,
+            bool resetBaseline = false,
+            double fullFallbackRatio = 0.45,
+            int maxClusters = 4)
+        {
+            var sw = Stopwatch.StartNew();
+            _guard.ThrowIfStopped();
+            _guard.EnsureAuthorized(hwnd, isWrite: false);
+            _guard.UpdateActiveTarget(hwnd);
+            if (!Win32Input.IsWindow(hwnd))
+                throw new CuaException("WINDOW_NOT_FOUND", $"Window 0x{hwnd.ToInt64():X} does not exist.");
+
+            var frame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 24);
+            if (frame == null || frame.Width <= 0 || frame.Height <= 0)
+                throw new CuaException("CAPTURE_FAILED", $"Failed to capture frame for window 0x{hwnd.ToInt64():X}.");
+
+            long hKey = hwnd.ToInt64();
+            byte[] curGrid = VisionEngine.ComputeLumaGrid32(frame);
+            byte[]? prevGrid = null;
+            lock (_cacheLock)
+            {
+                if (!resetBaseline)
+                    _lastShotLuma.TryGetValue(hKey, out prevGrid);
+                _lastShotLuma[hKey] = curGrid;
+            }
+
+            var payload = VisionEngine.EncodeMultiTileDelta(frame, prevGrid, mode, maxWidth, quality, padPx: 20, minLumaDelta: 14, fullFallbackRatio: fullFallbackRatio, maxClusters: maxClusters);
+            if (payload.DiffRatio >= 0.004)
+                _stream.MarkVisualChange(hwnd, payload.DiffRatio);
+            sw.Stop();
+            return new
+            {
+                ok = true,
+                hwnd = hKey,
+                method = frame.Engine,
+                elapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2),
+                temporal = _stream.GetTemporalState(hwnd),
+                delta = payload
+            };
         }
 
         private GpuFrame? CaptureRawFrameDirect(IntPtr hwnd, int waitNewFrameMs = 24)
@@ -152,6 +280,7 @@ namespace WinCuaDriver
         public NativeOcrEngine NativeOcr => _nativeOcr;
         public AudioCaptureEngine Audio => _audio;
         public OsEventReactor OsReactor => _osReactor;
+        public RilEngine Ril => _ril;
         public OverlayHud Hud => _hud;
 
         private static void ReleaseCacheCom(WindowCache? cache)
@@ -1294,6 +1423,9 @@ namespace WinCuaDriver
 
                 if (clearFirst && el != null && Uia3Engine.TrySetValueFast(el, text, verify: false, out _))
                 {
+                    var editHwnd = ResolveNodeTargetHwnd(hwnd, snap);
+                    if (editHwnd != IntPtr.Zero && editHwnd != hwnd)
+                        Win32Input.MoveEditCaretToEnd(editHwnd, text.Length);
                     _watcher.MarkWindowDirty(hwnd);
                     if (!isSecure) RecordRecipeStepIfActive("type_text", procName, winClass, snap, r.Descriptor, "UIA3.ValuePattern", text: text, clearFirst: clearFirst);
                     return new { ok = true, method = "UIA3.ValuePattern", nodeId = snap.Id, targetHandle = snap.TargetHandle, isSecure, length = text.Length, resolution = r.ResolutionMeta, postState = BuildPostActionDiffIfRequested(hwnd, settleMs, returnDiff, captureDir) };
@@ -1850,6 +1982,7 @@ namespace WinCuaDriver
             _guard.UpdateActiveTarget(hwnd);
             bool isEphemeral = ephemeral ?? _guard.EphemeralPrivacy;
             List<NodeSnapshot>? nodesToMark = null;
+            string? somObservationId = null;
             bool needSom = !string.IsNullOrWhiteSpace(annotateMode) &&
                 (annotateMode.Equals("som", StringComparison.OrdinalIgnoreCase) || annotateMode.Equals("hybrid", StringComparison.OrdinalIgnoreCase));
             if (annotate || needSom)
@@ -1861,6 +1994,7 @@ namespace WinCuaDriver
                 }
                 if (cache != null)
                 {
+                    somObservationId = cache.ObservationId;
                     nodesToMark = cache.Snapshots
                         .Where(n => n.Depth > 0 && (InteractiveRoles.Contains(n.Role) || n.Patterns.Count > 0))
                         .ToList();
@@ -1906,7 +2040,13 @@ namespace WinCuaDriver
                         ocrOverlay = _nativeOcr.RecognizeBgra(frame.Bgra, frame.Width, frame.Height);
                     }
 
-                    return SaveGpuFrameToOutput(frame, hwnd, captureDir, rx, ry, rw, rh, maxWidth, format, quality, includeBase64 || isEphemeral, annotate ? nodesToMark : null, sw, roiApplied, areaRatio, changedCells, annotateMode, nodesToMark, ocrOverlay, isEphemeral);
+                    return SaveGpuFrameToOutput(frame, hwnd, captureDir, rx, ry, rw, rh, maxWidth, format, quality, includeBase64 || isEphemeral, annotate ? nodesToMark : null, sw, roiApplied, areaRatio, changedCells, annotateMode, nodesToMark, ocrOverlay, isEphemeral, somObservationId, somMap =>
+                    {
+                        lock (_cacheLock)
+                        {
+                            _lastSomMarks[hwnd.ToInt64()] = somMap;
+                        }
+                    });
                 }
             }
             return Win32Input.CaptureWindowOnly(hwnd, captureDir, rx, ry, rw, rh, maxWidth, includeBase64, nodesToMark);
@@ -1919,7 +2059,7 @@ namespace WinCuaDriver
             List<NodeSnapshot>? annotateNodes, Stopwatch sw,
             bool roiApplied = false, double areaRatio = 1.0, int changedCells = 0,
             string? annotateMode = null, List<NodeSnapshot>? somNodes = null, NativeOcrResult? somOcr = null,
-            bool ephemeral = false)
+            bool ephemeral = false, string? somObservationId = null, Action<Dictionary<int, SomMarkCacheItem>>? onSomExported = null)
         {
             int cropX = Math.Clamp(rx ?? 0, 0, Math.Max(0, frame.Width - 1));
             int cropY = Math.Clamp(ry ?? 0, 0, Math.Max(0, frame.Height - 1));
@@ -1932,6 +2072,7 @@ namespace WinCuaDriver
 
             var annotatedList = new List<object>();
             var somExport = new List<object>();
+            var somCache = new Dictionary<int, SomMarkCacheItem>();
             if (!string.IsNullOrWhiteSpace(annotateMode))
             {
                 var markers = new List<(int id, System.Drawing.Rectangle rect, string label, bool isOcr)>();
@@ -1947,8 +2088,24 @@ namespace WinCuaDriver
                         int nh = (int)Math.Round(n.Rect.Height * scale);
                         if (nx + nw < 0 || ny + nh < 0 || nx > finalBmp.Width || ny > finalBmp.Height) continue;
                         int id = nextId++;
-                        markers.Add((id, new System.Drawing.Rectangle(nx, ny, nw, nh), n.Name, false));
-                        somExport.Add(new { mark = id, source = "uia", nodeId = n.Id, role = n.Role, name = n.Name, centerX = n.Rect.X + n.Rect.Width / 2, centerY = n.Rect.Y + n.Rect.Height / 2 });
+                        int cx = n.Rect.X + n.Rect.Width / 2;
+                        int cy = n.Rect.Y + n.Rect.Height / 2;
+                        markers.Add((id, new System.Drawing.Rectangle(nx, ny, nw, nh), n.Name ?? string.Empty, false));
+                        somExport.Add(new { mark = id, source = "uia", nodeId = n.Id, role = n.Role, name = n.Name, automationId = n.AutomationId, centerX = cx, centerY = cy });
+                        somCache[id] = new SomMarkCacheItem
+                        {
+                            Mark = id,
+                            Source = "uia",
+                            NodeId = n.Id,
+                            TargetHandle = n.TargetHandle,
+                            ObservationId = somObservationId,
+                            Role = n.Role,
+                            AutomationId = n.AutomationId,
+                            NativeHwnd = n.NativeHwnd,
+                            Label = n.Name ?? string.Empty,
+                            CenterX = cx,
+                            CenterY = cy
+                        };
                         if (markers.Count >= 60) break;
                     }
                 }
@@ -1962,12 +2119,14 @@ namespace WinCuaDriver
                         int nh = (int)Math.Round(ln.Height * scale);
                         if (nx + nw < 0 || ny + nh < 0 || nx > finalBmp.Width || ny > finalBmp.Height) continue;
                         int id = nextId++;
-                        markers.Add((id, new System.Drawing.Rectangle(nx, ny, nw, nh), ln.Text, true));
+                        markers.Add((id, new System.Drawing.Rectangle(nx, ny, nw, nh), ln.Text ?? string.Empty, true));
                         somExport.Add(new { mark = id, source = "ocr", text = ln.Text, centerX = ln.CenterX, centerY = ln.CenterY });
+                        somCache[id] = new SomMarkCacheItem { Mark = id, Source = "ocr", NodeId = null, Label = ln.Text ?? string.Empty, CenterX = ln.CenterX, CenterY = ln.CenterY };
                         if (markers.Count >= 80) break;
                     }
                 }
                 VisionEngine.RenderSomAndGridOverlay(finalBmp, annotateMode, markers);
+                if (somCache.Count > 0) onSomExported?.Invoke(somCache);
             }
             if (annotateNodes != null && annotateNodes.Count > 0)
             {

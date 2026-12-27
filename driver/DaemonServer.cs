@@ -908,6 +908,7 @@ namespace WinCuaDriver
             long hwndVal = 0;
             long.TryParse(ctx.Request.QueryString["hwnd"], out hwndVal);
             bool withAudio = string.Equals(ctx.Request.QueryString["audio"], "1", StringComparison.OrdinalIgnoreCase);
+            string deltaMode = ctx.Request.QueryString["deltaMode"] ?? "atlas";
             bool startedAudioHere = false;
             Guid? vSubId = null;
             Guid? aSubId = null;
@@ -934,7 +935,7 @@ namespace WinCuaDriver
             {
                 if (hwndVal != 0 && Win32Input.IsWindow(new IntPtr(hwndVal)))
                 {
-                    try { _uia.Stream.StartStream(new IntPtr(hwndVal), fps: 12, idleTimeoutMs: 120000, includeJpeg: true); } catch { }
+                    try { _uia.Stream.StartStream(new IntPtr(hwndVal), fps: 12, idleTimeoutMs: 120000, includeJpeg: true, deltaMode: deltaMode); } catch { }
                 }
                 if (withAudio)
                 {
@@ -953,7 +954,7 @@ namespace WinCuaDriver
                         await foreach (var ev in vSub.Reader.ReadAllAsync(wsCts.Token).ConfigureAwait(false))
                         {
                             if (hwndVal != 0 && ev.Hwnd != hwndVal) continue;
-                            await SendJsonAsync(new { type = "video_keyframe", ev.Seq, ev.Hwnd, ev.TimestampMs, ev.Reason, diffScore = Math.Round(ev.DiffScore, 4), ev.Width, ev.Height, ev.JpegBytes, ev.JpegBase64 }).ConfigureAwait(false);
+                            await SendJsonAsync(new { type = "video_keyframe", ev.Seq, ev.Hwnd, ev.TimestampMs, ev.Reason, diffScore = Math.Round(ev.DiffScore, 4), ev.Width, ev.Height, ev.DeltaKind, ev.TileAreaRatio, ev.SingleRoiAreaRatio, ev.DirtyTiles, ev.JpegBytes, ev.JpegBase64 }).ConfigureAwait(false);
                         }
                     }
                     catch { }
@@ -991,6 +992,16 @@ namespace WinCuaDriver
                     string msg = Encoding.UTF8.GetString(sb.ToArray()).Trim();
                     if (string.IsNullOrEmpty(msg)) continue;
 
+                    // v7.0 FlashCore direct compact RIL over persistent WebSocket (zero JSON wrapper overhead!)
+                    if (msg.StartsWith("ril:", StringComparison.OrdinalIgnoreCase) || msg.StartsWith("«", StringComparison.Ordinal) || msg.StartsWith("<<", StringComparison.Ordinal))
+                    {
+                        string rilPayload = msg.StartsWith("ril:", StringComparison.OrdinalIgnoreCase) ? msg.Substring(4).Trim() : msg;
+                        var rilRpc = JsonSerializer.Serialize(new { id = "ws-ril", method = "ril_exec", @params = new { hwnd = hwndVal, ril = rilPayload } }, JsonOpts);
+                        string rilOut = await Task.Run(() => ExecuteRpcLine(rilRpc, clientId), wsCts.Token).ConfigureAwait(false);
+                        await SendJsonAsync(new { type = "ril_result", raw = JsonSerializer.Deserialize<JsonElement>(rilOut) }).ConfigureAwait(false);
+                        continue;
+                    }
+
                     string outJson = await Task.Run(() => ExecuteRpcLine(msg, clientId), wsCts.Token).ConfigureAwait(false);
                     await SendJsonAsync(new { type = "rpc_result", raw = JsonSerializer.Deserialize<JsonElement>(outJson) }).ConfigureAwait(false);
                 }
@@ -1025,7 +1036,7 @@ namespace WinCuaDriver
         }
 
         private static string BuildLiveStudioHtml(string permMode) => $@"<!DOCTYPE html>
-<html lang=""zh-CN""><head><meta charset=""utf-8""/><title>WinCUA v6.0 OmniStream Live Studio 2.0</title>
+<html lang=""zh-CN""><head><meta charset=""utf-8""/><title>WinCUA v7.0 FlashCore Live Studio 3.0</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}body{{background:#050812;color:#e2e8f0;font-family:'Microsoft YaHei UI',Segoe UI,sans-serif;height:100vh;display:flex;flex-direction:column}}
 header{{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;background:#0a1020;border-bottom:1px solid #1e293b;gap:10px;flex-wrap:wrap}}

@@ -444,6 +444,31 @@ class WinCuaClient:
     def drag(self, hwnd: int, x1: int, y1: int, x2: int, y2: int, *, steps: int = 16, duration_ms: int = 220) -> Dict[str, Any]:
         return self.call("drag", {"hwnd": hwnd, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "steps": steps, "durationMs": duration_ms})
 
+    # --- v7.0 FlashCore APIs ---
+    def ril_exec(self, hwnd: int, ril: str, *, coord_space: str = "norm1000", speed: Optional[str] = None, stop_on_error: bool = True, dedup_window_ms: int = 0, prefetch_after: bool = True) -> Dict[str, Any]:
+        return self.call("ril_exec", {"hwnd": hwnd, "ril": ril, "coordSpace": coord_space, "speed": speed, "stopOnError": stop_on_error, "dedupWindowMs": dedup_window_ms, "prefetchAfter": prefetch_after}, timeout_sec=120.0)
+
+    def ril_stream_open(self, hwnd: int, *, coord_space: str = "norm1000", speed: Optional[str] = None, stop_on_error: bool = False, dedup_window_ms: int = 0, prefetch_after: bool = True) -> Dict[str, Any]:
+        return self.call("ril_stream_open", {"hwnd": hwnd, "coordSpace": coord_space, "speed": speed, "stopOnError": stop_on_error, "dedupWindowMs": dedup_window_ms, "prefetchAfter": prefetch_after})
+
+    def ril_stream_push(self, session_id: str, chunk: str, *, flush: bool = False) -> Dict[str, Any]:
+        return self.call("ril_stream_push", {"sessionId": session_id, "chunk": chunk, "flush": flush})
+
+    def ril_stream_close(self, session_id: str) -> Dict[str, Any]:
+        return self.call("ril_stream_close", {"sessionId": session_id})
+
+    def tile_delta(self, hwnd: int, *, mode: str = "atlas", max_width: int = 1024, quality: int = 72, reset_baseline: bool = False, full_fallback_ratio: float = 0.45, max_clusters: int = 4) -> Dict[str, Any]:
+        return self.call("tile_delta", {"hwnd": hwnd, "mode": mode, "maxWidth": max_width, "quality": quality, "resetBaseline": reset_baseline, "fullFallbackRatio": full_fallback_ratio, "maxClusters": max_clusters})
+
+    def pipeline_prefetch(self, hwnd: int, *, delta_mode: str = "atlas", max_width: int = 1024, quality: int = 72, wait_change_ms: int = 60) -> Dict[str, Any]:
+        return self.call("pipeline_prefetch", {"hwnd": hwnd, "deltaMode": delta_mode, "maxWidth": max_width, "quality": quality, "waitChangeMs": wait_change_ms})
+
+    def pipeline_next_frame(self, hwnd: int, *, delta_mode: str = "atlas", max_width: int = 1024, quality: int = 72, max_age_ms: int = 800, force_full: bool = False, wait_change_ms: int = 0) -> Dict[str, Any]:
+        return self.call("pipeline_next_frame", {"hwnd": hwnd, "deltaMode": delta_mode, "maxWidth": max_width, "quality": quality, "maxAgeMs": max_age_ms, "forceFull": force_full, "waitChangeMs": wait_change_ms})
+
+    def temporal_state(self, hwnd: int) -> Dict[str, Any]:
+        return self.call("temporal_state", {"hwnd": hwnd})
+
 
 class AsyncWinCuaClient:
     """Asyncio wrapper over WinCuaClient with zero third-party dependencies."""

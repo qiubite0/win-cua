@@ -138,7 +138,7 @@ async function runDoctor() {
 
   console.log(JSON.stringify({
     ok: issues.length === 0,
-    cliVersion: "6.0.0",
+    cliVersion: "7.0.0",
     pluginRoot: PLUGIN_ROOT,
     checks,
     daemon: daemonDoc,
@@ -333,12 +333,39 @@ async function main() {
       else console.log(await runViaMcp("return await cua.cdp.discover()", "wincua-cdp"));
       break;
     }
+    case "ril": {
+      const hwnd = Number(rest[0]) || 0;
+      const ril = rest.slice(1).join(" ").trim();
+      if (!hwnd || !ril) throw new Error('Usage: wincua ril <hwnd> "«a!Export» «k!Ctrl+S»"');
+      console.log(JSON.stringify(await rpc("ril_exec", { hwnd, ril }, true), null, 2));
+      break;
+    }
+    case "delta": {
+      const hwnd = Number(rest[0]) || 0;
+      if (!hwnd) throw new Error("Usage: wincua delta <hwnd> [atlas|tiles|full]");
+      const mode = rest[1] || "atlas";
+      console.log(JSON.stringify(await rpc("tile_delta", { hwnd, mode, resetBaseline: rest.includes("--reset") }, true), null, 2));
+      break;
+    }
+    case "temporal": {
+      const hwnd = Number(rest[0]) || 0;
+      if (!hwnd) throw new Error("Usage: wincua temporal <hwnd>");
+      console.log(JSON.stringify(await rpc("temporal_state", { hwnd }, true), null, 2));
+      break;
+    }
     case "live": {
       const voice = rest.includes("--voice");
       const dryRun = rest.includes("--dry-run");
-      const goal = rest.filter((x) => !x.startsWith("--")).join(" ").trim();
-      if (!goal) throw new Error('Usage: wincua live "<goal>" [--voice] [--dry-run]');
-      console.log(await runViaMcp(`return await cua.live.run(${JSON.stringify(goal)}, { voice: ${voice}, dryRun: ${dryRun} })`, "wincua-live"));
+      const provIdx = rest.indexOf("--provider");
+      const provider = provIdx >= 0 && rest[provIdx + 1] ? rest[provIdx + 1] : "gemini";
+      const fmtIdx = rest.indexOf("--format");
+      const format = fmtIdx >= 0 && rest[fmtIdx + 1] ? rest[fmtIdx + 1] : "ril";
+      const deltaIdx = rest.indexOf("--delta");
+      const deltaMode = deltaIdx >= 0 && rest[deltaIdx + 1] ? rest[deltaIdx + 1] : "atlas";
+      const skip = new Set([provIdx, provIdx + 1, fmtIdx, fmtIdx + 1, deltaIdx, deltaIdx + 1]);
+      const goal = rest.filter((x, i) => !skip.has(i) && !x.startsWith("--")).join(" ").trim();
+      if (!goal) throw new Error('Usage: wincua live "<goal>" [--provider gemini|openai] [--format ril|json] [--delta atlas|tiles|full] [--voice] [--dry-run]');
+      console.log(await runViaMcp(`return await cua.live.run(${JSON.stringify(goal)}, { provider: ${JSON.stringify(provider)}, format: ${JSON.stringify(format)}, deltaMode: ${JSON.stringify(deltaMode)}, voice: ${voice}, dryRun: ${dryRun} })`, "wincua-live"));
       break;
     }
     case "run": {
@@ -364,12 +391,15 @@ async function main() {
       break;
     }
     default:
-      console.log(`WinCUA v6.0 OmniStream CLI — Unrestricted Real-Time Windows Desktop Kernel
+      console.log(`WinCUA v7.0 FlashCore CLI — Real-Time Hybrid-RIL Windows Desktop Kernel
 
 Usage:
-  wincua doctor                    Full environment, UIA3, WGC GPU, NativeOCR & stream health check
+  wincua doctor                    Full environment, UIA3, WGC GPU, NativeOCR & FlashCore health check
+  wincua ril <hwnd> "<ril>"        Execute ultra-compact Hybrid RIL commands («c!#14» «a!Export» «t!"hi"»)
+  wincua delta <hwnd> [atlas|tiles|full]  Capture Multi-Tile Delta Atlas / Tiles with 45% auto-full fallback
+  wincua temporal <hwnd>           Inspect OS-lag TemporalGuard header ([t+...ms | uiΔ=... | settling=...])
   wincua call <method> [json]      Direct zero-overhead RPC invocation against WinCuaDaemon
-  wincua live "<goal>" [--voice]   Windows-Native Skydive Multimodal Live Pilot (video delta + optional mic)
+  wincua live "<goal>" [--provider gemini|openai] [--format ril|json] [--delta atlas|tiles|full] [--voice]  FlashCore SSE Streaming Live Pilot
   wincua speed <demo|normal|fast|hyper> [--persist]  Switch independent action speed profile
   wincua steer [redirect|pause|resume|skip|abort] <msg>  Live mid-flight steering directive
   wincua coach <hwnd <text>|clear|status>  Semantic-locked on-screen teaching overlay

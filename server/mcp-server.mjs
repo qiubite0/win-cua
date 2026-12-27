@@ -980,7 +980,48 @@ function createWindowHandle(hwnd, attachedImages) {
     },
 
     progress: (text, ratio = null) =>
-      driver.call("progress", { hwnd: numHwnd, text: String(text ?? ""), ratio: typeof ratio === "number" ? ratio : null })
+      driver.call("progress", { hwnd: numHwnd, text: String(text ?? ""), ratio: typeof ratio === "number" ? ratio : null }),
+
+    // WinCUA v7.0 FlashCore window helpers
+    ril: (rilText, opts = {}) =>
+      driver.call("ril_exec", {
+        hwnd: numHwnd,
+        ril: String(rilText ?? ""),
+        coordSpace: opts.coordSpace ?? "norm1000",
+        speed: opts.speed ?? null,
+        stopOnError: opts.stopOnError !== false,
+        dedupWindowMs: Number(opts.dedupWindowMs) || 0,
+        prefetchAfter: opts.prefetchAfter !== false
+      }, Number(opts.timeoutMs) || 120000),
+
+    async deltaTiles(opts = {}) {
+      const res = await driver.call("tile_delta", {
+        hwnd: numHwnd,
+        mode: opts.mode ?? "atlas",
+        maxWidth: Number(opts.maxWidth) || 1024,
+        quality: Number(opts.quality) || 72,
+        resetBaseline: Boolean(opts.resetBaseline),
+        fullFallbackRatio: typeof opts.fullFallbackRatio === "number" ? opts.fullFallbackRatio : 0.45,
+        maxClusters: Number(opts.maxClusters) || 4
+      });
+      if (opts.attach && res?.delta?.atlasBase64) {
+        attachedImages.push({ mimeType: "image/jpeg", data: res.delta.atlasBase64 });
+      }
+      return res;
+    },
+
+    pipelineNextFrame: (opts = {}) =>
+      driver.call("pipeline_next_frame", {
+        hwnd: numHwnd,
+        deltaMode: opts.deltaMode ?? "atlas",
+        maxWidth: Number(opts.maxWidth) || 1024,
+        quality: Number(opts.quality) || 72,
+        maxAgeMs: Number(opts.maxAgeMs) || 800,
+        forceFull: Boolean(opts.forceFull),
+        waitChangeMs: Number(opts.waitChangeMs) || 0
+      }),
+
+    temporalState: () => driver.call("temporal_state", { hwnd: numHwnd })
   };
 
   return handle;
@@ -1442,6 +1483,67 @@ function buildCuaApi(attachedImages, controlFlags, rpcDriver = driver, perm = nu
       run: (goal, opts = {}) => runLivePilot(driver, { goal, ...opts })
     },
 
+    // WinCUA v7.0 FlashCore APIs
+    ril: (hwnd, rilText, opts = {}) =>
+      driver.call("ril_exec", {
+        hwnd: Number(hwnd) || 0,
+        ril: String(rilText ?? ""),
+        coordSpace: opts.coordSpace ?? "norm1000",
+        speed: opts.speed ?? null,
+        stopOnError: opts.stopOnError !== false,
+        dedupWindowMs: Number(opts.dedupWindowMs) || 0,
+        prefetchAfter: opts.prefetchAfter !== false
+      }, Number(opts.timeoutMs) || 120000),
+
+    rilStream: {
+      open: (hwnd, opts = {}) =>
+        driver.call("ril_stream_open", {
+          hwnd: Number(hwnd) || 0,
+          coordSpace: opts.coordSpace ?? "norm1000",
+          speed: opts.speed ?? null,
+          stopOnError: Boolean(opts.stopOnError),
+          dedupWindowMs: Number(opts.dedupWindowMs) || 0,
+          prefetchAfter: opts.prefetchAfter !== false
+        }),
+      push: (sessionId, chunk, flush = false) =>
+        driver.call("ril_stream_push", { sessionId, chunk: String(chunk ?? ""), flush: Boolean(flush) }),
+      close: (sessionId) =>
+        driver.call("ril_stream_close", { sessionId })
+    },
+
+    tileDelta: (hwnd, opts = {}) =>
+      driver.call("tile_delta", {
+        hwnd: Number(hwnd) || 0,
+        mode: opts.mode ?? "atlas",
+        maxWidth: Number(opts.maxWidth) || 1024,
+        quality: Number(opts.quality) || 72,
+        resetBaseline: Boolean(opts.resetBaseline),
+        fullFallbackRatio: typeof opts.fullFallbackRatio === "number" ? opts.fullFallbackRatio : 0.45,
+        maxClusters: Number(opts.maxClusters) || 4
+      }),
+
+    pipelinePrefetch: (hwnd, opts = {}) =>
+      driver.call("pipeline_prefetch", {
+        hwnd: Number(hwnd) || 0,
+        deltaMode: opts.deltaMode ?? "atlas",
+        maxWidth: Number(opts.maxWidth) || 1024,
+        quality: Number(opts.quality) || 72,
+        waitChangeMs: Number(opts.waitChangeMs) || 60
+      }),
+
+    pipelineNextFrame: (hwnd, opts = {}) =>
+      driver.call("pipeline_next_frame", {
+        hwnd: Number(hwnd) || 0,
+        deltaMode: opts.deltaMode ?? "atlas",
+        maxWidth: Number(opts.maxWidth) || 1024,
+        quality: Number(opts.quality) || 72,
+        maxAgeMs: Number(opts.maxAgeMs) || 800,
+        forceFull: Boolean(opts.forceFull),
+        waitChangeMs: Number(opts.waitChangeMs) || 0
+      }),
+
+    temporalState: (hwnd) => driver.call("temporal_state", { hwnd: Number(hwnd) || 0 }),
+
     async reloadDriver() {
       try { await driver.call("shutdown", {}, 3000); } catch {}
       driver.disconnect();
@@ -1631,12 +1733,53 @@ async function runStepsTool(args) {
   return { content: [{ type: "text", text: safeSerialize(res) }] };
 }
 
+async function runRilTool(args) {
+  const ril = typeof args?.ril === "string" ? args.ril : "";
+  if (!ril.trim()) {
+    throw new CuaError("INVALID_ARGUMENT", "Parameter 'ril' must be a non-empty Hybrid RIL command string (e.g. '«a!Export» «k!Ctrl+S»').");
+  }
+  const res = await driver.call(
+    "ril_exec",
+    {
+      hwnd: args?.hwnd ? Number(args.hwnd) : 0,
+      ril,
+      coordSpace: args?.coordSpace ?? "norm1000",
+      speed: args?.speed ?? null,
+      stopOnError: args?.stopOnError !== false,
+      dedupWindowMs: Number(args?.dedupWindowMs) || 0,
+      prefetchAfter: args?.prefetchAfter !== false
+    },
+    Math.max(5000, Math.min(Number(args?.timeoutMs) || 60000, 180000))
+  );
+  return { content: [{ type: "text", text: safeSerialize(res) }] };
+}
+
 const TOOLS = [
   {
     name: "cua_get_api_reference",
     description:
-      "Return the complete WinCUA v6.0 OmniStream JavaScript API reference (Always-Warm <1ms StreamEngine + WebSocket/SSE delta frames, native winmm 16kHz PCM Audio VAD + Gemini Live Pilot, zero-disk RAM WinRT OCR & clickText, continuous gestures drag/dragPath/hover/holdKey/zoom, zero-dep CDP browser/WebView2 DOM bridge, semantic-locked CoachOverlay, HyperExecutor >1000 clicks/min burst + multi-window parallel, Double-Esc atomic abort + live SteerMailbox, Shadow UI Graph, RouteOracle, 0-Token Recipes, PiP, Ghost Mode, COM & 8 app adapters).",
+      "Return the complete WinCUA v7.0 FlashCore JavaScript & Hybrid RIL API reference (Hybrid RIL 75-85% token compression, token-by-token Streaming Actions, Multi-Tile Delta Atlas, 2D Pipelined Prefetch, AoT Context Compaction, Behavior Temporal Guard, Always-Warm StreamEngine, Native WinRT OCR, Audio VAD + SSE Live Pilot, CDP DOM Bridge, HyperExecutor Burst/Parallel, CoachOverlay, Double-Esc Atomic Abort, Shadow UI Graph, RouteOracle, 0-Token Recipes, PiP, Ghost Mode, COM & 8 app adapters).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
+  },
+  {
+    name: "cua_run_ril",
+    description:
+      "Execute ultra-compact WinCUA v7.0 FlashCore Hybrid RIL commands directly inside WinCuaDriver (4-9 tokens/action vs 50+ JSON tokens, zero VM overhead). Supports «c!x,y» (0..1000 norm coords), «c!#14» (SoM badge), «a!Export» (UIA/OCR semantic), «o!OK» (35ms RAM OCR), «t!\"text\"», «k!Ctrl+S», «d!x1,y1>x2,y2», «s!-3», «w!250», «done!msg» (ASCII <<...>> also accepted) with automatic post-action 2D prefetch & OS-lag TemporalGuard.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        hwnd: { type: "integer", description: "Target window handle (HWND)." },
+        ril: { type: "string", description: "Compact Hybrid RIL command string, e.g. '«c!#14» «t!\"hello\"» «k!Enter»'." },
+        coordSpace: { type: "string", enum: ["norm1000", "pixel"], description: "Coordinate space for x,y commands (default 'norm1000')." },
+        speed: { type: "string", enum: ["demo", "normal", "fast", "hyper"], description: "Optional temporary speed profile override." },
+        stopOnError: { type: "boolean", description: "Stop on first failing RIL command (default true)." },
+        dedupWindowMs: { type: "integer", description: "Optional OS-lag duplicate-click dedup window in ms (default 0)." },
+        prefetchAfter: { type: "boolean", description: "Trigger background 2D Multi-Tile Delta prefetch immediately after execution (default true)." },
+        timeoutMs: { type: "integer", description: "Execution timeout in ms." }
+      },
+      required: ["hwnd", "ril"],
+      additionalProperties: false
+    }
   },
   {
     name: "cua_run_code",
@@ -1722,6 +1865,9 @@ async function handleToolCall(name, args) {
       case "cua_run_steps":
         return runStepsTool(args || {});
 
+      case "cua_run_ril":
+        return runRilTool(args || {});
+
       case "cua_reset": {
         replState = Object.create(null);
         const res = await driver.call("reset", {});
@@ -1797,7 +1943,7 @@ async function handleRpc(req) {
           result: {
             protocolVersion: clientVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: "win-cua", version: "6.0.0" }
+            serverInfo: { name: "win-cua", version: "7.0.0" }
           }
         });
       }

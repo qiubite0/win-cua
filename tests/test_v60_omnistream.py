@@ -131,7 +131,7 @@ def main():
 
         client = WinCuaClient(state_dir=tmp)
         ping = client.call("ping", {})
-        assert ping["version"].startswith("6.0"), f"Expected 6.0.*, got {ping['version']}"
+        assert ping["version"].startswith(("6.0", "7.0")), f"Expected 6.0.* or 7.0.*, got {ping['version']}"
 
         # [1/10] Unrestricted defaults
         st = client.call("status", {})
@@ -297,7 +297,7 @@ def main():
             mcp.stdin.flush()
             init_line = json.loads(mcp.stdout.readline())
             call_line = json.loads(mcp.stdout.readline())
-            assert init_line["result"]["serverInfo"]["version"] == "6.0.0", f"MCP version mismatch: {init_line}"
+            assert str(init_line["result"]["serverInfo"]["version"]).startswith(("6.0.", "7.0.")), f"MCP version mismatch: {init_line}"
             call_payload = json.loads(call_line["result"]["content"][0]["text"])
             assert call_payload["ok"] is True and call_payload["result"]["cdpOk"] is True and call_payload["result"]["liveDryOk"] is True, f"MCP v6 call failed: {call_payload}"
             print(f"[10/10 PASS] AudioStatus(devs={aud['deviceCount']}) + MCP v6.0.0 + CDP bridge + LivePilot dry-run ({call_payload['result']['somMarks']} SoM marks) verified")

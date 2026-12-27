@@ -11,7 +11,7 @@ namespace WinCuaDriver
 {
     public static class Program
     {
-        public const string Version = "6.0.0";
+        public const string Version = "7.0.0";
 
         private static readonly JsonSerializerOptions JsonOpts = new JsonSerializerOptions
         {
@@ -624,7 +624,8 @@ namespace WinCuaDriver
                         GetNullableDouble(p, "minDiff") ?? 0.004,
                         GetBool(p, "includeJpeg", true),
                         GetInt(p, "quality", 72),
-                        GetInt(p, "maxWidth", 1280));
+                        GetInt(p, "maxWidth", 1280),
+                        GetString(p, "deltaMode") ?? "atlas");
 
                 case "stream_stop":
                     return uia.Stream.StopStream(GetHwnd(p, "hwnd", required: false));
@@ -789,6 +790,77 @@ namespace WinCuaDriver
 
                 case "parallel_windows":
                     return ExecuteParallelWindowsRpc(p, guard, uia, captureDir);
+
+                // --- v7.0 FlashCore: Hybrid RIL, Streaming Actions, Multi-Tile Delta Atlas, 2D Pipeline Prefetch & TemporalGuard ---
+                case "ril_exec":
+                    return uia.Ril.ExecuteBatch(
+                        GetString(p, "ril") ?? GetString(p, "text") ?? GetString(p, "commands") ?? string.Empty,
+                        new RilExecOptions
+                        {
+                            Hwnd = GetHwnd(p, "hwnd", required: false),
+                            CoordSpace = GetString(p, "coordSpace") ?? "norm1000",
+                            Speed = GetString(p, "speed"),
+                            StopOnError = GetBool(p, "stopOnError", true),
+                            DedupWindowMs = GetInt(p, "dedupWindowMs", 0),
+                            PrefetchAfter = GetBool(p, "prefetchAfter", true),
+                            CaptureDir = captureDir
+                        });
+
+                case "ril_stream_open":
+                    return uia.Ril.OpenStream(new RilExecOptions
+                    {
+                        Hwnd = GetHwnd(p, "hwnd", required: false),
+                        CoordSpace = GetString(p, "coordSpace") ?? "norm1000",
+                        Speed = GetString(p, "speed"),
+                        StopOnError = GetBool(p, "stopOnError", false),
+                        DedupWindowMs = GetInt(p, "dedupWindowMs", 0),
+                        PrefetchAfter = GetBool(p, "prefetchAfter", true),
+                        CaptureDir = captureDir
+                    });
+
+                case "ril_stream_push":
+                    return uia.Ril.PushStreamChunk(
+                        GetString(p, "sessionId") ?? string.Empty,
+                        GetString(p, "chunk") ?? string.Empty,
+                        GetBool(p, "flush", false));
+
+                case "ril_stream_close":
+                    return uia.Ril.CloseStream(GetString(p, "sessionId") ?? string.Empty);
+
+                case "tile_delta":
+                    return uia.GetTileDelta(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetString(p, "mode") ?? "atlas",
+                        GetInt(p, "maxWidth", 1024),
+                        GetInt(p, "quality", 72),
+                        GetBool(p, "resetBaseline", false),
+                        GetNullableDouble(p, "fullFallbackRatio") ?? 0.45,
+                        GetInt(p, "maxClusters", 4));
+
+                case "pipeline_prefetch":
+                {
+                    var pfHwnd = GetHwnd(p, "hwnd", required: true);
+                    uia.Stream.TriggerPostActionPrefetch(
+                        pfHwnd,
+                        GetString(p, "deltaMode") ?? "atlas",
+                        GetInt(p, "maxWidth", 1024),
+                        GetInt(p, "quality", 72),
+                        GetInt(p, "waitChangeMs", 60));
+                    return new { ok = true, hwnd = pfHwnd.ToInt64(), triggered = true };
+                }
+
+                case "pipeline_next_frame":
+                    return uia.Stream.ConsumePipelinedFrame(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetString(p, "deltaMode") ?? "atlas",
+                        GetInt(p, "maxWidth", 1024),
+                        GetInt(p, "quality", 72),
+                        GetInt(p, "maxAgeMs", 800),
+                        GetBool(p, "forceFull", false),
+                        GetInt(p, "waitChangeMs", 0));
+
+                case "temporal_state":
+                    return uia.Stream.GetTemporalState(GetHwnd(p, "hwnd", required: true));
 
                 case "pip_control":
                 {
@@ -1344,6 +1416,12 @@ namespace WinCuaDriver
             }
 
             sw.Stop();
+            if (defaultHwnd != IntPtr.Zero && results.Count > 0)
+            {
+                uia.Stream.RecordAction(defaultHwnd, $"burst({results.Count})", $"burst:{results.Count}");
+                if (GetBool(p, "prefetchAfter", false))
+                    uia.Stream.TriggerPostActionPrefetch(defaultHwnd);
+            }
             double totalMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2);
             double avgMs = results.Count > 0 ? Math.Round(sw.Elapsed.TotalMilliseconds / results.Count, 3) : 0.0;
             double cpm = sw.Elapsed.TotalMilliseconds > 0.01 ? Math.Round(results.Count * 60000.0 / sw.Elapsed.TotalMilliseconds, 1) : 0.0;

@@ -528,11 +528,24 @@ namespace WinCuaDriver
             PostMessage(target, WM_MOUSEWHEEL, wParam, lParam);
         }
 
+        public static void MoveEditCaretToEnd(IntPtr targetHwnd, int textLen)
+        {
+            if (targetHwnd == IntPtr.Zero) return;
+            int pos = Math.Max(0, textLen);
+            SendMessageTimeout(targetHwnd, EM_SETSEL, (IntPtr)pos, (IntPtr)pos, SMTO_ABORTIFHUNG, 400, out _);
+        }
+
         public static bool BackgroundSetText(IntPtr targetHwnd, string text)
         {
             if (targetHwnd == IntPtr.Zero) return false;
-            var res = SendMessageTimeoutStr(targetHwnd, WM_SETTEXT, IntPtr.Zero, text ?? string.Empty, SMTO_ABORTIFHUNG, 1200, out _);
-            return res != IntPtr.Zero;
+            string value = text ?? string.Empty;
+            var res = SendMessageTimeoutStr(targetHwnd, WM_SETTEXT, IntPtr.Zero, value, SMTO_ABORTIFHUNG, 1200, out _);
+            if (res != IntPtr.Zero)
+            {
+                MoveEditCaretToEnd(targetHwnd, value.Length);
+                return true;
+            }
+            return false;
         }
 
         public static void BackgroundTypeText(IntPtr targetHwnd, string text, bool clearFirst)
@@ -1982,7 +1995,7 @@ namespace WinCuaDriver
         [DllImport("user32.dll")]
         private static extern IntPtr ChildWindowFromPointEx(IntPtr hWndParent, POINT pt, uint uFlags);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "PostMessageW", CharSet = CharSet.Unicode)]
         private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
         [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
