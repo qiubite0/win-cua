@@ -211,4 +211,14 @@ export class WinCuaClient {
   pipelinePrefetch(hwnd, opts = {}) { return this.call("pipeline_prefetch", { hwnd, ...opts }); }
   pipelineNextFrame(hwnd, opts = {}) { return this.call("pipeline_next_frame", { hwnd, ...opts }); }
   temporalState(hwnd) { return this.call("temporal_state", { hwnd }); }
+  zoomInspect(hwnd, x1, y1, x2, y2, opts = {}) { return this.call("zoom_inspect", { hwnd, x1, y1, x2, y2, ...opts }); }
+  loopGuardStatus(hwnd = 0) { return this.call("loop_guard_status", { hwnd }); }
+  loopGuardReset(hwnd = 0) { return this.call("loop_guard_reset", { hwnd }); }
+  interfaceLearn(process, name, payload, opts = {}) { return this.call("interface_learn", { process, name, payload, ...opts }); }
+  interfaceList(process = null) { return this.call("interface_list", { process }); }
+  interfaceInvoke(hwnd, name, vars = {}, opts = {}) { return this.call("interface_invoke", { hwnd, name, vars, ...opts }, 120000); }
+  interfaceDelete(process, name) { return this.call("interface_delete", { process, name }); }
+  grounderConfigure(opts = {}) { return this.call("grounder_configure", opts); }
+  grounderStatus() { return this.call("grounder_status"); }
+  groundVisual(hwnd, query, opts = {}) { return this.call("ground_visual", { hwnd, query, ...opts }); }
 }

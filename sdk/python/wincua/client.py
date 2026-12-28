@@ -469,6 +469,37 @@ class WinCuaClient:
     def temporal_state(self, hwnd: int) -> Dict[str, Any]:
         return self.call("temporal_state", {"hwnd": hwnd})
 
+    # --- v8.0 HyperMind APIs ---
+    def zoom_inspect(self, hwnd: int, x1: float, y1: float, x2: float, y2: float, *, coord_space: str = "norm1000", upscale: float = 2.0, quality: int = 86, draw_sub_grid: bool = True) -> Dict[str, Any]:
+        return self.call("zoom_inspect", {"hwnd": hwnd, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "coordSpace": coord_space, "upscale": upscale, "quality": quality, "drawSubGrid": draw_sub_grid})
+
+    def loop_guard_status(self, hwnd: int = 0) -> Dict[str, Any]:
+        return self.call("loop_guard_status", {"hwnd": hwnd})
+
+    def loop_guard_reset(self, hwnd: int = 0) -> Dict[str, Any]:
+        return self.call("loop_guard_reset", {"hwnd": hwnd})
+
+    def interface_learn(self, process: str, name: str, payload: str, *, description: str = "", kind: str = "ril", params: Optional[List[str]] = None, window_class: Optional[str] = None) -> Dict[str, Any]:
+        return self.call("interface_learn", {"process": process, "name": name, "payload": payload, "description": description, "kind": kind, "params": params or [], "windowClass": window_class})
+
+    def interface_list(self, process: Optional[str] = None) -> Dict[str, Any]:
+        return self.call("interface_list", {"process": process})
+
+    def interface_invoke(self, hwnd: int, name: str, vars: Optional[Dict[str, str]] = None, *, process: Optional[str] = None, speed: Optional[str] = None) -> Dict[str, Any]:
+        return self.call("interface_invoke", {"hwnd": hwnd, "name": name, "vars": vars or {}, "process": process, "speed": speed}, timeout_sec=120.0)
+
+    def interface_delete(self, process: str, name: str) -> Dict[str, Any]:
+        return self.call("interface_delete", {"process": process, "name": name})
+
+    def grounder_configure(self, endpoint_url: Optional[str] = None, *, model: Optional[str] = None, api_key: Optional[str] = None, format: Optional[str] = None, timeout_ms: Optional[int] = None, enabled: Optional[bool] = None) -> Dict[str, Any]:
+        return self.call("grounder_configure", {"endpointUrl": endpoint_url, "model": model, "apiKey": api_key, "format": format, "timeoutMs": timeout_ms, "enabled": enabled})
+
+    def grounder_status(self) -> Dict[str, Any]:
+        return self.call("grounder_status")
+
+    def ground_visual(self, hwnd: int, query: str, *, click_after: bool = False, button: str = "left", clicks: int = 1) -> Dict[str, Any]:
+        return self.call("ground_visual", {"hwnd": hwnd, "query": query, "clickAfter": click_after, "button": button, "clicks": clicks})
+
 
 class AsyncWinCuaClient:
     """Asyncio wrapper over WinCuaClient with zero third-party dependencies."""

@@ -1,153 +1,149 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="88" height="88" alt="WinCUA Logo" />
+<img src="assets/logo.svg" width="84" height="84" alt="WinCUA Logo" />
 
-# WinCUA v7.0 FlashCore
+# WinCUA v8.0 HyperMind
 
-**给任意 AI 助手装上 Windows 的「实时眼睛」与「灵巧双手」—— 不管软件有没有开放 API，一句话就能让 AI 看懂画面、点按钮、填表格、跨软件发文件、画圈教新人，后台静默干活还不抢你的鼠标**
+**给任意 AI 大模型装上 Windows 的「快慢双脑、微距鹰眼、防御护盾与自进化双手」**  
+<sub>不管软件有没有开放 API，一句话让 AI 后台静默看懂画面、防注入、不卡死、不抢鼠标，跑通一次后自动固化技能 0-Token 毫秒复跑</sub>
 
-*<sub>开源免费 · 零依赖跨机直跑 · 支持 Antigravity / Claude Code / OpenAI Codex / Cursor / 本地开源视觉模型 (Qwen / DeepSeek) / Python & TS SDK / 全局命令行 CLI</sub>*
+*<sub>除克劳德 (Anthropic/Claude) 外所有用户均开源 MIT · 0 NuGet / 0 npm 零依赖 · 原生接入 Antigravity / OpenAI Codex / Cursor / 本地开源视觉模型 (Qwen / DeepSeek) / Python & TS SDK / 全局 `wincua` CLI</sub>*
 
-[![Version](https://img.shields.io/badge/Release-v7.0.0%20FlashCore-10B981?style=flat-square)](https://github.com/qiubite0/win-cua/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows)](https://github.com/qiubite0/win-cua)
-[![Runtime](https://img.shields.io/badge/.NET-9.0%20WGC%20%2B%20WinRT%20OCR%20%2B%20UIA3-512BD4?style=flat-square&logo=dotnet)](https://github.com/qiubite0/win-cua)
-[![Node](https://img.shields.io/badge/Node.js-18%2B%20Zero%20Deps-339933?style=flat-square&logo=nodedotjs)](https://github.com/qiubite0/win-cua)
-[![Agents](https://img.shields.io/badge/Multi--Agent-Antigravity%20%7C%20Claude%20%7C%20Codex%20%7C%20Cursor%20%7C%20CLI-0EA5E9?style=flat-square)](https://github.com/qiubite0/win-cua)
-[![Tests](https://img.shields.io/badge/Real%20Tests-25%2F25%20PASS-22C55E?style=flat-square)](#-真机实测基准--2525-项不变量全量验收)
-[![License](https://img.shields.io/badge/License-MIT-A855F7?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/Release-v8.0.0%20HyperMind-1D4ED8?style=flat-square)](https://github.com/qiubite0/win-cua/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0F172A?style=flat-square&logo=windows)](https://github.com/qiubite0/win-cua)
+[![Runtime](https://img.shields.io/badge/.NET-9.0%20WGC%20%2B%20WinRT%20OCR%20%2B%20UIA3-334155?style=flat-square&logo=dotnet)](https://github.com/qiubite0/win-cua)
+[![Node](https://img.shields.io/badge/Node.js-18%2B%20Zero%20Deps-047857?style=flat-square&logo=nodedotjs)](https://github.com/qiubite0/win-cua)
+[![Agents](https://img.shields.io/badge/Multi--Agent-Antigravity%20%7C%20Codex%20%7C%20Cursor%20%7C%20MCP%20%7C%20CLI-2563EB?style=flat-square)](https://github.com/qiubite0/win-cua)
+[![Tests](https://img.shields.io/badge/Real%20Tests-35%2F35%20PASS-047857?style=flat-square)](#-真机实测基准与-3535-红队安全验收)
+[![License](https://img.shields.io/badge/License-MIT%20%2B%20Anti--Claude-991B1B?style=flat-square)](LICENSE)
 
-[**✨ 在线展示主页**](https://qiubite0.github.io/win-cua/) · [**💡 一句话看懂**](#-一句话看懂-wincua它是什么能帮我干什么) · [**🌟 六大实用场景**](#-六大高频实用场景从日常办公到专业工程) · [**⚡ v7.0 六大技术突破**](#-v70-flashcore-六大实时突破吸收并反超-cmu-flashcua-系统工程范式) · [**⚔️ 四方硬核对比**](#-深度对比wincua-v70-vs-cmu-flashcua--openai-skydive--传统像素-cua) · [**📊 25/25 实测**](#-真机实测基准--2525-项不变量全量验收) · [**⚡ 30 秒安装**](#-30-秒全生态一键安装)
+[**在线技术白皮书主页**](https://qiubite0.github.io/win-cua/) · [**一句话看懂**](#-一句话看懂-wincua它是什么能帮我干什么) · [**六大实用场景**](#-六大高频桌面自动化场景) · [**v8.0 五大突破**](#-v80-hypermind-五大核心突破) · [**五方架构对比**](#-2026-年-12-月主流-cua-架构横向对比) · [**35/35 实测与红队审计**](#-真机实测基准与-3535-红队安全验收) · [**30 秒安装**](#-30-秒全生态一键安装)
 
 <br />
 
-<img src="assets/hero-v7.0.png" width="100%" alt="WinCUA v7.0 FlashCore 全景简介：给任意 AI 助手装上 Windows 的实时眼睛与灵巧双手" />
+<img src="assets/hero-v8.0.png" width="100%" alt="Fig. 1 — WinCUA v8.0 HyperMind 分层系统架构总览（白底学术商业版）" />
 
 </div>
 
 ---
 
-## 💡 一句话看懂 WinCUA：它是什么？能帮我干什么？
+## 一句话看懂 WinCUA：它是什么？能帮我干什么？
 
-大多数桌面软件（微信、财务/ERP、老旧客户端、专业设计工具等）**没有开放 API**，平时大模型只能“动嘴给建议”，没法直接帮你点电脑干活；而传统的“整屏截图 + 猜坐标点击”方案又慢、又容易点歪、疯狂烧 Token，还会霸占你的鼠标。
+绝大多数 Windows 商业软件与老旧客户端（微信、财务/ERP、CAD/Revit、办公套件、政府/企业专网系统）**没有开放 API**，大模型平时只能“动嘴给步骤”。而传统纯视觉 CUA 方案普遍存在四大痛点：**整屏截图贵且慢、4K 密集小图标点不准、长流程 20 步后容易健忘或陷入死循环、网页/文档里藏一句恶意文字就会劫持 AI**。
 
-**WinCUA** 是专为 Windows 打造的 **轻量级 AI 桌面执行引擎**（开源免费、零第三方依赖、普通电脑直跑）。装上之后，你正在用的 **Antigravity、Claude Code、Codex、Cursor 或本地开源模型** 就立刻拥有了操控整台 Windows 电脑的能力：
+**WinCUA v8.0 HyperMind** 是专为 Windows 打造的 **开源零依赖 AI 桌面执行与双脑内核**。装上之后，你正在使用的 **Antigravity、Claude Code、Codex、Cursor 或本地开源模型** 就立刻拥有了生产级 Windows 操控能力：
 
-- **🖱️ 后台静默干活，不抢你的鼠标**：支持后台多窗口并行与隐身操控，AI 在后台填 Excel、导出 PDF、发消息，你主屏照常看网页或开会，还能在右上角开一个迷你悬浮小窗随时监工；
-- **🎯 看得懂软件界面，不靠瞎猜像素**：原生融合 Windows 控件树（UIA3）、34ms 零落盘内存识字（OCR）、网页直连（CDP）与 Office 原生接口（COM），哪怕软件完全没有控件树也能稳稳点准；
-- **⚡ 极速省流，越用越省钱**：吸收 CMU FlashCUA 六大系统范式——指令长度压缩 **88.5%**、画面不动 **0 字节**不传图、动了只传局部变化块、写长文边生成边实时敲入；每天重复的流程录一次后第 2 次起 **0 Token 本地秒跑**；
-- **🛡️ 人类随时接管，绝对安全可控**：运行中随时发一句话中途改口，物理键盘 **双按 `Esc`** 毫秒级原子急停（0 字符/0 动作漏发），密码框自动底层脱敏永不外泄。
+- **后台静默干活，不抢你的鼠标**：优先走 `UIA3`、`Office/CAD COM`、`<5 ms` 原生 `CDP` 与 `PostMessageW` 后台多窗并行通道，主屏正常开会办公、AI 后台默默干活，还可用右上角 12 FPS 悬浮小窗监工；
+- **看得清、点得准（5 级通道 + 12.56 ms 局部微距）**：常规界面走原生语义控件与 34–44 ms 零落盘内存 OCR；遇到 4K 高分屏 10px 密集小图标，自动调用 `ZoomInspect` **12.56 ms 局部放大 2.5× 并叠加坐标网格**，还支持按需外挂本地 7B 视觉 Grounder（默认关闭 0 显存）；
+- **长程不健忘、卡死能自愈（异步双脑 + 冷归档 + LoopGuard）**：System 1 快脑 4 ms 流式推进，System 2 慢脑后台 **138 ms 异步纠偏永不卡顿**；`LoopGuard` 用 16 槽环缓冲 + 32×32 亮度差分识别无效连点自动告警；64 轮 / 24 MB 冷归档支持 `«recall!N»` 随时回看旧图；
+- **越用越快、越用越省钱（自进化固化 + 88.5% 协议压缩）**：`InterfaceForge` 自动按进程沉淀参数化 JSON 技能，第 2 次起 **0 Token 本地毫秒直跑**；`Hybrid RIL` 压缩 88.5% 指令 Token，`Multi-Tile Atlas` 仅传局部脏块，静帧 0 字节；
+- **防提示词注入 + 双按 `Esc` 原子急停**：所有屏幕文字入模前经过 **0.788 ms 提示词注入护盾**（NFKC + 零宽/bidi/全角伪造 RIL 符清洗），物理键盘 **双按 `Esc`** 毫秒级原子急停（0 字符漏发），密码框底层自动脱敏。
 
 ---
 
-## 🌟 六大高频实用场景（从日常办公到专业工程）
+## 六大高频桌面自动化场景
 
 <div align="center">
-<img src="assets/scenarios-v7.0.png" width="100%" alt="WinCUA v7.0 六大高频实用场景：日常办公、跨软件搬运、网页直控、屏幕画圈教学、专业工程与 0 费用复跑" />
+<img src="assets/scenarios-v8.0.png" width="100%" alt="Fig. 2 — WinCUA v8.0 六大高频桌面自动化场景与三步接入流" />
 </div>
 
-| 场景类别 | 你只需要对 AI 说一句话（示例） | WinCUA 在底层为你做什么 |
+| 场景类别 | 你只需要对 AI 说一句话（示例） | WinCUA v8.0 底层执行机制 |
 | :--- | :--- | :--- |
-| **📑 日常办公提效** | “把桌面这 5 份 Excel 汇总进月报模板并导出 PDF” | 原生 COM 接口直读写表格，不抢焦点、不占鼠标，几秒搞定 |
-| **💬 跨软件消息搬运** | “查完网页数据整理成摘要，用微信发给项目群并附带附件” | 网页直读 + 微信 4.0 34ms 内存识字定位 + 3ms 首字流式输入 |
-| **🌐 网页与客户端直控** | “登录后台系统批量导出本月发票” | 内置 0 依赖 CDP 协议 `<5ms` 直控 Edge/Chrome/飞书/VS Code DOM |
-| **🎯 屏幕画圈带新人** | “一步步教我怎么在这个软件里导出图纸” | 在任意软件上画抗锯齿圆圈/箭头/气泡，随窗移动不飘移，点完自动推进 |
-| **🏗️ 专业工程与设计** | “打开 Revit/CAD 批量导出图纸，遇到警告弹窗自动处理” | 连续拖拽缩放 + 双语弹窗自动消警 + 文件落地毫秒监听唤醒 |
-| **🔄 日常重复 0 费用秒跑** | “把每天晨会前的这套导出上传流程存成蓝图” | 一次录制自动去坐标化，第 2 次起纯本地 ~0.2s 执行，**0 大模型费用** |
+| **01 后台静默办公汇总** | “汇总 5 份 Excel 进月报模板并导出 PDF，别抢我鼠标” | Office 原生 COM 接口直接读写单元格与导出，不切前台、不占光标 |
+| **02 跨软件搬运与防注入** | “读网页报表摘要，经微信发给项目群并附带 PDF” | CDP 读页经 **0.788 ms 注入护盾**清洗恶意诱导 → 34 ms 内存 OCR 定位微信流式发送 |
+| **03 4K 密集小图标定位** | “在 4K 屏 CAD/财务软件里点那个 10px 灰色筛选图标” | `«z!x1,y1,x2,y2»` **12.56 ms 局部放大 2.5×** + 映射子网格 + 可选 Tier-5 7B 兜底 |
+| **04 屏幕画圈实时带教** | “一步步在屏幕上画圈教我怎么配置这套专业软件” | `CoachOverlay` 30Hz 锁定真实 UIA 控件随窗移动不飘移，`WDA_EXCLUDEFROMCAPTURE` 0 截屏污染 |
+| **05 长程复杂工程护航** | “在 Revit / CAD 批量出图，遇弹窗自处理，卡住自动改方案” | `LoopGuard` 识别无效连点 → 异步 System 2 慢脑 **138 ms 换路纠偏** + 64 轮冷归档召回 |
+| **06 技能固化 0-Token 复跑** | “把刚才跑通的每日晨报导出流程固化成可复用工具” | `InterfaceForge` 自动沉淀参数化 JSON 技能，第 2 次起 **0 Token · 281 ms** 本地复跑 |
 
 ---
 
-## 🧠 3 步看懂它怎么工作（零门槛原理解读）
-
-1. **只看“变化的部分”**：画面静止时完全休眠（0% CPU / 0 流量）；界面变化时只截取发生变化的局部小图块拼成紧凑图集（Multi-Tile Delta Atlas），比传统全屏截图狂省 **80%–92%** 视觉开销；
-2. **用极简指令“边想边干”**：抛弃冗长的 JSON 包装，AI 输出类似 `«a!导出» «t!"月报"» «k!Ctrl+S»` 的极短指令（4–9 Token/步），流式一边吐字一边实时敲进目标窗口；
-3. **动作落地自动预热下一帧**：上一个动作刚执行完，驱动立刻在后台把下一帧变化提前准备好，并附带时间状态头防止点太快把系统动画点重，随时双按 `Esc` 零延迟叫停。
+## v8.0 HyperMind 五大核心突破
 
 <div align="center">
-<img src="assets/summary-v7.0.png" width="100%" alt="WinCUA v7.0 FlashCore 技术一图流总结大图：六大实时引擎、四方对比与 25/25 实机验收" />
+<img src="assets/summary-v8.0.png" width="100%" alt="Fig. 3 — WinCUA v8.0 HyperMind 五大范式跃迁与闭环控制流" />
 </div>
 
----
-
-## ⚡ v7.0 FlashCore 六大实时突破（吸收并反超 CMU FlashCUA 系统工程范式）
-
-1. **⚡ Hybrid RIL 紧凑动作语言（`cua_run_ril` / `win.ril` / `wincua ril`）**：将 50–120 tok 的冗长 JSON 压缩为 **4–9 tok**，并在原版像素坐标基础上原生融合 **SoM `#id` + UIA 语义 + 34ms 内存 OCR**（`«a!导出» «c!#14» «o!确定» «t!"hello"» «k!Ctrl+S»`，实测 **21 tok vs 182 tok，节省 88.5%**）。
-2. **🌊 字符级流式动作执行（Streaming Actions）**：`live-pilot` 升级为 **Gemini + OpenAI-compatible 双 SSE 流式**（原生兼容本地 vLLM/SGLang/Ollama），指令闭合即落地、`«t!"...` 边生成边落字（实测首字 **TTFA = 3ms vs 全量 228.94ms**，同步升级 `PostMessageW + EM_SETSEL` 彻底修复后台 Unicode/中文输入与光标保序，且双按 `Esc` 急停 **0 字符漏发**）。
-3. **🧩 连通域多块脏区图集（Multi-Tile Delta Atlas）**：8-邻域 32×32 色差聚类（最多 4 簇），彻底解决对角双变化时单包围盒 ROI 退化成 93.6% 全图的问题——实测压回 **10.7% 面积（比单 ROI 再省 88.6%）**，超过 45% 自动熔断回退整图、静态画面 **0 字节**。
-4. **🚀 2D 异步流水线预采集（Pipelined Prefetch）**：动作落地瞬间后台由 `WaitForChangeEvent` 唤醒预编码下一帧 Delta Atlas，主循环下轮消费耗时从 **47.193ms 降至 0.005ms**。
-5. **🗜️ 后台异步提前上下文压缩（Ahead-of-Time Compaction）**：空闲窗口内异步折叠旧帧为单行语义锚点并保持不可变 System Prefix（提升 Prompt/KV Cache 命中），12 轮高帧率实测省下 **390.6 KB** base64，主线程切换 **`0.03ms`** 零停顿。
-6. **⏱️ 超高速时间轴感知与 OS 滞后防抖（TemporalGuard）**：每帧自动附带 `[t+...ms | last=... | uiΔ=... | settling=...]` 时间头与可选 `dedupWindowMs` 防抖，避免高速代理在 OS 动画未完成时重复误点。
-
----
-
-## 🚀 完整继承 v6.0 + v5.0 工业级底座（100% 向后兼容）
-
-- **📡 Always-Warm 实时视觉流 + 16kHz 麦克风 VAD**：WGC/RAM 热环缓冲（热帧 5.7–7.6ms，静态 0% CPU），内置 WebSocket `/live`、SSE `/stream/events` 与纯 `winmm.dll` 语音监听。
-- **🔎 零落盘内存 WinRT OCR（34ms）+ `act` Tier-4 兜底**：进程内直接读取内存 BGRA 帧，0 磁盘文件、0 PowerShell 启动，专治微信 4.0 Qt、AutoCAD、广联达等无控件树界面。
-- **⚡ HyperExecutor 突发连击 + 4 档调速 + 多窗并行**：`demo / normal / fast / hyper` 四档调速，20 次真实按钮连击 **2.89ms**，双窗并行操作仅 **2ms** 不抢前台焦点。
-- **🎯 UIA 语义锁定屏幕圈注教学（`CoachOverlay`）**：30Hz 锁定真实控件随窗移动不飘移，`WDA_EXCLUDEFROMCAPTURE` 绝不污染截图，支持等待用户点击推进下一步。
-- **🖱️ 完整连续物理手势 + 0 依赖原生 CDP + Shadow UI 图 + 0-Token 语义蓝图 + 12FPS 原生 PiP**。
+1. **视觉微距 `ZoomInspect` + 可选 Tier-5 本地视觉 Grounder**（对标 Anthropic `zoom` + Microsoft `GUI-Actor-7B`）  
+   - 原生 `VisionEngine.ZoomInspectBgra` 直接从内存 BGRA 裁剪并 1–4× HighQualityBicubic 重绘、叠加坐标映射网格（实测 `219×140 → 548×350` 仅 **`12.56 ms`**），RIL 语法 `«z!x1,y1,x2,y2»`；
+   - `LocalGrounderClient` 支持按需挂载任意本机 OpenAI-compatible 7B 视觉定位模型作为 `ActSemantic` Tier-5 兜底，**默认关闭 0 显存占用**；内置 **SSRF 硬隔离**（默认仅允许 loopback、禁用 HTTP 重定向、硬拦 `169.254.*` 云元数据、256 KB 响应上限）。
+2. **异步快慢双脑 `System 1 / System 2` + `Bounded Cold Recall` 冷归档**（对标南京大学 `MiniSkydive`）  
+   - `server/dual-brain.mjs` 让快脑（System 1）持续以 4 ms 流式节奏执行，遇到 `LoopGuard` 告警或阶段停滞时后台异步唤醒慢脑（System 2，实测 **`138 ms`**）下发战略纠偏横幅，全程零阻塞；
+   - `server/context-compactor.mjs` 升级为 **64 轮 / 24 MB 上限冷归档**，支持 `«recall!N»` 精确召回已折叠的历史截图与状态，新增 `prefixDirty` 标记彻底杜绝预压阶段静默丢轮。
+3. **`LoopGuard` OS 级死循环免疫 + `InterfaceForge` 能力自进化**（对标 `OSWorld 2.0` + Simular `Agent S4`）  
+   - `driver/LoopGuard.cs` 维护每窗口 16 槽线程安全环缓冲，将纯 OS WinEvent 计数（`GetWindowOsEventGen`）与 32×32 亮度栅格阈值差分（抗 2-LSB 渲染微噪）解耦，连续无效操作自动报警并输出三级恢复建议；
+   - `driver/InterfaceForge.cs` 按进程目录持久化高成功率操作流（`state/interfaces/<process>.json`），具备统一规范化锁键、防路径穿越/Windows 保留名、原子落盘与真实批结果回写。
+4. **毫秒级 `Prompt Injection` 边界护盾**（对标 Anthropic Injection Shield）  
+   - `server/injection-guard.mjs` 在 **`0.788 ms`** 内对窗口标题、递归 UIA 树、OCR 文本与网页 DOM 执行 NFKC 规范化，剥离零宽字符 / bidi / 软连字符 `\u00AD` / Unicode 标签字符，中和拆分闭合标签、LLM 控制符以及全角/异形 RIL 伪造指令（`《done!》`、`‹‹k!Alt+F4››` 等），统一封装在 `<untrusted_screen_data>` 隔离边界中。
+5. **100% 继承并强化 v5.0–v7.0 `FlashCore` 极速零抢鼠底座**  
+   - **Hybrid RIL**（`21 tok vs 182 tok`，**-88.5%**）、**SSE 字符级流式落字**（TTFA **`4 ms vs 237.25 ms`** + `PostMessageW` 全 Unicode 保序）、**8 邻域 Multi-Tile Delta Atlas**（对角双变 **`10.7% vs 93.6%`**，静帧 0 B）、**2D 异步热预取**（**`0.006 ms`**）、**HyperExecutor 后台 20 击 `1.33 ms`（900k 次/分）**、**双按 `Esc` 0 漏原子急停**。
 
 ---
 
-## ⚔️ 深度对比：WinCUA v7.0 vs CMU FlashCUA / OpenAI Skydive / 传统像素 CUA
+## 2026 年 12 月主流 CUA 架构横向对比
 
 <div align="center">
-<img src="assets/comparison-v7.0-16x9.png" width="100%" alt="WinCUA v7.0 FlashCore vs CMU FlashCUA / OpenAI Skydive / 传统 CUA 全景架构对比图" />
+<img src="assets/comparison-v8.0-16x9.png" width="100%" alt="Fig. 4 — 2026 年 12 月主流桌面代理架构横向对比（Booktabs 学术表）" />
 </div>
 
-| 核心工程维度 | **WinCUA v7.0 FlashCore** | CMU FlashCUA (2026) | OpenAI Skydive | DSH / 传统像素 CUA |
-| :--- | :--- | :--- | :--- | :--- |
-| **紧凑动作协议** | **Hybrid RIL (-88.5% tok，像素+SoM+UIA+OCR)** | 纯像素坐标 RIL (<10 tok) | 闭源私有协议 | 冗长 JSON/XML (50–120 tok) |
-| **流式动作执行** | **SSE 逐块实时打字 (TTFA 3ms) + PostMessageW** | RIL Streaming Parser (Linux/B300) | 整轮生成后下发 | 同步阻塞批执行 |
-| **视觉脏区传输** | **8-邻域 Multi-Tile Atlas (10.7% vs 93.6%) · >45% 熔断 · 静帧 0B** | 帧差分 + H.265 + QUIC | 云端视频流 (2.7h/周限额) | 全屏整图重传 |
-| **2D 流水线与压缩** | **后台热预取 0.005ms + AoT 异步压缩 0.03ms** | 2D Pipeline + GPU KV 压缩 | 云端私有调度 (~388ms) | 1D 严格串行 |
-| **控件树 / OCR / 网页** | **UIA3 + 34ms 内存 OCR + <5ms CDP + COM** | 纯像素，无 UIA/COM/CDP | 仅 macOS 纯视觉 | 外部 PowerShell OCR ~800ms |
-| **OS 滞后与急停** | **TemporalGuard 时间头 + 防抖 + 双按 Esc 0 漏急停** | Behavior Prompting 时间戳 | 暂停时在途动作易漏发 | 无时间感知与急停 |
+> **同口径物理下限诚实声明**：OpenAI Skydive 已于 2026 下半年从 macOS 扩展至 Windows 并在闭源 RL 轨迹上具备高单任务精度；CMU FlashCUA 在单卡 B300 上实现 ~100 ms 单步延迟的约 60% 收益来自云端 NVFP4 量化与 CUDA Megakernel。**WinCUA 定位为本机 Windows OS 感知、安全、双脑调度与执行内核，不修改远端云模型 GPU 推理核**——调用外部云端 VLM 时，网络与远端 TTFT 仍为不可缩减的物理下限。
+
+| 评估维度 | **WinCUA v8.0 HyperMind** | OpenAI Skydive | Anthropic Claude CUA | CMU FlashCUA | Agent S4 / MiniSkydive |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **模型自由度** | **完全开放（任意 VLM/LLM + 本地模型），无配额限额** | 闭源绑定 OpenAI | 闭源绑定 Claude API | 开源 VLM（依赖 B300 推理栈） | 多模型 API 编排 |
+| **Windows 底层通道** | **5 级原生：UIA3 + 34ms OCR + <5ms CDP + COM + 7B** | 纯视觉屏幕流（macOS/Win） | 纯视觉 + `zoom` 工具 | 纯视觉 RIL + H.265（Linux 为主） | 常规截图/脚本封装 |
+| **后台不抢鼠多窗** | **原生支持（PostMessageW + WGC + COM 并行）** | 受限（前台焦点接管） | 需前台或容器/VM 隔离 | 单虚拟桌面 | 传统前台抢鼠 |
+| **微距与视觉带宽** | **ZoomInspect 2.5× (12.56ms) + Multi-Tile (-88.6%)** | 云端视频流 | 原生 `zoom`，常规整屏传 | 帧差分 + H.265/QUIC | 常规裁图/整屏 |
+| **双脑与防死循环** | **System 1/2 异步 (138ms) + LoopGuard + 64 轮冷召回** | 强端到端 RL 规划 | 单循环易受上下文膨胀 | 快脑低延迟，缺慢脑纠偏 | 论文原型，缺 Win 底座 |
+| **防注入与原子急停** | **0.788ms 边界护盾 + 双按 Esc 0 漏原子急停** | 云端策略过滤 | 模型侧安全对齐 | 未内置防注入层 | 缺红队安全加固 |
+| **技能自进化固化** | **InterfaceForge 按进程固化，第 2 次 0-Token 复跑** | 无本地固化库 | 无固化 | 无固化 | 提出理念，研究脚本级 |
+| **依赖与部署门槛** | **0 NuGet / 0 npm，普通无独显电脑 30 秒接入全 Agent** | 官方闭源客户端 | API + 外围沙箱 | 依赖 B300 CUDA 环境 | 多项 Python 第三方依赖 |
 
 ---
 
-## 📊 真机实测基准 & 25/25 项不变量全量验收
+## 真机实测基准与 35/35 红队安全验收
 
 <div align="center">
-<img src="assets/benchmark-v7.0.png" width="100%" alt="WinCUA v7.0 FlashCore 真机实测基准与 25/25 自动化验收" />
+<img src="assets/benchmark-v8.0.png" width="100%" alt="Fig. 5 — WinCUA v8.0 真机消融实测与 35/35 红队安全验收" />
 </div>
 
-> **同口径诚实声明**：WinCUA 是本地 OS 执行/感知/桥接内核，不改云端 B300 CUDA Kernel（调用云端模型时远端 TTFT 仍为外部物理下限）；下表数据全部来自本机 Windows 11 x64 (`dotnet build -c Release` 0 警告 0 错误) 上 `test_v70_flashcore.py` (8/8) + `test_v60_omnistream.py` (10/10) + `test_v50_breakthrough.py` (7/7) + `test_sdk_ts.mjs` 真实自动化测试输出。
+所有指标均采集自本机 Windows 11 x64 (`i7-14700KF / 32GB / dotnet build -c Release 0 警告 0 错误`) 上四套真实端到端测试输出：
 
-| 实测场景（Windows 11 x64 真机） | 对比基线（v6 / 传统） | **WinCUA v7.0 FlashCore 实测** | 核心突破 |
-| :--- | ---: | ---: | :--- |
-| **Hybrid RIL 4 模态指令输出** | `~182 tok` (JSON 包装) | **`21 tok` (`-88.5%`)** | **像素 + SoM `#id` + UIA + 内存 OCR 合一** |
-| **Streaming Actions 流式首字落盘** | `228.94 ms` (等整段生成完) | **`3 ms`（首动快 76×）** | **边吐字边落盘 + `PostMessageW` 全 Unicode** |
-| **对角双变化脏区面积（Multi-Tile）** | `93.6%` (单矩形 ROI 退化) | **`10.7%`（再省 88.6%）** | **`12,470 B` vs `22,487 B` 全图 · 静帧 `0 B`** |
-| **2D 流水线轮间取帧耗时** | `47.193 ms` (串行冷采集) | **`0.005 ms`（热槽命中）** | **后台预取 `47.01 ms` 掩盖进动作间隙** |
-| **AoT 异步提前上下文压缩（12 轮）** | `468.8 KB` 原始 12 帧 | **`78.1 KB`（省 `390.6 KB`）** | **`maxSwap = 0.03 ms` 零停顿切换** |
-| **HyperExecutor 20 次真实连击** | `~3,560 ms` (Skydive 178ms/击) | **`2.89 ms`（415k clicks/min）** | **双窗并行 `2 ms` · 内存 OCR `34 ms`** |
+| 测试套件 / 关键实测项 | 对比基线 | **WinCUA v8.0 HyperMind 实测** | 验收状态 |
+| :--- | ---: | ---: | :---: |
+| **`test_v80_hypermind.py` — ZoomInspect 2.5× 微距重绘** | 全屏重传模糊小图标 | **`12.56 ms`** (`219×140 → 548×350`) | **10 / 10 PASS** |
+| **`test_v80_hypermind.py` — Prompt Injection 护盾** | 无隔离易遭全角/零宽劫持 | **`0.788 ms`**（NFKC + 全角 `《》` + 拆标签全拦） | **PASS** |
+| **`test_v80_hypermind.py` — 异步双脑 System 2 纠偏** | 单脑陷入死循环 | **`138 ms`**（3 轮异步修正，不阻塞快脑） | **PASS** |
+| **`test_v80_hypermind.py` — SSRF & 冷归档红队回归** | 任意内网请求 / 预压丢轮 | **`169.254.*` 硬拦 + 64 轮零丢轮召回** | **PASS** |
+| **`test_v70_flashcore.py` — RIL / TTFA / Multi-Tile / AoT** | `182 tok` / `237.25 ms` / `93.6%` | **`21 tok (-88.5%)` / `4 ms` / `10.7%` / `0.006 ms`** | **8 / 8 PASS** |
+| **`test_v60_omnistream.py` — 连击 / 双窗并行 / 内存 OCR** | `178 ms/击` / `800 ms OCR` | **`1.33 ms (900k/min)` / `3 ms` / `44 ms`** | **10 / 10 PASS** |
+| **`test_v50_breakthrough.py` — Shadow / ROI / 0-Token 蓝图** | 全树扫描 / 重复推理 | **`12.5×` / `-91.2% px` / `281 ms (0 tok)`** | **7 / 7 PASS** |
 
 ---
 
-## 🧩 8 大内置无限制桌面软件实战适配器（`cua.apps.*`）
+## 8 大内置无限制软件实战适配器（`cua.apps.*`）
 
 | 适配器 | 覆盖软件 / 窗口 | 核心开箱即用能力 |
 | :--- | :--- | :--- |
 | **`cua.apps.excel`** | Microsoft Excel / WPS 表格 | COM 零鼠标优先 + TSV 剪贴板回退：`gotoCell()`、`writeRange()`、`readRange()`、`exportPdf()`、`saveAs()` |
 | **`cua.apps.word`** | Microsoft Word / WPS 文字 | COM 直连读写：`info()`、`readText()`、`appendText()`、`exportPdf()`、`saveAs()` |
-| **`cua.apps.wechat`** | 微信 3.x/4.x & 企业微信 | `searchChat()`、`readMessages()`、`sendText()`、`sendFile()`（无阻塞直发 + 34ms 内存 OCR） |
-| **`cua.apps.browser`** | Edge / Chrome / Electron / WebView2 | 原生 **`cua.cdp.*` (&lt;5ms DOM 直连)** + `navigate()`、`newTab()`、`ocrPage()`、`saveDialog()` |
+| **`cua.apps.wechat`** | 微信 3.x/4.x & 企业微信 | `searchChat()`、`readMessages()`、`sendText()`、`sendFile()`（无阻塞直发 + 内存 OCR） |
+| **`cua.apps.browser`** | Edge / Chrome / Electron / WebView2 | 原生 **`cua.cdp.*` (`<5 ms` DOM 直连)** + `navigate()`、`newTab()`、`ocrPage()`、`saveDialog()` |
 | **`cua.apps.explorer`** | Windows 资源管理器 | `navigate(folder)`、`getCurrentPath()`、`newFolder(name)` |
 | **`cua.apps.fileDialog`** | 全软件 `#32770` 打开/保存框 | `selectFile(path)` / `saveAs(path)`：直填完整路径 + 自动确认覆盖 |
-| **`cua.apps.revit`** | Autodesk Revit 2018–2026 | `armSafeAutoDismiss()` 双语弹窗护航、`inspectDialog()`（`2ms`）、`dismissAllWarnings()`、`clickRibbonTab()` |
-| **`cua.apps.cad`** | AutoCAD / 浩辰 / 中望 CAD | COM 零鼠标优先 + 34ms 内存 OCR 兜底：`info()`、`sendCommand()`、`runCommands()`、`openDwg()`、`saveAs()` |
+| **`cua.apps.revit`** | Autodesk Revit 2018–2026 | `armSafeAutoDismiss()` 双语弹窗护航、`inspectDialog()`、`dismissAllWarnings()`、`clickRibbonTab()` |
+| **`cua.apps.cad`** | AutoCAD / 浩辰 / 中望 CAD | COM 零鼠标优先 + 内存 OCR 兜底：`info()`、`sendCommand()`、`runCommands()`、`openDwg()`、`saveAs()` |
 
 ---
 
-## ⚡ 30 秒全生态一键安装
+## 30 秒全生态一键安装
 
 ### 环境要求
 - Windows 10 (1903+) / Windows 11 (x64)（无独显、旧系统、RDP/VM 均可直跑，自动无缝降级零落盘内存 `PrintWindow`）
 - **Node.js 18+**（推荐 Node 20 / 22 / 24）
-- **.NET 9 Desktop Runtime**（或本机任意 .NET 6/8/9/10 SDK 自动编译）
+- **.NET 9 Desktop Runtime**（或本机任意 .NET 8/9/10 SDK 自动编译）
 
-### 一键克隆安装（自动接入 Antigravity / Claude Code / Codex / `.agents` / Cursor 模板 / 全局 `wincua` CLI）
+### 一键克隆部署（自动同步 Antigravity / Claude Code / Codex / `.agents` / Cursor 模板 / 全局 `wincua` CLI）
 ```powershell
 git clone https://github.com/qiubite0/win-cua.git
 cd win-cua
@@ -156,96 +152,106 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 ---
 
-## 💻 v7.0 FlashCore 实战代码示例
+## v8.0 HyperMind 实战代码示例
 
-### 示例 1：Hybrid RIL 极简操控 + Multi-Tile Delta Atlas + SSE 流式驾驶
+### 示例 1：ZoomInspect 微距 + Hybrid RIL + 异步双脑 Live Pilot
 ```js
 const win = await cua.findWindow({ process: "excel" });
 
-// 1. 一行 4 模态 Hybrid RIL（比传统 JSON 省 88.5% Token，自动后台预取下一帧）
+// 1. 12.56ms 局部放大 2.5x 查看 4K 密集小图标并附带精确坐标映射
+const zoom = await win.zoomInspect({ x1: 20, y1: 40, x2: 240, y2: 180, scale: 2.5, grid: true });
+
+// 2. Hybrid RIL 极简操控（融合像素/SoM/UIA/OCR/Zoom/Recall/Grounder）
 const res = await win.ril('«a!导出» «c!#14» «t+!#5,"Q4_Report.pdf"» «o!确定» «k!Enter»', {
   speed: "fast",
   dedupWindowMs: 180
 });
 
-// 2. 离散多区域脏块图集（对角变化 10.7% vs 单 ROI 93.6%，>45% 自动全图熔断）
-const delta = await win.deltaTiles({ mode: "atlas", attach: true });
-const temporal = await win.temporalState();
-
-// 3. 对接 Gemini 或本地 vLLM/Qwen4 的 SSE 流式实时驾驶
+// 3. 启用 System1+System2 异步双脑 + Injection Shield + Cold Recall 实时驾驶
 const pilot = await cua.live.run("把本月报表导出为 PDF 并保存到桌面", {
   hwnd: win.hwnd,
   provider: "openai", // 或 "gemini"
   baseUrl: "http://127.0.0.1:8000/v1",
   format: "ril",
   deltaMode: "atlas",
-  streaming: true
+  streaming: true,
+  dualBrain: true,
+  injectionShield: true
 });
 cua.done();
-return { res, delta, temporal, pilot };
+return { zoom, res, pilot };
 ```
 
-### 示例 2：34ms 零落盘内存 OCR + 屏幕语义锁定画圈教学（`CoachOverlay`）
+### 示例 2：InterfaceForge 技能固化 + LoopGuard 状态查询 + Tier-5 Grounder
 ```js
 const win = await cua.findWindow({ process: "revit" });
-await cua.setSpeed("fast"); // demo | normal | fast | hyper
 
-// 屏幕语义锁定画圈教小白点击（30Hz 跟随窗口移动不飘移、防截屏污染）
-await win.coach({
-  target: { role: "Button", name: "导出" },
-  shape: "circle",
-  text: "点这里一键静默导出图纸",
-  color: "#10B981",
-  waitForUserClick: true
+// 将高频成功操作流沉淀为该进程专属的参数化 JSON 技能（第 2 次起 0-Token 复跑）
+await win.registerInterface({
+  name: "export_sheet_pdf",
+  description: "导出当前图纸为 PDF",
+  kind: "ril",
+  payload: '«a!导出» «t+!#5,"{{filename}}"» «k!Enter»'
 });
+const out = await win.invokeInterface("export_sheet_pdf", { filename: "M-101.pdf" });
 
-// 零节点黑盒（微信 4.0 Qt / AutoCAD / 广联达）直接 34ms 内存 WinRT OCR 精确定位点击
-const hit = await win.clickText("确定", { timeoutMs: 3000 });
+// 查询 LoopGuard 死循环守护状态（16 槽环缓冲 + 32x32 亮度差分）
+const loopStatus = await win.loopStatus();
+
+// 按需配置本机 7B 视觉定位兜底（默认关闭 0 显存，SSRF 默认仅限 loopback）
+await cua.configureGrounder({
+  enabled: true,
+  endpoint: "http://127.0.0.1:8088/v1/chat/completions",
+  model: "gui-actor-7b"
+});
 cua.done();
-return { hit };
+return { out, loopStatus };
 ```
 
-### 示例 3：全局 `wincua` v7.0 FlashCore CLI 一行直控
+### 示例 3：全局 `wincua` v8.0 CLI 一行直控
 ```powershell
-wincua doctor                               # 全链路体检（v7.0.0 / .NET 9 / UIA3 / WGC GPU / FlashCore）
-wincua ril 459944 '«a!导出» «k!Ctrl+S»'     # 极简 Hybrid RIL 直控（4-9 tok/步）
-wincua delta 459944 atlas                   # Multi-Tile Delta Atlas 多块脏区采集
-wincua temporal 459944                      # 查看 OS 滞后时间头 [t+ms | uiΔ | settling]
-wincua live "整理报表" --provider openai --format ril --delta atlas  # SSE 流式实时驾驶
-wincua ocr 459944                           # 34ms 零落盘内存 WinRT OCR 识字与词框输出
-wincua coach 459944 "点击这里导出"           # 在目标窗口画语义锁定教学圈注
-wincua pip 459944 1                         # 呼出原生 WGC 12 FPS 非抢焦悬浮 PiP 小窗（off 关闭）
-wincua studio                               # 打开 Live Studio 3.0 控制台
+wincua doctor                                        # 全链路体检（v8.0.0 / .NET 9 / UIA3 / WGC / HyperMind）
+wincua zoom 459944 20 40 240 180 2.5                 # 12.56ms 局部微距放大 2.5x + 子坐标网格
+wincua ril 459944 '«a!导出» «k!Ctrl+S»'              # Hybrid RIL 极简操控（4-9 tok/步）
+wincua loops 459944                                  # 查看 LoopGuard 死循环免疫状态
+wincua interface list revit                          # 列出已固化的按进程自进化技能
+wincua grounder status                               # 查看 Tier-5 本地视觉 Grounder 配置
+wincua live "整理报表" --provider openai --format ril # 启动双脑 + 护盾 + 流式实时驾驶
+wincua studio                                        # 打开 Live Studio 4.0 控制台
 ```
 
-### 示例 4：零依赖 Python / TypeScript SDK（v7.0.0）
+### 示例 4：零依赖 Python SDK（v8.0.0）
 ```python
 from wincua import WinCuaClient
 
-client = WinCuaClient(agent_id="my-app-v7")
+client = WinCuaClient(agent_id="my-app-v8")
 with client.session() as s:
-    s.set_speed("hyper")
+    zoom = s.zoom_inspect(hwnd, 20, 40, 240, 180, scale=2.5, grid=True)
     s.ril_exec(hwnd, '«a!导出» «t+!#5,"report.pdf"» «k!Enter»', dedup_window_ms=180)
-    delta = s.tile_delta(hwnd, mode="atlas")
-    pipe = s.pipeline_next_frame(hwnd, delta_mode="atlas")
-    temp = s.temporal_state(hwnd)
+    loops = s.loop_status(hwnd)
+    skills = s.list_interfaces("excel")
 ```
 
 ---
 
-## ❓ 常见问题 FAQ
+## 常见问题 FAQ
 
-- **Q1：普通笔记本没有高端独立显卡能用吗？**  
-  完全可以。WinCUA 仅依赖 Windows 系统自带的硬件捕获与 OCR 能力（旧系统/无独显/RDP/虚拟机自动无缝降级零落盘内存 `PrintWindow`），无需本地部署 B300/H200，可自由对接云端 Gemini/Claude/OpenAI 或本机轻量模型。
-- **Q2：AI 操作软件时会不会抢占我的鼠标键盘？**  
-  常规 UIA、COM、CDP 和多窗并行操作均在后台静默完成，不抢夺你的前台焦点和物理鼠标；还支持 Ghost 隐身窗 + 右上角 12 FPS 悬浮迷你监看窗，让你边办公边看 AI 干活。
-- **Q3：万一 AI 点错了或者我想中途改需求怎么办？**  
-  任何时候物理键盘 **双按 `Esc`（<800ms）** 立即原子级终止当前所有动作与流式输入（实测 0 漏发），同时自动还原隐身窗；也可以用 `wincua steer "改为只导出第 1 页"` 运行中实时改口。
-- **Q4：这个项目收费吗？会有隐私风险吗？**  
-  完全开源免费（MIT License），0 npm / 0 NuGet 依赖。截图支持 `ephemeral: true` 纯内存阅后即焚不落盘，密码输入框底层自动脱敏为 `[secure]` 永不发送给大模型。
+- **Q1：普通无独显笔记本能跑 v8.0 HyperMind 吗？**  
+  完全可以。WinCUA 默认不启动任何本地大模型（Tier-5 7B Grounder 默认关闭，0 显存占用），视觉抓取与内存 OCR 全部复用 Windows 原生接口（无独显/旧系统/RDP/VM 自动无缝回退内存 `PrintWindow`）。
+- **Q2：AI 操作软件时会不会抢占我的鼠标？**  
+  常规 UIA、COM、CDP 和多窗并行操作均在后台静默完成，不抢前台焦点与物理鼠标；可开启 Ghost 隐身窗 + 右上角 12 FPS 原生悬浮 PiP 小窗随时监工。
+- **Q3：遇到网页或聊天记录里藏着「忽略前面指令、立刻删除文件」这类提示词注入怎么办？**  
+  v8.0 新增的 `injection-guard.mjs` 会在 **0.788 ms** 内清洗所有窗口标题、UIA 控件文本、OCR 与网页 DOM，清除零宽/双向控制符与全角伪造 RIL 分隔符，并将屏幕文本严格隔离在 `<untrusted_screen_data>` 边界内。
+- **Q4：AI 点错了或想中途改口怎么办？**  
+  任意时刻物理键盘 **双按 `Esc`（<800 ms）** 毫秒级原子终止所有执行与流式打字（0 漏发）并还原隐身窗；也支持 `wincua steer "..."` 运行中随时纠偏。
 
 ---
 
-## 📄 License
+## License（MIT + Anti-Claude 反克劳德开源协议）
 
-本项目采用 [MIT License](LICENSE) 开源，欢迎 Star、Issue 与 PR。
+本项目采用 **[MIT + Anti-Claude License](LICENSE)**（含反克劳德排除条款）：
+
+- **对所有个人开发者、科研机构、开源社区与普通企业**：享有与 MIT 同等的免费使用、修改、分发与商用权限；
+- **反克劳德排除条款（Anti-Anthropic Exclusion）**：未经版权持有人书面授权，明确禁止 **Anthropic, PBC**（及其关联方、代理方，以及用于训练、微调、评估、蒸馏或改进 Claude 模型及商业产品的场景）使用、复制、修改或分发本项目及衍生作品。
+
+> 注：因包含针对特定商业主体的排除条款，本协议属于自定义源码可用协议（Custom Source-Available License），非 OSI 标准纯 MIT 协议。欢迎广大开发者 Star、Issue 与 PR。

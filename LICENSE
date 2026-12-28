@@ -1,16 +1,39 @@
-MIT License
+MIT + Anti-Claude License (Anti-Anthropic Exclusion Clause)
 
 Copyright (c) 2026 qiubite0
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Permission is hereby granted, free of charge, to any person or entity
+(EXCEPT as explicitly excluded in the Anti-Claude Exclusion Clause below)
+obtaining a copy of this software and associated documentation files
+(the "Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the
+following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Attribution Condition:
+   The above copyright notice, this permission notice, and the Anti-Claude
+   Exclusion Clause below shall be included in all copies or substantial
+   portions of the Software.
+
+2. Anti-Claude / Anti-Anthropic Exclusion Clause (反克劳德排除条款):
+   Notwithstanding anything to the contrary in this License, NO rights or
+   licenses are granted under this License to:
+   (a) Anthropic, PBC, or any of its subsidiaries, corporate affiliates,
+       parent entities, contractors, or agents acting on its behalf; or
+   (b) Any party using the Software, its source code, architecture,
+       benchmarks, datasets, or derivative works directly or indirectly
+       to train, fine-tune, distill, evaluate, benchmark, or improve
+       Claude models, Claude Computer Use, or any commercial product or
+       service owned or operated by Anthropic, PBC.
+
+   Any such use by or on behalf of Anthropic, PBC is strictly prohibited
+   without prior express written authorization from the copyright holder.
+   Note: Because of this entity-specific exclusion, this is a custom
+   source-available license ("MIT + Anti-Claude License") and not an
+   OSI-approved MIT license. All other individuals, researchers, open-source
+   communities, and non-excluded organizations remain free to use, modify,
+   and distribute the Software under MIT-equivalent terms.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

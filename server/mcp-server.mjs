@@ -12,6 +12,7 @@ import { ComBridge, buildComApi } from "./com-worker.mjs";
 import { buildAppAdapters } from "./app-adapters.mjs";
 import { CdpBridge } from "./cdp-bridge.mjs";
 import { runLivePilot } from "./live-pilot.mjs";
+import { sanitizeScreenText } from "./injection-guard.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1021,7 +1022,47 @@ function createWindowHandle(hwnd, attachedImages) {
         waitChangeMs: Number(opts.waitChangeMs) || 0
       }),
 
-    temporalState: () => driver.call("temporal_state", { hwnd: numHwnd })
+    temporalState: () => driver.call("temporal_state", { hwnd: numHwnd }),
+
+    // WinCUA v8.0 HyperMind window helpers
+    async zoomInspect(x1, y1, x2, y2, opts = {}) {
+      const res = await driver.call("zoom_inspect", {
+        hwnd: numHwnd,
+        x1: Number(x1) || 0,
+        y1: Number(y1) || 0,
+        x2: Number(x2) || 1000,
+        y2: Number(y2) || 1000,
+        coordSpace: opts.coordSpace ?? "norm1000",
+        upscale: typeof opts.upscale === "number" ? opts.upscale : 2.0,
+        quality: Number(opts.quality) || 86,
+        drawSubGrid: opts.drawSubGrid !== false
+      });
+      if (opts.attach && res?.base64) {
+        attachedImages.push({ mimeType: res.mimeType || "image/jpeg", data: res.base64 });
+      }
+      return res;
+    },
+
+    loopStatus: () => driver.call("loop_guard_status", { hwnd: numHwnd }),
+    loopReset: () => driver.call("loop_guard_reset", { hwnd: numHwnd }),
+
+    groundVisual: (query, opts = {}) =>
+      driver.call("ground_visual", {
+        hwnd: numHwnd,
+        query: String(query ?? ""),
+        clickAfter: Boolean(opts.clickAfter),
+        button: opts.button ?? "left",
+        clicks: Number(opts.clicks) || 1
+      }),
+
+    invokeInterface: (name, vars = {}, opts = {}) =>
+      driver.call("interface_invoke", {
+        hwnd: numHwnd,
+        process: opts.process ?? null,
+        name: String(name ?? ""),
+        vars,
+        speed: opts.speed ?? null
+      }, 120000)
   };
 
   return handle;
@@ -1544,6 +1585,57 @@ function buildCuaApi(attachedImages, controlFlags, rpcDriver = driver, perm = nu
 
     temporalState: (hwnd) => driver.call("temporal_state", { hwnd: Number(hwnd) || 0 }),
 
+    // WinCUA v8.0 HyperMind APIs
+    zoomInspect: (hwnd, x1, y1, x2, y2, opts = {}) =>
+      driver.call("zoom_inspect", {
+        hwnd: Number(hwnd) || 0,
+        x1: Number(x1) || 0,
+        y1: Number(y1) || 0,
+        x2: Number(x2) || 1000,
+        y2: Number(y2) || 1000,
+        coordSpace: opts.coordSpace ?? "norm1000",
+        upscale: typeof opts.upscale === "number" ? opts.upscale : 2.0,
+        quality: Number(opts.quality) || 86,
+        drawSubGrid: opts.drawSubGrid !== false
+      }),
+
+    loopGuard: {
+      status: (hwnd = 0) => driver.call("loop_guard_status", { hwnd: Number(hwnd) || 0 }),
+      reset: (hwnd = 0) => driver.call("loop_guard_reset", { hwnd: Number(hwnd) || 0 })
+    },
+
+    interfaces: {
+      learn: (process, name, payload, opts = {}) =>
+        driver.call("interface_learn", {
+          process,
+          name,
+          payload,
+          description: opts.description ?? "",
+          kind: opts.kind ?? "ril",
+          params: Array.isArray(opts.params) ? opts.params : [],
+          windowClass: opts.windowClass ?? null
+        }),
+      list: (process = null) => driver.call("interface_list", { process }),
+      invoke: (hwnd, name, vars = {}, opts = {}) =>
+        driver.call("interface_invoke", { hwnd: Number(hwnd) || 0, process: opts.process ?? null, name, vars, speed: opts.speed ?? null }, 120000),
+      delete: (process, name) => driver.call("interface_delete", { process, name })
+    },
+
+    grounder: {
+      configure: (opts = {}) => driver.call("grounder_configure", opts),
+      status: () => driver.call("grounder_status", {}),
+      ground: (hwnd, query, opts = {}) =>
+        driver.call("ground_visual", {
+          hwnd: Number(hwnd) || 0,
+          query: String(query ?? ""),
+          clickAfter: Boolean(opts.clickAfter),
+          button: opts.button ?? "left",
+          clicks: Number(opts.clicks) || 1
+        })
+    },
+
+    sanitizeScreenText: (text, opts = {}) => sanitizeScreenText(text, opts),
+
     async reloadDriver() {
       try { await driver.call("shutdown", {}, 3000); } catch {}
       driver.disconnect();
@@ -1758,13 +1850,13 @@ const TOOLS = [
   {
     name: "cua_get_api_reference",
     description:
-      "Return the complete WinCUA v7.0 FlashCore JavaScript & Hybrid RIL API reference (Hybrid RIL 75-85% token compression, token-by-token Streaming Actions, Multi-Tile Delta Atlas, 2D Pipelined Prefetch, AoT Context Compaction, Behavior Temporal Guard, Always-Warm StreamEngine, Native WinRT OCR, Audio VAD + SSE Live Pilot, CDP DOM Bridge, HyperExecutor Burst/Parallel, CoachOverlay, Double-Esc Atomic Abort, Shadow UI Graph, RouteOracle, 0-Token Recipes, PiP, Ghost Mode, COM & 8 app adapters).",
+      "Return the complete WinCUA v8.0 HyperMind JavaScript & Hybrid RIL API reference (Lossless ZoomInspect «z!x1,y1,x2,y2», System1/System2 Dual-Brain SSE Live Pilot, Cold-Archive On-Demand Recall «recall!step», LoopGuard Stagnant-State Breaker, Prompt Injection Boundary Shield, Agent-S4-style Evolving InterfaceForge, Pluggable Tier-5 Local Grounder «g!desc», plus full v7.0 FlashCore & v6.0 OmniStream).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
     name: "cua_run_ril",
     description:
-      "Execute ultra-compact WinCUA v7.0 FlashCore Hybrid RIL commands directly inside WinCuaDriver (4-9 tokens/action vs 50+ JSON tokens, zero VM overhead). Supports «c!x,y» (0..1000 norm coords), «c!#14» (SoM badge), «a!Export» (UIA/OCR semantic), «o!OK» (35ms RAM OCR), «t!\"text\"», «k!Ctrl+S», «d!x1,y1>x2,y2», «s!-3», «w!250», «done!msg» (ASCII <<...>> also accepted) with automatic post-action 2D prefetch & OS-lag TemporalGuard.",
+      "Execute ultra-compact WinCUA v8.0 HyperMind Hybrid RIL commands directly inside WinCuaDriver (4-9 tokens/action vs 50+ JSON tokens, zero VM overhead). Supports «c!x,y», «c!#14», «a!Export», «o!OK», «g!IconDesc» (Tier-5 local grounder), «z!x1,y1,x2,y2» (lossless high-res zoom inspect), «recall!step», «t!\"text\"», «k!Ctrl+S», «d!x1,y1>x2,y2», «s!-3», «w!250», «done!msg» with automatic 2D prefetch, TemporalGuard & LoopGuard.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1943,7 +2035,7 @@ async function handleRpc(req) {
           result: {
             protocolVersion: clientVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: "win-cua", version: "7.0.0" }
+            serverInfo: { name: "win-cua", version: "8.0.0" }
           }
         });
       }

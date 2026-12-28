@@ -4,8 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wincua"
-version = "7.0.0"
-description = "Zero-dependency Python SDK for WinCUA v7.0 FlashCore Real-Time Hybrid-RIL Windows Desktop Kernel"
+version = "8.0.0"
+license = { text = "MIT + Anti-Claude License (Anthropic PBC Excluded)" }
+description = "Zero-dependency Python SDK for WinCUA v8.0 HyperMind Dual-Brain Self-Evolving Real-Time Windows Desktop Kernel"
 requires-python = ">=3.9"
 dependencies = []
 

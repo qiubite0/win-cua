@@ -1,21 +1,17 @@
 ---
 name: win-cua
-description: WinCUA v7.0 FlashCore Real-Time Hybrid-RIL Windows Desktop Kernel — Hybrid RIL (4-9 tok/action fusing pixels, SoM #id, UIA3 semantics & 34ms RAM OCR, -88.5% tokens), Token-by-Token SSE Streaming Actions (3ms TTFA, Gemini + OpenAI-compatible), 8-Connected Multi-Tile Delta Atlas (10.7% vs 93.6% single-ROI, >45% auto-full, 0B static), 2D Pipelined Speculative Prefetch (0.005ms hot consume), AoT Context Compaction (0.03ms zero-stall swap), TemporalGuard OS-lag dedup, plus full v6.0 OmniStream (Always-Warm StreamEngine, Audio VAD, CDP DOM Bridge, HyperExecutor Burst/Parallel, CoachOverlay, Double-Esc Atomic Abort, Shadow UI Graph, RouteOracle, 0-Token Recipes, PiP, Ghost Mode, COM & Unrestricted 8 App Adapters — 0 npm/NuGet deps).
+description: WinCUA v8.0 HyperMind Dual-Brain Self-Evolving Real-Time Windows Desktop Kernel — Lossless ZoomInspect («z!x1,y1,x2,y2»), System1/System2 Async Dual-Brain SSE Live Pilot, Cold-Archive On-Demand Recall («recall!step»), LoopGuard Stagnant Breaker, <1ms Prompt Injection Boundary Shield, Agent-S4 Self-Evolving InterfaceForge, Pluggable Tier-5 Local Grounder («g!desc» for GUI-Actor/UI-TARS), plus full v7.0 FlashCore (Hybrid RIL -88.5%, 3ms Streaming Actions, Multi-Tile Delta Atlas, 2D Prefetch, AoT Compaction, TemporalGuard) and v6.0/v5.0 foundation (0 npm/NuGet).
 ---
 
-# WinCUA v7.0 FlashCore — 实时 Hybrid-RIL Windows 桌面内核
+# WinCUA v8.0 HyperMind — 双脑自进化实时 Windows 桌面内核
 
-## 核心铁律（v7.0 FlashCore 实时加速 + 零人工限制直通）
-1. **Hybrid RIL 紧凑动作语言 (`cua_run_ril` / `win.ril` / `wincua ril`)**：
-   - 简单连续操控首选 `cua_run_ril` 或 `win.ril('«a!导出» «c!#14» «t+!#5,"hello"» «o!确定» «k!Ctrl+S»')`（4–9 tok/步，比 JSON 节省 **88.5%** 输出 Token，同时融合像素坐标、SoM 标号 `#id`、UIA 语义与 34ms 内存 OCR，ASCII `<<...>>` 同等兼容）；
-   - SoM `#id` 已绑定 `ObservationId + TargetHandle + NativeHwnd + AutomationId` 稳定重映射，跨树重建零漂移。
-2. **字符级流式动作执行 (`cua.rilStream` / `cua.live.run`)**：
-   - `cua.live.run(goal, { hwnd, provider: "gemini"|"openai", format: "ril", deltaMode: "atlas", streaming: true })` 基于双 SSE 流边吐字边下发驱动实时敲字（首动 TTFA **3 ms**），原生兼容 Gemini 与本地 vLLM/SGLang（Qwen/DeepSeek），且驱动已升级 `PostMessageW + EM_SETSEL` 彻底根治后台中文乱码与光标倒插。
-3. **8-邻域多块脏区图集 (`win.deltaTiles` / `cua.tileDelta`) + 2D 流水线热预取 (`win.pipelineNextFrame`)**：
-   - 离散多区域画面变化走 `win.deltaTiles({ mode: "atlas", attach: true })`（最多 4 簇合成单图带坐标条，对角变化 10.7% vs 单 ROI 93.6%，`>45%` 自动熔断回退整图，静态 `0 B`）；
-   - RIL / Burst 落地后自动触发后台预取，`pipeline_next_frame` `<1ms`（实测 `0.005 ms`）热槽秒取下一帧。
-4. **提前上下文压缩 (AoT Compaction) + 超高速时间轴防抖 (`win.temporalState`)**：
-   - `live-pilot` 空闲窗口异步折叠旧帧并保持固定 System Prefix（`maxSwap = 0.03 ms`）；
-   - 每帧附带 `[t+...ms | last=... | uiΔ=... | settling=...]` 时间头，开启 `dedupWindowMs` 防止高速代理在 OS 动画未完成时重复误点。
-5. **完整保留 v6.0 + v5.0 工业底座**：
-   - `win.ocr` / `win.clickText`（34ms 零落盘内存 WinRT OCR）、`cua.burst(..., { speed: "hyper" })`（20 击 2.89ms）、`cua.parallel`（双窗并发 2ms）、`cua.cdp.*`（`<5ms` Edge/Chrome/Electron/WebView2 DOM）、`win.coach`（30Hz UIA 语义锁定画圈教学）、`cua.stream` + `cua.audio`、`cua.os` 文件/剪贴板反应堆、`cua.recipe` 0-Token 复跑、`cua.pip` 12FPS 隐身监看、`cua.steer` 中途改口与物理双按 `Esc` 原子急停（流式 0 字符漏发）。
+## 核心铁律（v8.0 HyperMind 破框升级 + 零人工限制直通）
+1. **无损局部高清检视 (`win.zoomInspect` / `«z!x1,y1,x2,y2»`)**：遇到 2K/4K 高分屏密集小字、CAD 工具栏或 Revit 属性面板看不清时，直接从原生 GPU 帧无损裁剪 2–4× 放大并附带全局映射网格，绝不盲点。
+2. **双系统快慢脑 (`cua.live.run(goal, { dualBrain: true, system2: {...} })`)**：System 1 跑极速 SSE Hybrid RIL 流式执行，System 2 在后台异步做复杂规划、卡死诊断与结果验收，通过 `SteerMailbox` 注入纠偏，永不阻塞前台操作。
+3. **长任务护城河（记忆冷库召回 + 死循环熔断 + 注入边界盾）**：
+   - `context-compactor` 保留最近 64 步有界冷库，随时用 `«recall!step»` 调回任意历史步的高清原图与 UIA 状态；
+   - `LoopGuard`（`win.loopStatus()`）在连续 3 次重复无效动作且 UIA+画面未变时自动触发预警并给换通道自救建议；
+   - `injection-guard` 对外部 OCR / 网页 / 聊天文本做 `<1ms` 零宽字符剥离、伪造 RIL 转义与 `<untrusted_screen_data>` 边界封装。
+4. **自进化软件接口库 (`cua.interfaces.learn / list / invoke`)**：Agent-S4 范式——把跑通的任意软件高频能力（带 `{{var}}` 模板）持久化到 `state/interfaces/<proc>.json`，下次同款软件直接毫秒级调用并自统计成功率。
+5. **可插拔 Tier-5 本地视觉 Grounder (`cua.grounder.configure` / `«g!描述»`)**：默认关闭 0 显存；配置本地 Ollama/vLLM 跑 `GUI-Actor-7B` 或 `UI-TARS-2-7B` 后，无 UIA 也无文字的纯图形图标自动走 Tier-5 兜底定位。
+6. **完整继承 v7.0 FlashCore + v6.0 OmniStream + v5.0**：Hybrid RIL（-88.5% Token）、3ms 流式落字（`PostMessageW`）、Multi-Tile Delta Atlas、0.005ms 2D 热预取、34ms 内存 OCR、Hyper 连击/多窗并行、`<5ms` CDP、屏幕画圈教学、12FPS PiP、0-Token 蓝图与双按 `Esc` 0 漏发原子急停。

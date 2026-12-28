@@ -1,8 +1,9 @@
 {
   "name": "@wincua/sdk",
-  "version": "7.0.0",
+  "version": "8.0.0",
+  "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
-  "description": "Zero-dependency TypeScript/ESM SDK for WinCUA v7.0 FlashCore Real-Time Hybrid-RIL Windows Desktop Kernel",
+  "description": "Zero-dependency TypeScript/ESM SDK for WinCUA v8.0 HyperMind Dual-Brain Self-Evolving Real-Time Windows Desktop Kernel",
   "main": "./index.mjs",
   "types": "./index.d.ts",
   "exports": {

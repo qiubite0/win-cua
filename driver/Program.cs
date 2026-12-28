@@ -11,7 +11,7 @@ namespace WinCuaDriver
 {
     public static class Program
     {
-        public const string Version = "7.0.0";
+        public const string Version = "8.0.0";
 
         private static readonly JsonSerializerOptions JsonOpts = new JsonSerializerOptions
         {
@@ -233,6 +233,8 @@ namespace WinCuaDriver
                         autopilot = uia.Watcher.GetAutoPilotStatus(),
                         triggers = uia.Watcher.ListTriggers(),
                         ghostWindows = Win32Input.ListGhostWindows(),
+                        grounder = uia.Grounder.GetStatus(),
+                        loopGuard = uia.Loops.GetStatus(IntPtr.Zero),
                         permission = guard.Capabilities?.GetSummary(),
                         safety = guard.GetStatus()
                     };
@@ -861,6 +863,86 @@ namespace WinCuaDriver
 
                 case "temporal_state":
                     return uia.Stream.GetTemporalState(GetHwnd(p, "hwnd", required: true));
+
+                // --- v8.0 HyperMind: Lossless Zoom Inspect, LoopGuard, InterfaceForge & Tier-5 Local Grounder ---
+                case "zoom_inspect":
+                    return uia.ZoomInspect(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetNullableDouble(p, "x1") ?? 0,
+                        GetNullableDouble(p, "y1") ?? 0,
+                        GetNullableDouble(p, "x2") ?? 1000,
+                        GetNullableDouble(p, "y2") ?? 1000,
+                        GetString(p, "coordSpace") ?? "norm1000",
+                        GetNullableDouble(p, "upscale") ?? 2.0,
+                        GetInt(p, "quality", 86),
+                        GetBool(p, "drawSubGrid", true));
+
+                case "loop_guard_status":
+                    return uia.Loops.GetStatus(GetHwnd(p, "hwnd", required: false));
+
+                case "loop_guard_reset":
+                    return uia.Loops.Reset(GetHwnd(p, "hwnd", required: false));
+
+                case "interface_learn":
+                {
+                    var paramNames = GetStringArray(p, "params")?.ToList();
+                    return uia.Interfaces.Learn(
+                        GetString(p, "process") ?? string.Empty,
+                        GetString(p, "name") ?? string.Empty,
+                        GetString(p, "description") ?? string.Empty,
+                        GetString(p, "kind") ?? "ril",
+                        GetString(p, "payload") ?? string.Empty,
+                        paramNames,
+                        GetString(p, "windowClass"));
+                }
+
+                case "interface_list":
+                    return uia.Interfaces.List(GetString(p, "process"));
+
+                case "interface_delete":
+                    return uia.Interfaces.Delete(
+                        GetString(p, "process") ?? string.Empty,
+                        GetString(p, "name") ?? string.Empty);
+
+                case "interface_invoke":
+                {
+                    Dictionary<string, string>? vars = null;
+                    if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("vars", out var vEl) && vEl.ValueKind == JsonValueKind.Object)
+                    {
+                        vars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var kv in vEl.EnumerateObject())
+                            vars[kv.Name] = kv.Value.ValueKind == JsonValueKind.String ? (kv.Value.GetString() ?? "") : kv.Value.ToString();
+                    }
+                    return uia.InvokeEvolvingInterface(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetString(p, "process"),
+                        GetString(p, "name") ?? string.Empty,
+                        vars,
+                        captureDir,
+                        GetString(p, "speed"));
+                }
+
+                case "grounder_configure":
+                    return uia.Grounder.Configure(
+                        GetString(p, "endpointUrl") ?? GetString(p, "url"),
+                        GetString(p, "model"),
+                        GetString(p, "apiKey"),
+                        GetString(p, "format"),
+                        GetNullableInt(p, "timeoutMs"),
+                        GetNullableBool(p, "enabled"),
+                        GetNullableBool(p, "allowRemote"));
+
+                case "grounder_status":
+                    return uia.Grounder.GetStatus();
+
+                case "ground_visual":
+                    return uia.GroundVisual(
+                        GetHwnd(p, "hwnd", required: true),
+                        GetString(p, "query") ?? GetString(p, "text") ?? string.Empty,
+                        GetBool(p, "clickAfter", false),
+                        GetString(p, "button") ?? "left",
+                        GetInt(p, "clicks", 1),
+                        captureDir);
 
                 case "pip_control":
                 {

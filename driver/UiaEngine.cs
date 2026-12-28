@@ -100,6 +100,9 @@ namespace WinCuaDriver
         private readonly AudioCaptureEngine _audio;
         private readonly OsEventReactor _osReactor;
         private readonly RilEngine _ril;
+        private readonly LoopGuard _loopGuard;
+        private readonly InterfaceForge _interfaces;
+        private readonly LocalGrounderClient _grounder;
         private readonly Dictionary<long, WindowCache> _windowCaches = new Dictionary<long, WindowCache>();
         private readonly Dictionary<long, byte[]> _lastShotLuma = new Dictionary<long, byte[]>();
         private readonly Dictionary<long, Dictionary<int, SomMarkCacheItem>> _lastSomMarks = new Dictionary<long, Dictionary<int, SomMarkCacheItem>>();
@@ -136,6 +139,9 @@ namespace WinCuaDriver
             _stream = new StreamEngine(
                 h => CaptureRawFrameDirect(h, waitNewFrameMs: 16),
                 h => _watcher.GetWindowDirtyGen(h));
+            _loopGuard = new LoopGuard();
+            _interfaces = new InterfaceForge(effectiveStateDir);
+            _grounder = new LocalGrounderClient();
             _ril = new RilEngine(guard, this);
             _hud.CapturePipFrame = h => TryCaptureFrameWithFallback(h, waitNewFrameMs: 12);
         }
@@ -281,7 +287,182 @@ namespace WinCuaDriver
         public AudioCaptureEngine Audio => _audio;
         public OsEventReactor OsReactor => _osReactor;
         public RilEngine Ril => _ril;
+        public LoopGuard Loops => _loopGuard;
+        public InterfaceForge Interfaces => _interfaces;
+        public LocalGrounderClient Grounder => _grounder;
         public OverlayHud Hud => _hud;
+
+        // --- WinCUA v8.0 HyperMind: Lossless Zoom Inspect, LoopGuard, InterfaceForge & Tier-5 Local Grounder ---
+
+        public object ZoomInspect(
+            IntPtr hwnd,
+            double x1,
+            double y1,
+            double x2,
+            double y2,
+            string coordSpace = "norm1000",
+            double upscale = 2.0,
+            int quality = 86,
+            bool drawSubGrid = true)
+        {
+            var sw = Stopwatch.StartNew();
+            _guard.ThrowIfStopped();
+            _guard.EnsureAuthorized(hwnd, isWrite: false);
+            _guard.UpdateActiveTarget(hwnd);
+            if (!Win32Input.IsWindow(hwnd))
+                throw new CuaException("WINDOW_NOT_FOUND", $"Window 0x{hwnd.ToInt64():X} does not exist.");
+
+            var frame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 24);
+            if (frame == null || frame.Width <= 0 || frame.Height <= 0)
+                throw new CuaException("CAPTURE_FAILED", $"Failed to capture native frame for zoom_inspect on window 0x{hwnd.ToInt64():X}.");
+
+            var z = VisionEngine.ZoomInspectBgra(frame, x1, y1, x2, y2, coordSpace, upscale, quality, drawSubGrid);
+            sw.Stop();
+            return new
+            {
+                ok = true,
+                zoomInspect = true,
+                hwnd = hwnd.ToInt64(),
+                method = frame.Engine,
+                elapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2),
+                windowWidth = z.WindowWidth,
+                windowHeight = z.WindowHeight,
+                crop = new { x = z.CropPixelRect.X, y = z.CropPixelRect.Y, width = z.CropPixelRect.Width, height = z.CropPixelRect.Height },
+                normX1 = z.NormX1,
+                normY1 = z.NormY1,
+                normX2 = z.NormX2,
+                normY2 = z.NormY2,
+                outputWidth = z.OutputWidth,
+                outputHeight = z.OutputHeight,
+                upscaleFactor = z.UpscaleFactor,
+                mimeType = z.MimeType,
+                bytes = z.Bytes,
+                base64 = z.Base64
+            };
+        }
+
+        public LoopCheckResult EvaluateLoopGuard(IntPtr hwnd, string actionSig, int repeatThreshold = 3)
+        {
+            long osEventGen = 0;
+            try { if (hwnd != IntPtr.Zero) osEventGen = _watcher.GetWindowOsEventGen(hwnd); } catch { }
+            byte[]? grid = null;
+            try
+            {
+                // Always capture a fresh post-action frame so stale warm frames never mask real progress
+                var f = CaptureRawFrameDirect(hwnd, waitNewFrameMs: 12);
+                if (f != null && f.Width > 0 && f.Height > 0)
+                    grid = VisionEngine.ComputeLumaGrid32(f);
+            }
+            catch { }
+            return _loopGuard.RecordAndEvaluate(hwnd, actionSig, osEventGen, grid, repeatThreshold);
+        }
+
+        public object GroundVisual(IntPtr hwnd, string query, bool clickAfter = false, string button = "left", int clicks = 1, string? captureDir = null)
+        {
+            _guard.ThrowIfStopped();
+            _guard.EnsureAuthorized(hwnd, isWrite: clickAfter);
+            if (!Win32Input.IsWindow(hwnd))
+                throw new CuaException("WINDOW_NOT_FOUND", $"Window 0x{hwnd.ToInt64():X} does not exist.");
+            if (!_grounder.IsConfigured)
+                throw new CuaException("GROUNDER_NOT_CONFIGURED", "Tier-5 Local Grounder is not configured. Call grounder_configure or set WINCUA_GROUNDER_URL.");
+
+            var frame = TryCaptureFrameWithFallback(hwnd, waitNewFrameMs: 24);
+            if (frame == null || frame.Width <= 0 || frame.Height <= 0)
+                throw new CuaException("CAPTURE_FAILED", $"Failed to capture frame for ground_visual on window 0x{hwnd.ToInt64():X}.");
+
+            var g = _grounder.GroundElement(frame, query);
+            if (!g.Ok)
+                throw new CuaException("GROUNDER_ERROR", g.Error ?? "Local grounder request failed.", g);
+            if (!g.Found)
+                return new { ok = true, found = false, query, grounder = g };
+
+            object? clickRes = null;
+            if (clickAfter)
+            {
+                clickRes = Click(hwnd, null, g.X, g.Y, button, clicks, "auto", force: true, allowRebind: false,
+                    verifyEffect: false, selfHeal: false, settleMs: _guard.Speed.SettleMs, returnDiff: false, captureDir: captureDir);
+            }
+            return new
+            {
+                ok = true,
+                found = true,
+                query,
+                x = g.X,
+                y = g.Y,
+                normX = g.NormX,
+                normY = g.NormY,
+                confidence = g.Confidence,
+                elapsedMs = g.ElapsedMs,
+                provider = g.Provider,
+                clicked = clickAfter,
+                click = clickRes
+            };
+        }
+
+        public object InvokeEvolvingInterface(
+            IntPtr hwnd,
+            string? processOverride,
+            string name,
+            Dictionary<string, string>? vars,
+            string captureDir,
+            string? speed = null)
+        {
+            _guard.ThrowIfStopped();
+            string proc = !string.IsNullOrWhiteSpace(processOverride)
+                ? processOverride.Trim()
+                : (hwnd != IntPtr.Zero ? SafetyGuard.GetProcessNameForWindow(hwnd) : string.Empty);
+
+            var cap = _interfaces.GetCapability(proc, name);
+            if (cap == null)
+                throw new CuaException("INTERFACE_NOT_FOUND", $"No evolved interface '{name}' found for process '{proc}'.");
+
+            string rendered = _interfaces.RenderPayload(cap, vars);
+            var sw = Stopwatch.StartNew();
+            bool ok = false;
+            try
+            {
+                string kindNorm = cap.Kind.ToLowerInvariant();
+                if (kindNorm == "steps")
+                    throw new CuaException("UNSUPPORTED_INTERFACE_KIND", "Interface kind 'steps' is not supported by interface_invoke; learn as 'ril' or 'keys'.");
+
+                object execRes = kindNorm switch
+                {
+                    "keys" => SendKeys(hwnd, null, rendered),
+                    _ => _ril.ExecuteBatch(rendered, new RilExecOptions
+                    {
+                        Hwnd = hwnd,
+                        CoordSpace = "norm1000",
+                        Speed = speed,
+                        StopOnError = true,
+                        PrefetchAfter = true,
+                        CaptureDir = captureDir
+                    })
+                };
+                sw.Stop();
+                bool batchOk = true;
+                if (execRes.GetType().GetProperty("ok")?.GetValue(execRes) is bool bOk)
+                    batchOk = bOk;
+                ok = batchOk;
+                _interfaces.RecordOutcome(cap.Process, cap.Name, batchOk, sw.Elapsed.TotalMilliseconds);
+                return new
+                {
+                    ok = batchOk,
+                    process = cap.Process,
+                    capability = cap.Name,
+                    version = cap.Version,
+                    kind = cap.Kind,
+                    renderedPayload = rendered,
+                    elapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 2),
+                    result = execRes
+                };
+            }
+            catch
+            {
+                sw.Stop();
+                if (!ok) _interfaces.RecordOutcome(cap.Process, cap.Name, false, sw.Elapsed.TotalMilliseconds);
+                throw;
+            }
+        }
 
         private static void ReleaseCacheCom(WindowCache? cache)
         {
@@ -334,6 +515,7 @@ namespace WinCuaDriver
             try { _audio.Dispose(); } catch { }
             try { _osReactor.Dispose(); } catch { }
             try { _nativeOcr.Dispose(); } catch { }
+            try { _grounder.Dispose(); } catch { }
             _watcher.Dispose();
             _gpu.Dispose();
         }
@@ -2888,18 +3070,47 @@ namespace WinCuaDriver
                     steered = _guard.DrainSteerDirectives()
                 };
             }
-            catch (CuaException cex) when (cex.Code == "REBIND_FAILED" && normOp == "click" && !string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(automationId) && _nativeOcr.IsAvailable)
+            catch (CuaException cex) when (cex.Code == "REBIND_FAILED" && normOp == "click" && !string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(automationId))
             {
                 // Tier 4 Auto-OCR Text Grounding for zero-UIA apps (WeChat 4.0 Qt, AutoCAD, Canvas, RDP)
-                var ocrHit = ClickTextInWindow(hwnd, name!, isRegex: false, occurrence: 0, button: "left", clicks: 1, rx: null, ry: null, rw: null, rh: null, lang: null);
-                return new
+                if (_nativeOcr.IsAvailable)
                 {
-                    ok = true,
-                    op = normOp,
-                    semanticResolution = new { mode = "ocr-tier4-grounding", confidence = 0.78, query = name },
-                    action = ocrHit,
-                    steered = _guard.DrainSteerDirectives()
-                };
+                    try
+                    {
+                        var ocrHit = ClickTextInWindow(hwnd, name!, isRegex: false, occurrence: 0, button: "left", clicks: 1, rx: null, ry: null, rw: null, rh: null, lang: null);
+                        return new
+                        {
+                            ok = true,
+                            op = normOp,
+                            semanticResolution = new { mode = "ocr-tier4-grounding", confidence = 0.78, query = name },
+                            action = ocrHit,
+                            steered = _guard.DrainSteerDirectives()
+                        };
+                    }
+                    catch (CuaException ocrEx) when (ocrEx.Code == "TEXT_NOT_FOUND" && _grounder.IsConfigured)
+                    {
+                        // Fall through to Tier-5 Local Visual Grounder for pure icon / canvas targets
+                    }
+                }
+
+                // Tier 5 Pluggable Local Visual Grounder (GUI-Actor-7B / UI-TARS-2-7B via Ollama / vLLM)
+                if (_grounder.IsConfigured)
+                {
+                    var gHit = GroundVisual(hwnd, name!, clickAfter: true, button: "left", clicks: 1, captureDir: captureDir);
+                    bool foundVisual = gHit.GetType().GetProperty("found")?.GetValue(gHit) is bool b && b;
+                    if (foundVisual)
+                    {
+                        return new
+                        {
+                            ok = true,
+                            op = normOp,
+                            semanticResolution = new { mode = "local-grounder-tier5", query = name },
+                            action = gHit,
+                            steered = _guard.DrainSteerDirectives()
+                        };
+                    }
+                }
+                throw;
             }
         }
 

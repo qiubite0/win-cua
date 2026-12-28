@@ -39,6 +39,7 @@ namespace WinCuaDriver
     {
         private sealed class RilStreamSession
         {
+            public readonly object SyncLock = new();
             public readonly string Id;
             public readonly RilExecOptions Options;
             public readonly Stopwatch TotalSw = Stopwatch.StartNew();
@@ -331,15 +332,21 @@ namespace WinCuaDriver
             var stepResults = new List<object>();
             int typedNow = 0;
 
-            if (!string.IsNullOrEmpty(chunk))
+            lock (s.SyncLock)
             {
-                s.FullInput.Append(chunk);
-                ProcessStreamChunk(s, chunk, stepResults, ref typedNow);
-            }
+                if (s.Closed)
+                    throw new CuaException("SESSION_CLOSED", $"RIL stream session '{sessionId}' is already closed.");
 
-            if (s.IsStreamingTypeCmd && s.StreamPendingText.Length > 0)
-            {
-                typedNow += FlushStreamingTypeText(s, stepResults);
+                if (!string.IsNullOrEmpty(chunk))
+                {
+                    s.FullInput.Append(chunk);
+                    ProcessStreamChunk(s, chunk, stepResults, ref typedNow);
+                }
+
+                if (s.IsStreamingTypeCmd && s.StreamPendingText.Length > 0)
+                {
+                    typedNow += FlushStreamingTypeText(s, stepResults);
+                }
             }
 
             if (flush && s.Options.PrefetchAfter && s.Options.Hwnd != IntPtr.Zero && (stepResults.Count > 0 || typedNow > 0) && !s.Done)
@@ -368,12 +375,15 @@ namespace WinCuaDriver
             if (string.IsNullOrWhiteSpace(sessionId) || !_sessions.TryRemove(sessionId, out var s))
                 return new { ok = true, sessionId, alreadyClosed = true };
 
-            s.Closed = true;
-            var tailResults = new List<object>();
             int tailTyped = 0;
-            if (s.IsStreamingTypeCmd && s.StreamPendingText.Length > 0 && !_guard.BatchToken.IsCancellationRequested)
+            lock (s.SyncLock)
             {
-                try { tailTyped = FlushStreamingTypeText(s, tailResults); } catch { }
+                s.Closed = true;
+                var tailResults = new List<object>();
+                if (s.IsStreamingTypeCmd && s.StreamPendingText.Length > 0 && !_guard.BatchToken.IsCancellationRequested)
+                {
+                    try { tailTyped = FlushStreamingTypeText(s, tailResults); } catch { }
+                }
             }
 
             if (s.Options.PrefetchAfter && s.Options.Hwnd != IntPtr.Zero && s.CommandsExecuted > 0 && !s.Done)
@@ -683,6 +693,15 @@ namespace WinCuaDriver
                 return (new { ok = true, sleptMs = clamped }, false, null);
             }
 
+            if (verb == "recall")
+            {
+                string cleanedStep = args.Trim().TrimStart('#', 'S', 's');
+                if (!int.TryParse(cleanedStep, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedStep) || parsedStep < 1)
+                    throw new CuaException("INVALID_RIL_ARGS", $"Invalid recall step '{args}'. Expected positive integer step number.");
+                if (h != IntPtr.Zero) _uia.Loops.ClearLoopAlert(h);
+                return (new { ok = true, recallRequested = true, step = parsedStep }, false, null);
+            }
+
             if (h == IntPtr.Zero)
                 throw new CuaException("INVALID_ARGUMENT", $"RIL command '{cmd.RawText}' requires a target hwnd.");
 
@@ -707,16 +726,35 @@ namespace WinCuaDriver
                 "h" or "hover" => ExecuteHover(h, args, options),
                 "a" or "act" => ExecuteSemanticAct(h, args, options),
                 "o" or "ocr" => _uia.ClickTextInWindow(h, Unquote(args), false, 0, "left", 1, null, null, null, null, null),
+                "g" or "ground" => _uia.GroundVisual(h, Unquote(args), clickAfter: true, captureDir: options.CaptureDir),
                 "t" or "type" => ExecuteType(h, args, clearFirst: false),
                 "t+" or "type+" => ExecuteType(h, args, clearFirst: true),
                 "k" or "key" or "keys" => _uia.SendKeys(h, null, Unquote(args)),
                 "d" or "drag" => ExecuteDrag(h, args, options),
                 "s" or "scroll" => ExecuteScroll(h, args),
-                "z" or "zoom" => ExecuteZoom(h, args, options),
+                "zi" or "inspect" => ExecuteZoomInspect(h, args, options),
+                "z" or "zoom" => ExecuteZoomOrInspect(h, args, options),
                 _ => throw new CuaException("UNSUPPORTED_RIL_VERB", $"Unsupported RIL verb '{cmd.Verb}'.")
             };
 
             _uia.Stream.RecordAction(h, cmd.RawText, actionSig);
+            if (verb == "zi" || verb == "inspect" || (verb == "z" && args.Split(',').Length >= 4))
+            {
+                _uia.Loops.ClearLoopAlert(h);
+            }
+            else if (verb == "c" || verb == "click" || verb == "c2" || verb == "dc" || verb == "dblclick" ||
+                     verb == "rc" || verb == "rclick" || verb == "mc" || verb == "mclick" ||
+                     verb == "a" || verb == "act" || verb == "o" || verb == "ocr" ||
+                     verb == "g" || verb == "ground" || verb == "t" || verb == "type" ||
+                     verb == "t+" || verb == "type+" || verb == "k" || verb == "key" || verb == "keys" ||
+                     verb == "d" || verb == "drag" || verb == "s" || verb == "scroll")
+            {
+                var loopCheck = _uia.EvaluateLoopGuard(h, actionSig);
+                if (loopCheck.LoopDetected)
+                {
+                    return (new { ok = true, action = res, loopGuard = loopCheck }, false, null);
+                }
+            }
             return (res, false, null);
         }
 
@@ -834,6 +872,29 @@ namespace WinCuaDriver
             string direction = parts.Length > 0 ? parts[0] : "down";
             int amount = parts.Length > 1 && int.TryParse(parts[1], out var a) ? Math.Max(1, Math.Abs(a)) : 3;
             return _uia.Scroll(hwnd, null, direction, amount);
+        }
+
+        private object ExecuteZoomOrInspect(IntPtr hwnd, string args, RilExecOptions options)
+        {
+            var parts = args.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (parts.Length >= 4)
+                return ExecuteZoomInspect(hwnd, args, options);
+            return ExecuteZoom(hwnd, args, options);
+        }
+
+        private object ExecuteZoomInspect(IntPtr hwnd, string args, RilExecOptions options)
+        {
+            var parts = args.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (parts.Length < 4 ||
+                !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x1) ||
+                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y1) ||
+                !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double x2) ||
+                !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double y2))
+            {
+                throw new CuaException("INVALID_RIL_ARGS", $"Invalid zoom inspect args '{args}'. Expected 'x1,y1,x2,y2[,upscale]'.");
+            }
+            double upscale = parts.Length >= 5 && double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double u) ? u : 2.0;
+            return _uia.ZoomInspect(hwnd, x1, y1, x2, y2, options.CoordSpace, upscale, quality: 86, drawSubGrid: true);
         }
 
         private object ExecuteZoom(IntPtr hwnd, string args, RilExecOptions options)

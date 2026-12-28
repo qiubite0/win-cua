@@ -854,6 +854,160 @@ namespace WinCuaDriver
             };
         }
 
+        public sealed class ZoomInspectResult
+        {
+            public bool Ok { get; init; }
+            public int WindowWidth { get; init; }
+            public int WindowHeight { get; init; }
+            public Rectangle CropPixelRect { get; init; }
+            public int NormX1 { get; init; }
+            public int NormY1 { get; init; }
+            public int NormX2 { get; init; }
+            public int NormY2 { get; init; }
+            public int OutputWidth { get; init; }
+            public int OutputHeight { get; init; }
+            public double UpscaleFactor { get; init; }
+            public int Bytes { get; init; }
+            public string MimeType { get; init; } = "image/jpeg";
+            public string? Base64 { get; init; }
+        }
+
+        /// <summary>
+        /// WinCUA v8.0 HyperMind lossless region zoom-inspect directly from native-resolution WGC/RAM BGRA frame
+        /// (inspired by Anthropic computer_toolset zoom + crop-zoom super-resolution).
+        /// Eliminates small-icon/tiny-text blur on 2K/4K displays while keeping full coordinate mapping back to window space.
+        /// </summary>
+        public static ZoomInspectResult ZoomInspectBgra(
+            GpuFrame frame,
+            double x1,
+            double y1,
+            double x2,
+            double y2,
+            string coordSpace = "norm1000",
+            double upscale = 2.0,
+            int quality = 86,
+            bool drawSubGrid = true,
+            int maxOutputSide = 1280)
+        {
+            if (frame == null || frame.Bgra == null || frame.Width <= 0 || frame.Height <= 0 || frame.Bgra.Length < frame.Width * frame.Height * 4)
+                throw new CuaException("CAPTURE_FAILED", "Cannot zoom-inspect an empty BGRA frame.");
+
+            if (!double.IsFinite(x1)) x1 = 0;
+            if (!double.IsFinite(y1)) y1 = 0;
+            if (!double.IsFinite(x2)) x2 = string.Equals(coordSpace, "pixel", StringComparison.OrdinalIgnoreCase) ? frame.Width : 1000;
+            if (!double.IsFinite(y2)) y2 = string.Equals(coordSpace, "pixel", StringComparison.OrdinalIgnoreCase) ? frame.Height : 1000;
+            if (!double.IsFinite(upscale)) upscale = 2.0;
+
+            bool isPixel = string.Equals(coordSpace, "pixel", StringComparison.OrdinalIgnoreCase);
+            int px1, py1, px2, py2;
+            if (isPixel)
+            {
+                double cx1 = Math.Clamp(Math.Min(x1, x2), 0, frame.Width);
+                double cy1 = Math.Clamp(Math.Min(y1, y2), 0, frame.Height);
+                double cx2 = Math.Clamp(Math.Max(x1, x2), 0, frame.Width);
+                double cy2 = Math.Clamp(Math.Max(y1, y2), 0, frame.Height);
+                px1 = (int)Math.Round(cx1);
+                py1 = (int)Math.Round(cy1);
+                px2 = (int)Math.Round(cx2);
+                py2 = (int)Math.Round(cy2);
+            }
+            else
+            {
+                double nx1 = Math.Clamp(Math.Min(x1, x2), 0, 1000);
+                double ny1 = Math.Clamp(Math.Min(y1, y2), 0, 1000);
+                double nx2 = Math.Clamp(Math.Max(x1, x2), 0, 1000);
+                double ny2 = Math.Clamp(Math.Max(y1, y2), 0, 1000);
+                px1 = (int)Math.Floor(nx1 * frame.Width / 1000.0);
+                py1 = (int)Math.Floor(ny1 * frame.Height / 1000.0);
+                px2 = (int)Math.Ceiling(nx2 * frame.Width / 1000.0);
+                py2 = (int)Math.Ceiling(ny2 * frame.Height / 1000.0);
+            }
+
+            int minW = Math.Min(16, frame.Width);
+            int minH = Math.Min(16, frame.Height);
+            px1 = Math.Clamp(px1, 0, Math.Max(0, frame.Width - minW));
+            py1 = Math.Clamp(py1, 0, Math.Max(0, frame.Height - minH));
+            px2 = Math.Clamp(Math.Max(px1 + minW, px2), px1 + minW, frame.Width);
+            py2 = Math.Clamp(Math.Max(py1 + minH, py2), py1 + minH, frame.Height);
+
+            var crop = new Rectangle(px1, py1, px2 - px1, py2 - py1);
+            double factor = Math.Clamp(upscale, 1.0, 4.0);
+            int outW = Math.Max(32, (int)Math.Round(crop.Width * factor));
+            int outH = Math.Max(32, (int)Math.Round(crop.Height * factor));
+            int maxSide = Math.Clamp(maxOutputSide, 256, 2048);
+            if (outW > maxSide || outH > maxSide)
+            {
+                double clampScale = maxSide / (double)Math.Max(outW, outH);
+                outW = Math.Max(32, (int)Math.Round(outW * clampScale));
+                outH = Math.Max(32, (int)Math.Round(outH * clampScale));
+                factor = Math.Round(outW / (double)crop.Width, 2);
+            }
+
+            using var srcBmp = new Bitmap(frame.Width, frame.Height, PixelFormat.Format32bppArgb);
+            var bd = srcBmp.LockBits(new Rectangle(0, 0, frame.Width, frame.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try { Marshal.Copy(frame.Bgra, 0, bd.Scan0, frame.Width * frame.Height * 4); }
+            finally { srcBmp.UnlockBits(bd); }
+
+            int outNx1 = (int)Math.Round(crop.X * 1000.0 / frame.Width);
+            int outNy1 = (int)Math.Round(crop.Y * 1000.0 / frame.Height);
+            int outNx2 = (int)Math.Round(crop.Right * 1000.0 / frame.Width);
+            int outNy2 = (int)Math.Round(crop.Bottom * 1000.0 / frame.Height);
+
+            using var outBmp = new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(outBmp))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.DrawImage(srcBmp, new Rectangle(0, 0, outW, outH), crop, GraphicsUnit.Pixel);
+
+                if (drawSubGrid && outW >= 120 && outH >= 80)
+                {
+                    using var gridPen = new Pen(Color.FromArgb(85, 56, 189, 248), 1f);
+                    using var lblFont = new Font("Consolas", 8.5f, FontStyle.Bold);
+                    using var lblBg = new SolidBrush(Color.FromArgb(175, 10, 15, 28));
+                    using var lblFg = new SolidBrush(Color.FromArgb(245, 110, 231, 183));
+                    const int divs = 4;
+                    for (int i = 1; i < divs; i++)
+                    {
+                        int gx = (int)Math.Round(outW * (i / (double)divs));
+                        int gy = (int)Math.Round(outH * (i / (double)divs));
+                        g.DrawLine(gridPen, gx, 0, gx, outH);
+                        g.DrawLine(gridPen, 0, gy, outW, gy);
+                        int mappedNx = (int)Math.Round(outNx1 + (outNx2 - outNx1) * (i / (double)divs));
+                        int mappedNy = (int)Math.Round(outNy1 + (outNy2 - outNy1) * (i / (double)divs));
+                        g.FillRectangle(lblBg, gx + 2, 2, 30, 14);
+                        g.DrawString(mappedNx.ToString(), lblFont, lblFg, gx + 3, 2);
+                        g.FillRectangle(lblBg, 2, gy + 2, 30, 14);
+                        g.DrawString(mappedNy.ToString(), lblFont, lblFg, 3, gy + 2);
+                    }
+                    string banner = $"ZOOM [{outNx1},{outNy1}->{outNx2},{outNy2}] {factor:F1}x";
+                    var bsz = g.MeasureString(banner, lblFont);
+                    g.FillRectangle(lblBg, outW - bsz.Width - 8, outH - bsz.Height - 4, bsz.Width + 6, bsz.Height + 2);
+                    g.DrawString(banner, lblFont, lblFg, outW - bsz.Width - 5, outH - bsz.Height - 3);
+                }
+            }
+
+            byte[] jpegBytes = GpuCaptureEngine.EncodeJpegBytes(outBmp, Math.Clamp(quality, 50, 96));
+            return new ZoomInspectResult
+            {
+                Ok = true,
+                WindowWidth = frame.Width,
+                WindowHeight = frame.Height,
+                CropPixelRect = crop,
+                NormX1 = outNx1,
+                NormY1 = outNy1,
+                NormX2 = outNx2,
+                NormY2 = outNy2,
+                OutputWidth = outW,
+                OutputHeight = outH,
+                UpscaleFactor = Math.Round(factor, 2),
+                Bytes = jpegBytes.Length,
+                MimeType = "image/jpeg",
+                Base64 = jpegBytes.Length > 0 ? Convert.ToBase64String(jpegBytes) : null
+            };
+        }
+
         public static object CompareFrames(string pathA, string pathB)
         {
             var gA = LoadThumbnail32(pathA);

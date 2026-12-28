@@ -1,12 +1,12 @@
 {
   "name": "win-cua",
-  "displayName": "WinCUA v7.0 FlashCore (Real-Time Hybrid-RIL OS Kernel)",
-  "version": "7.0.0",
-  "description": "WinCUA v7.0 FlashCore Real-Time Windows OS Kernel: Hybrid RIL (4-9 tok/action fusing pixels, SoM #id, UIA3 semantics & 35ms RAM OCR), Token-by-Token SSE Streaming Actions (Gemini + OpenAI-compatible), 8-Connected Multi-Tile Delta Atlas (45% auto-full fallback), 2D Pipelined Speculative Prefetch (<1ms hot consume), Ahead-of-Time Context Compaction, Behavior TemporalGuard + OS-Lag Dedup, plus full v6.0 OmniStream (Always-Warm StreamEngine, Audio VAD, CDP DOM Bridge, HyperExecutor Burst/Parallel, CoachOverlay, Double-Esc Atomic Abort, Shadow UI Graph, RouteOracle, 0-Token Recipes, PiP, Ghost Mode, COM & 8 App Adapters — 0 npm/NuGet deps).",
+  "displayName": "WinCUA v8.0 HyperMind (Dual-Brain Self-Evolving Real-Time OS Kernel)",
+  "version": "8.0.0",
+  "description": "WinCUA v8.0 HyperMind Dual-Brain Self-Evolving Real-Time Windows OS Kernel: Lossless ZoomInspect («z!x1,y1,x2,y2»), MiniSkydive-style System1/System2 Async Dual-Brain Live Pilot, Bounded Cold-Archive Recall («recall!step»), LoopGuard Stagnant Breaker, <1ms Prompt Injection Boundary Shield, Agent-S4 Self-Evolving InterfaceForge, Pluggable Tier-5 Local Grounder (GUI-Actor/UI-TARS), plus full v7.0 FlashCore (Hybrid RIL -88.5%, 3ms SSE Streaming, Multi-Tile Delta Atlas, 2D Prefetch, AoT Compaction, TemporalGuard) and v6.0/v5.0 foundation (0 npm/NuGet).",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Run cua_run_ril for ultra-compact 4-9 token desktop actions («a!Export» «k!Ctrl+S»)",
-    "Use win.deltaTiles({ mode: 'atlas', attach: true }) for multi-region disjoint visual diffing",
-    "Launch cua.live.run(goal, { provider: 'openai'|'gemini', format: 'ril', streaming: true }) for FlashCore SSE streaming pilot"
+    "Use cua_run_ril with «z!x1,y1,x2,y2» lossless zoom inspect and «a!Export» compact Hybrid RIL",
+    "Learn a reusable software capability into cua.interfaces and replay it in milliseconds",
+    "Launch cua.live.run(goal, { dualBrain: true, format: 'ril', deltaMode: 'atlas', streaming: true })"
   ]
 }

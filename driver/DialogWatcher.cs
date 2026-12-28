@@ -217,11 +217,13 @@ namespace WinCuaDriver
 
             long evKey = hwnd.ToInt64();
             _hwndDirtyGen.AddOrUpdate(evKey, 1, (_, v) => v + 1);
+            _hwndOsEventGen.AddOrUpdate(evKey, 1, (_, v) => v + 1);
             if (eventType == EVENT_OBJECT_DESTROY)
             {
                 if (_hotDialogs.TryRemove(evKey, out var deadRec)) ReleaseHotDialogCom(deadRec);
                 _handledCooldown.TryRemove(evKey, out _);
                 _hwndDirtyGen.TryRemove(evKey, out _);
+                _hwndOsEventGen.TryRemove(evKey, out _);
                 return;
             }
 
@@ -235,10 +237,20 @@ namespace WinCuaDriver
         }
 
         private readonly ConcurrentDictionary<long, long> _hwndDirtyGen = new ConcurrentDictionary<long, long>();
+        private readonly ConcurrentDictionary<long, long> _hwndOsEventGen = new ConcurrentDictionary<long, long>();
 
         public long GetWindowDirtyGen(IntPtr hwnd)
         {
             return _hwndDirtyGen.TryGetValue(hwnd.ToInt64(), out var gen) ? gen : 0;
+        }
+
+        /// <summary>
+        /// Pure OS-observed WinEvent generation counter (never bumped by self-inflicted MarkWindowDirty),
+        /// used by LoopGuard to distinguish real OS UI activity from no-op clicks.
+        /// </summary>
+        public long GetWindowOsEventGen(IntPtr hwnd)
+        {
+            return _hwndOsEventGen.TryGetValue(hwnd.ToInt64(), out var gen) ? gen : 0;
         }
 
         public long MarkWindowDirty(IntPtr hwnd)

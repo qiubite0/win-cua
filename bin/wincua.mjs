@@ -138,7 +138,7 @@ async function runDoctor() {
 
   console.log(JSON.stringify({
     ok: issues.length === 0,
-    cliVersion: "7.0.0",
+    cliVersion: "8.0.0",
     pluginRoot: PLUGIN_ROOT,
     checks,
     daemon: daemonDoc,
@@ -353,6 +353,34 @@ async function main() {
       console.log(JSON.stringify(await rpc("temporal_state", { hwnd }, true), null, 2));
       break;
     }
+    case "zoom": {
+      const hwnd = Number(rest[0]) || 0;
+      const box = (rest[1] || "").split(",").map(Number);
+      if (!hwnd || box.length < 4 || box.some(Number.isNaN)) throw new Error("Usage: wincua zoom <hwnd> <x1,y1,x2,y2> [upscale=2]");
+      const upscale = rest[2] ? Number(rest[2]) : 2.0;
+      console.log(JSON.stringify(await rpc("zoom_inspect", { hwnd, x1: box[0], y1: box[1], x2: box[2], y2: box[3], upscale }, true), null, 2));
+      break;
+    }
+    case "interface": {
+      const sub = (rest[0] || "list").toLowerCase();
+      if (sub === "list") console.log(JSON.stringify(await rpc("interface_list", { process: rest[1] || null }, true), null, 2));
+      else if (sub === "delete") console.log(JSON.stringify(await rpc("interface_delete", { process: rest[1] || "", name: rest[2] || "" }, true), null, 2));
+      else if (sub === "learn") console.log(JSON.stringify(await rpc("interface_learn", { process: rest[1] || "", name: rest[2] || "", payload: rest.slice(3).join(" ") }, true), null, 2));
+      else throw new Error("Usage: wincua interface <list [process]|learn <proc> <name> <ril>|delete <proc> <name>>");
+      break;
+    }
+    case "grounder": {
+      const sub = (rest[0] || "status").toLowerCase();
+      if (sub === "config" || sub === "configure") console.log(JSON.stringify(await rpc("grounder_configure", { endpointUrl: rest[1] || "", model: rest[2] || null, format: rest[3] || "openai_vision" }, true), null, 2));
+      else console.log(JSON.stringify(await rpc("grounder_status", {}, true), null, 2));
+      break;
+    }
+    case "loops": {
+      const sub = (rest[0] || "status").toLowerCase();
+      if (sub === "reset") console.log(JSON.stringify(await rpc("loop_guard_reset", { hwnd: Number(rest[1]) || 0 }, true), null, 2));
+      else console.log(JSON.stringify(await rpc("loop_guard_status", { hwnd: Number(rest[0]) || 0 }, true), null, 2));
+      break;
+    }
     case "live": {
       const voice = rest.includes("--voice");
       const dryRun = rest.includes("--dry-run");
@@ -391,12 +419,16 @@ async function main() {
       break;
     }
     default:
-      console.log(`WinCUA v7.0 FlashCore CLI — Real-Time Hybrid-RIL Windows Desktop Kernel
+      console.log(`WinCUA v8.0 HyperMind CLI — Dual-Brain Self-Evolving Real-Time Windows Desktop Kernel
 
 Usage:
-  wincua doctor                    Full environment, UIA3, WGC GPU, NativeOCR & FlashCore health check
-  wincua ril <hwnd> "<ril>"        Execute ultra-compact Hybrid RIL commands («c!#14» «a!Export» «t!"hi"»)
+  wincua doctor                    Full environment, UIA3, WGC GPU, NativeOCR & HyperMind health check
+  wincua ril <hwnd> "<ril>"        Execute ultra-compact Hybrid RIL («c!#14» «a!Export» «z!100,100,400,300» «g!Icon»)
+  wincua zoom <hwnd> x1,y1,x2,y2 [upscale]  Lossless high-res ZoomInspect directly from native GPU frame
   wincua delta <hwnd> [atlas|tiles|full]  Capture Multi-Tile Delta Atlas / Tiles with 45% auto-full fallback
+  wincua interface <list|learn|delete>    Manage Agent-S4-style self-evolving software interfaces
+  wincua grounder <status|config <url> [model]>  Configure pluggable Tier-5 local visual Grounder (GUI-Actor / UI-TARS)
+  wincua loops [hwnd|reset]        Inspect or reset stagnant-state LoopGuard circuit breaker
   wincua temporal <hwnd>           Inspect OS-lag TemporalGuard header ([t+...ms | uiΔ=... | settling=...])
   wincua call <method> [json]      Direct zero-overhead RPC invocation against WinCuaDaemon
   wincua live "<goal>" [--provider gemini|openai] [--format ril|json] [--delta atlas|tiles|full] [--voice]  FlashCore SSE Streaming Live Pilot

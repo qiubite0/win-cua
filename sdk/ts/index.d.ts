@@ -95,4 +95,14 @@ export class WinCuaClient {
   pipelinePrefetch(hwnd: number, opts?: { deltaMode?: "atlas" | "tiles" | "full"; maxWidth?: number; quality?: number; waitChangeMs?: number }): Promise<Record<string, unknown>>;
   pipelineNextFrame(hwnd: number, opts?: { deltaMode?: "atlas" | "tiles" | "full"; maxWidth?: number; quality?: number; maxAgeMs?: number; forceFull?: boolean; waitChangeMs?: number }): Promise<Record<string, unknown>>;
   temporalState(hwnd: number): Promise<Record<string, unknown>>;
+  zoomInspect(hwnd: number, x1: number, y1: number, x2: number, y2: number, opts?: { coordSpace?: "norm1000" | "pixel"; upscale?: number; quality?: number; drawSubGrid?: boolean }): Promise<Record<string, unknown>>;
+  loopGuardStatus(hwnd?: number): Promise<Record<string, unknown>>;
+  loopGuardReset(hwnd?: number): Promise<Record<string, unknown>>;
+  interfaceLearn(process: string, name: string, payload: string, opts?: { description?: string; kind?: "ril" | "keys" | "steps"; params?: string[]; windowClass?: string | null }): Promise<Record<string, unknown>>;
+  interfaceList(process?: string | null): Promise<Record<string, unknown>>;
+  interfaceInvoke(hwnd: number, name: string, vars?: Record<string, string>, opts?: { process?: string | null; speed?: SpeedProfile | null }): Promise<Record<string, unknown>>;
+  interfaceDelete(process: string, name: string): Promise<Record<string, unknown>>;
+  grounderConfigure(opts?: { endpointUrl?: string; model?: string; apiKey?: string; format?: "openai_vision" | "simple_json"; timeoutMs?: number; enabled?: boolean }): Promise<Record<string, unknown>>;
+  grounderStatus(): Promise<Record<string, unknown>>;
+  groundVisual(hwnd: number, query: string, opts?: { clickAfter?: boolean; button?: string; clicks?: number }): Promise<Record<string, unknown>>;
 }

@@ -92,14 +92,8 @@ $btnDiag.Name = 'FlipCornersBtn'
 $btnDiag.Location = New-Object System.Drawing.Point(220, 118)
 $btnDiag.Size = New-Object System.Drawing.Size(150, 38)
 $btnDiag.Add_Click({{
-    $script:diagFlip = -not $script:diagFlip
-    if ($script:diagFlip) {{
-        $tlBox.BackColor = [System.Drawing.Color]::FromArgb(220, 38, 38)
-        $brBox.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
-    }} else {{
-        $tlBox.BackColor = [System.Drawing.Color]::FromArgb(240, 240, 240)
-        $brBox.BackColor = [System.Drawing.Color]::FromArgb(240, 240, 240)
-    }}
+    $tlBox.BackColor = [System.Drawing.Color]::FromArgb(220, 38, 38)
+    $brBox.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
 }})
 $form.Controls.Add($btnDiag)
 
@@ -110,8 +104,7 @@ $btnFull.Name = 'FloodFullBtn'
 $btnFull.Location = New-Object System.Drawing.Point(390, 118)
 $btnFull.Size = New-Object System.Drawing.Size(150, 38)
 $btnFull.Add_Click({{
-    $script:fullFlip = -not $script:fullFlip
-    $form.BackColor = if ($script:fullFlip) {{ [System.Drawing.Color]::FromArgb(30, 41, 59) }} else {{ [System.Drawing.Color]::White }}
+    $form.BackColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
 }})
 $form.Controls.Add($btnFull)
 
@@ -235,7 +228,7 @@ def main():
 
         client = WinCuaClient(state_dir=tmp)
         ping = client.call("ping", {})
-        assert ping["version"].startswith("7.0"), f"Expected 7.0.*, got {ping['version']}"
+        assert ping["version"].startswith(("7.0", "8.0")), f"Expected 7.0.* or 8.0.*, got {ping['version']}"
 
         fixture, hwnd = spawn_flash_fixture(tmp)
         client.stream_start(hwnd, fps=15, idle_timeout_ms=60000, include_jpeg=True)
@@ -437,7 +430,7 @@ console.log(JSON.stringify(res));
             mcp_proc.stdin.flush()
             init_resp = json.loads(mcp_proc.stdout.readline())
             list_resp = json.loads(mcp_proc.stdout.readline())
-            assert init_resp["result"]["serverInfo"]["version"] == "7.0.0", f"Unexpected MCP version: {init_resp}"
+            assert str(init_resp["result"]["serverInfo"]["version"]).startswith(("7.0.", "8.0.")), f"Unexpected MCP version: {init_resp}"
             tool_names = [t["name"] for t in list_resp["result"]["tools"]]
             assert "cua_run_ril" in tool_names, f"cua_run_ril missing from MCP tools: {tool_names}"
         finally:

@@ -1036,7 +1036,7 @@ namespace WinCuaDriver
         }
 
         private static string BuildLiveStudioHtml(string permMode) => $@"<!DOCTYPE html>
-<html lang=""zh-CN""><head><meta charset=""utf-8""/><title>WinCUA v7.0 FlashCore Live Studio 3.0</title>
+<html lang=""zh-CN""><head><meta charset=""utf-8""/><title>WinCUA v8.0 HyperMind Live Studio 4.0</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}body{{background:#050812;color:#e2e8f0;font-family:'Microsoft YaHei UI',Segoe UI,sans-serif;height:100vh;display:flex;flex-direction:column}}
 header{{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;background:#0a1020;border-bottom:1px solid #1e293b;gap:10px;flex-wrap:wrap}}
