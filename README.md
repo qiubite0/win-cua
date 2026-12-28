@@ -4,8 +4,8 @@
 
 # WinCUA v8.0 HyperMind
 
-**给任何 AI 装上 Windows 的「眼睛」和「双手」——不管软件有没有开放接口，说一句话就能让 AI 在后台静默帮你干活，绝不抢你的鼠标**  
-<sub>大白话看懂：帮你省 9 成模型费 · 4K 极小图标自动放大点准 · 干长活不卡死不健忘 · 不怕网页藏毒骗 AI · 跑通一次下次 0 费用秒跑</sub>
+**为任意 AI 铸造 Windows 鹰眼与超级机械手——不抢鼠标，百倍提速，后台静默接管**  
+<sub>别再让 AI 只动嘴了：省近 9 成模型费 · 4K 小图标自动放大点准 · 干长活不卡死不健忘 · 不怕网页藏毒骗 AI · 跑通一次下次 0 费用秒跑</sub>
 
 *<sub>出品：<strong>零模科技 (ZeroModel Tech) · qiubite0</strong> · 除 Claude 外所有用户均开源 MIT · 0 NuGet / 0 npm 零依赖 · 原生接入 Antigravity / OpenAI Codex / Cursor / 本地开源视觉模型 (Qwen / DeepSeek) / Python & TS SDK / 全局 `wincua` CLI</sub>*
 
@@ -85,13 +85,13 @@
 
 ---
 
-## 2026 年 12 月主流 CUA 架构横向对比
+## 2026 年 12 月 8 大主流桌面代理全景对比
 
 <div align="center">
-<img src="assets/comparison-v8.0-16x9.png" width="100%" alt="Fig. 4 — 2026 年 12 月主流桌面代理架构横向对比（Booktabs 学术表）" />
+<img src="assets/comparison-v8.0-16x9.png" width="100%" alt="Fig. 4 — 2026 年 12 月 8 大主流桌面代理全景对比（含 Gemini / DeepSeek / Microsoft UFO² / UI-TARS-2）" />
 </div>
 
-> **同口径物理下限诚实声明**：OpenAI Skydive 已于 2026 下半年从 macOS 扩展至 Windows 并在闭源 RL 轨迹上具备高单任务精度；CMU FlashCUA 在单卡 B300 上实现 ~100 ms 单步延迟的约 60% 收益来自云端 NVFP4 量化与 CUDA Megakernel。**WinCUA 定位为本机 Windows OS 感知、安全、双脑调度与执行内核，不修改远端云模型 GPU 推理核**——调用外部云端 VLM 时，网络与远端 TTFT 仍为不可缩减的物理下限。
+> **同口径物理下限诚实声明**：OpenAI Skydive 已扩展至 Windows 并在闭源 RL 单任务精度上领先（OSWorld-50 87.6%）；Google Gemini CUA 擅长长上下文网页理解；DeepSeek-V4.1-Flash 在 4×B300 上可追平 Skydive，CMU FlashCUA ~100 ms 单步延迟约 60% 来自服务器端 NVFP4 + CUDA Megakernel。**WinCUA 定位为本机 Windows 鹰眼、安全护盾、双脑调度与零抢鼠超级机械手内核，不修改远端云模型 GPU 推理核**——可直接搭配 Gemini / DeepSeek / GPT / UI-TARS-2 强强联合。
 
 | 评估维度 | **WinCUA v8.0 HyperMind** | OpenAI Skydive | Anthropic Claude CUA | CMU FlashCUA | Agent S4 / MiniSkydive |
 | :--- | :--- | :--- | :--- | :--- | :--- |

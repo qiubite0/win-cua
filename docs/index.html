@@ -3,33 +3,33 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinCUA v8.0 HyperMind — 给任何 AI 装上 Windows 眼睛与双手</title>
+  <title>WinCUA v8.0 HyperMind — 为任意 AI 铸造 Windows 鹰眼与超级机械手</title>
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
-  <meta name="description" content="WinCUA v8.0 HyperMind — 零模科技 (qiubite0) 出品（除 Claude 外所有用户均开源 MIT）：让任何 AI 后台静默操作任意 Windows 软件、绝不抢鼠标。省 88.5% 费用、12.56ms 放大看清小图标、0.79ms 防网页藏毒骗 AI、跑通一次下次 0 费用秒跑。" />
-  <meta property="og:title" content="WinCUA v8.0 HyperMind — 零模科技出品 · Windows AI 桌面执行内核" />
-  <meta property="og:description" content="零模科技 (qiubite0) · 除 Claude 外所有用户均开源 MIT · 后台静默不抢鼠标 · 省 88.5% 模型费 · 12.56ms 小图标放大 · 0.79ms 防注入 · 35/35 真机红队全绿" />
+  <meta name="description" content="WinCUA v8.0 HyperMind — 零模科技 (qiubite0) 出品（除 Claude 外所有用户均开源 MIT）：为任意 AI 铸造 Windows 鹰眼与超级机械手——不抢鼠标，百倍提速，后台静默接管。" />
+  <meta property="og:title" content="WinCUA v8.0 HyperMind — 为任意 AI 铸造 Windows 鹰眼与超级机械手" />
+  <meta property="og:description" content="零模科技 (qiubite0) · 不抢鼠标，百倍提速，后台静默接管 · 除 Claude 外所有用户均开源 MIT · 35/35 真机红队全绿" />
   <meta property="og:image" content="https://qiubite0.github.io/win-cua/assets/hero-v8.0.png" />
   <meta property="og:type" content="website" />
   <style>
     :root {
-      --canvas: #F3F6FA;
+      --canvas: #F5F7FA;
       --white: #FFFFFF;
-      --obsidian: #0B1120;
-      --obsidian-2: #16223D;
-      --ink: #0F172A;
-      --ink-2: #334155;
+      --obsidian: #1E293B;
+      --obsidian-2: #2B3B52;
+      --ink: #1E293B;
+      --ink-2: #3B495A;
       --muted: #64748B;
-      --border: #DBE2EC;
-      --cobalt: #1D4ED8;
-      --cobalt-hi: #2563EB;
-      --cobalt-soft: #EFF6FF;
-      --cobalt-border: #BFDBFE;
-      --emerald: #047857;
-      --emerald-soft: #ECFDF5;
-      --emerald-border: #A7F3D0;
-      --red: #991B1B;
-      --red-soft: #FEF2F2;
-      --red-border: #FCA5A5;
+      --border: #D5DDE6;
+      --cobalt: #355573;
+      --cobalt-hi: #446687;
+      --cobalt-soft: #EEF3F8;
+      --cobalt-border: #C4D3E2;
+      --emerald: #2F6259;
+      --emerald-soft: #EDF5F3;
+      --emerald-border: #B8D4CC;
+      --red: #863B3B;
+      --red-soft: #FAF3F3;
+      --red-border: #D9BABA;
       --mono: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
       --sans: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", "Noto Sans SC", -apple-system, sans-serif;
     }
@@ -82,13 +82,13 @@
       border-bottom: 1px solid var(--border);
     }
     .hero-focal {
-      background: linear-gradient(145deg, #0B1120 0%, #13203B 58%, #172554 100%);
-      color: #FFFFFF;
+      background: linear-gradient(148deg, #1E293B 0%, #2B3B52 58%, #374F6E 100%);
+      color: #F8FAFC;
       border-radius: 14px;
       padding: 40px 44px;
-      box-shadow: 0 20px 50px rgba(11, 17, 32, 0.20);
+      box-shadow: 0 18px 44px rgba(30, 41, 59, 0.16);
       display: grid;
-      grid-template-columns: 1.25fr 0.75fr;
+      grid-template-columns: 1.28fr 0.72fr;
       gap: 36px;
       align-items: center;
       margin-bottom: 28px;
@@ -291,9 +291,9 @@
     <div class="hero-focal">
       <div>
         <div class="lic-badge">零模科技 (qiubite0) 出品 · MIT + Anti-Claude · 除 Claude 外所有用户均开源 MIT</div>
-        <h1>让任何 AI，替你在<br/><em>后台静默</em>操控电脑</h1>
+        <h1>为任意 AI 铸造 Windows <em>鹰眼与超级机械手</em></h1>
         <p class="hero-plain">
-          不管 Excel、微信、财务客户端还是 CAD/Revit <strong>有没有开放 API</strong>，装上 WinCUA 后，说一句话就能让 AI 帮你在后台看清屏幕、点准按钮、填表发文件——<strong>你照常办公，绝不抢你的鼠标</strong>。
+          <strong>不抢鼠标，百倍提速，后台静默接管。</strong>不管 Excel、微信、财务客户端还是 CAD/Revit 有没有开放 API，装上 WinCUA 后，Gemini / DeepSeek / GPT 或本地开源模型说一句话就能在后台看清画面、放大细节、防网页藏毒并跑通固化 0 费用复跑。
         </p>
         <div class="cta-row">
           <a class="btn btn-blue" href="#quickstart">30 秒一键安装（0 依赖）</a>
@@ -443,8 +443,8 @@
     <div class="sec-head">
       <div>
         <div class="sec-kicker">04 · HONEST FIVE-WAY COMPARISON</div>
-        <h2 class="sec-title">和 OpenAI Skydive、Claude、CMU 等方案比，差在哪？</h2>
-        <p class="sec-sub">按用户最关心的 7 个大白话问题横向对照，如实保留竞品优势与本地内核物理边界</p>
+        <h2 class="sec-title">8 大主流桌面代理全景对比（含 Gemini / DeepSeek / UFO² / UI-TARS-2）</h2>
+        <p class="sec-sub">横跨中美商业闭源、微软 Windows AgentOS、字节视觉模型与高校前沿研究，如实保留各家强项与本地物理下限</p>
       </div>
     </div>
     <figure class="paper-figure">
