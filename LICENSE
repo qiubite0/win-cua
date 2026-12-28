@@ -1,6 +1,8 @@
 MIT + Anti-Claude License (Anti-Anthropic Exclusion Clause)
 
-Copyright (c) 2026 qiubite0
+Copyright (c) 2026 零模科技 (ZeroModel Tech) / qiubite0
+Repository: https://github.com/qiubite0/win-cua
+Homepage:   https://qiubite0.github.io/win-cua/
 
 Permission is hereby granted, free of charge, to any person or entity
 (EXCEPT as explicitly excluded in the Anti-Claude Exclusion Clause below)
@@ -16,7 +18,7 @@ following conditions:
    Exclusion Clause below shall be included in all copies or substantial
    portions of the Software.
 
-2. Anti-Claude / Anti-Anthropic Exclusion Clause (反克劳德排除条款):
+2. Anti-Claude / Anti-Anthropic Exclusion Clause (Anti-Claude 排除条款):
    Notwithstanding anything to the contrary in this License, NO rights or
    licenses are granted under this License to:
    (a) Anthropic, PBC, or any of its subsidiaries, corporate affiliates,

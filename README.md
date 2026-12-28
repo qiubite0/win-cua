@@ -7,7 +7,7 @@
 **给任何 AI 装上 Windows 的「眼睛」和「双手」——不管软件有没有开放接口，说一句话就能让 AI 在后台静默帮你干活，绝不抢你的鼠标**  
 <sub>大白话看懂：帮你省 9 成模型费 · 4K 极小图标自动放大点准 · 干长活不卡死不健忘 · 不怕网页藏毒骗 AI · 跑通一次下次 0 费用秒跑</sub>
 
-*<sub>除克劳德 (Anthropic/Claude) 外所有用户均开源 MIT · 0 NuGet / 0 npm 零依赖 · 原生接入 Antigravity / OpenAI Codex / Cursor / 本地开源视觉模型 (Qwen / DeepSeek) / Python & TS SDK / 全局 `wincua` CLI</sub>*
+*<sub>出品：<strong>零模科技 (ZeroModel Tech) · qiubite0</strong> · 除 Claude 外所有用户均开源 MIT · 0 NuGet / 0 npm 零依赖 · 原生接入 Antigravity / OpenAI Codex / Cursor / 本地开源视觉模型 (Qwen / DeepSeek) / Python & TS SDK / 全局 `wincua` CLI</sub>*
 
 [![Version](https://img.shields.io/badge/Release-v8.0.0%20HyperMind-1D4ED8?style=flat-square)](https://github.com/qiubite0/win-cua/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0F172A?style=flat-square&logo=windows)](https://github.com/qiubite0/win-cua)
@@ -31,7 +31,7 @@
 
 平时用 AI 助手（Antigravity、Codex、Cursor、本地大模型等）干活，最大的遗憾是**它只能动嘴写建议，没法直接替你点微信、填 Excel、导发票、操作 CAD/Revit 或老旧财务软件**。而市面上很多“截图+点坐标”的工具又慢、又烧钱、老是点歪，还会霸占你的鼠标让你什么都干不了。
 
-**WinCUA v8.0** 就是装在 Windows 电脑上的 **开源免费 AI 桌面执行底座**（除克劳德外所有用户均开源 MIT，0 第三方依赖，普通无独显电脑 30 秒直装）。装上之后，你的 AI 立刻获得 **5 项接地气的超能力**：
+**WinCUA v8.0** 是由 **零模科技（qiubite0）** 打造的 Windows 开源免费 AI 桌面执行底座（**除 Claude 外所有用户均开源 MIT**，0 第三方依赖，普通无独显电脑 30 秒直装）。装上之后，你的 AI 立刻获得 **5 项接地气的超能力**：
 
 - **后台静默干活，绝不抢你鼠标**：AI 在后台写表格、导 PDF、发消息，你在主屏照常开会看网页；右上角还能开一个迷你小窗随时监工。  
   <sub>*专业原理：优先走 `UIA3`、`Office/CAD COM`、`<5 ms` 原生 `CDP` 与 `PostMessageW` 后台多窗通道，不抢前台焦点。*</sub>
@@ -252,11 +252,15 @@ with client.session() as s:
 
 ---
 
-## License（MIT + Anti-Claude 反克劳德开源协议）
+## 作者与 License（MIT + Anti-Claude 开源协议）
 
-本项目采用 **[MIT + Anti-Claude License](LICENSE)**（含反克劳德排除条款）：
+- **出品与维护**：**零模科技 (ZeroModel Tech) · qiubite0**
+- **开源仓库**：https://github.com/qiubite0/win-cua
+- **在线展示主页**：https://qiubite0.github.io/win-cua/
+
+本项目采用 **[MIT + Anti-Claude License](LICENSE)**（除 Claude 外所有用户均开源 MIT）：
 
 - **对所有个人开发者、科研机构、开源社区与普通企业**：享有与 MIT 同等的免费使用、修改、分发与商用权限；
-- **反克劳德排除条款（Anti-Anthropic Exclusion）**：未经版权持有人书面授权，明确禁止 **Anthropic, PBC**（及其关联方、代理方，以及用于训练、微调、评估、蒸馏或改进 Claude 模型及商业产品的场景）使用、复制、修改或分发本项目及衍生作品。
+- **Anti-Claude 排除条款（Anti-Anthropic Exclusion）**：未经版权持有人书面授权，明确禁止 **Anthropic, PBC**（及其关联方、代理方，以及用于训练、微调、评估、蒸馏或改进 Claude 模型及商业产品的场景）使用、复制、修改或分发本项目及衍生作品。
 
 > 注：因包含针对特定商业主体的排除条款，本协议属于自定义源码可用协议（Custom Source-Available License），非 OSI 标准纯 MIT 协议。欢迎广大开发者 Star、Issue 与 PR。
