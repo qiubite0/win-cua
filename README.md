@@ -21,7 +21,7 @@
 
 <br />
 
-<img src="assets/hero-v8.0.png" width="100%" alt="Fig. 1 — WinCUA v8.0 HyperMind 分层系统架构总览（白底学术商业版）" />
+<img src="assets/hero-v8.0.svg" width="100%" alt="Fig. 1 — WinCUA v8.0 HyperMind 分层系统架构总览（纯矢量高清 SVG）" />
 
 </div>
 
@@ -49,7 +49,7 @@
 ## 六大高频桌面自动化场景
 
 <div align="center">
-<img src="assets/scenarios-v8.0.png" width="100%" alt="Fig. 2 — WinCUA v8.0 六大高频桌面自动化场景与三步接入流" />
+<img src="assets/scenarios-v8.0.svg" width="100%" alt="Fig. 2 — WinCUA v8.0 六大高频桌面自动化场景与三步接入流（纯矢量高清 SVG）" />
 </div>
 
 | 场景类别 | 你只需要对 AI 说一句话（示例） | WinCUA v8.0 底层执行机制 |
@@ -66,7 +66,7 @@
 ## v8.0 HyperMind 五大核心突破
 
 <div align="center">
-<img src="assets/summary-v8.0.png" width="100%" alt="Fig. 3 — WinCUA v8.0 HyperMind 五大范式跃迁与闭环控制流" />
+<img src="assets/summary-v8.0.svg" width="100%" alt="Fig. 3 — WinCUA v8.0 HyperMind 五大范式演进闭环（纯矢量高清 SVG）" />
 </div>
 
 1. **视觉微距 `ZoomInspect` + 可选 Tier-5 本地视觉 Grounder**（对标 Anthropic `zoom` + Microsoft `GUI-Actor-7B`）  
@@ -88,7 +88,7 @@
 ## 2026 年 12 月 8 大主流桌面代理全景对比
 
 <div align="center">
-<img src="assets/comparison-v8.0-16x9.png" width="100%" alt="Fig. 4 — 2026 年 12 月 8 大主流桌面代理全景对比（含 Gemini / DeepSeek / Microsoft UFO² / UI-TARS-2）" />
+<img src="assets/comparison-v8.0-16x9.svg" width="100%" alt="Fig. 4 — 2026 年 12 月 8 大主流桌面代理全景对比（纯矢量高清 SVG，含 Gemini / DeepSeek / Microsoft UFO² / UI-TARS-2）" />
 </div>
 
 > **同口径物理下限诚实声明**：OpenAI Skydive 已扩展至 Windows 并在闭源 RL 单任务精度上领先（OSWorld-50 87.6%）；Google Gemini CUA 擅长长上下文网页理解；DeepSeek-V4.1-Flash 在 4×B300 上可追平 Skydive，CMU FlashCUA ~100 ms 单步延迟约 60% 来自服务器端 NVFP4 + CUDA Megakernel。**WinCUA 定位为本机 Windows 鹰眼、安全护盾、双脑调度与零抢鼠超级机械手内核，不修改远端云模型 GPU 推理核**——可直接搭配 Gemini / DeepSeek / GPT / UI-TARS-2 强强联合。
@@ -109,7 +109,7 @@
 ## 真机实测基准与 35/35 红队安全验收
 
 <div align="center">
-<img src="assets/benchmark-v8.0.png" width="100%" alt="Fig. 5 — WinCUA v8.0 真机消融实测与 35/35 红队安全验收" />
+<img src="assets/benchmark-v8.0.svg" width="100%" alt="Fig. 5 — WinCUA v8.0 真机消融实测与 35/35 红队安全验收（纯矢量高清 SVG）" />
 </div>
 
 所有指标均采集自本机 Windows 11 x64 (`i7-14700KF / 32GB / dotnet build -c Release 0 警告 0 错误`) 上四套真实端到端测试输出：
