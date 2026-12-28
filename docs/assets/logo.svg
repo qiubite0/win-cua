@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="wcRingTop" x1="34" y1="42" x2="188" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="35%" stop-color="#273244"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="wcRingBot" x1="76" y1="208" x2="204" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="55%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#070B14"/>
+    </linearGradient>
+    <linearGradient id="wcOrbit" x1="22" y1="196" x2="210" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="38%" stop-color="#475569"/>
+      <stop offset="72%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <radialGradient id="wcStar" cx="40%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#BFDBFE"/>
+      <stop offset="30%" stop-color="#3B82F6"/>
+      <stop offset="74%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </radialGradient>
+    <linearGradient id="wcPaneActive" x1="125" y1="90" x2="158" y2="123" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="wcPaneNeutral" x1="86" y1="90" x2="158" y2="164" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. Inner Windows 2x2 Desktop Core -->
+  <rect x="86" y="90" width="33" height="33" rx="6" fill="url(#wcPaneNeutral)" opacity="0.88"/>
+  <rect x="125" y="90" width="33" height="33" rx="6" fill="url(#wcPaneActive)"/>
+  <rect x="86" y="129" width="33" height="33" rx="6" fill="url(#wcPaneNeutral)" opacity="0.62"/>
+  <rect x="125" y="129" width="33" height="33" rx="6" fill="url(#wcPaneNeutral)" opacity="0.80"/>
+  <rect x="126.2" y="91.2" width="30.6" height="30.6" rx="5" stroke="#93C5FD" stroke-width="1.4" stroke-opacity="0.65"/>
+
+  <!-- 2. Sculpted Titanium-Obsidian Ring (2 pure geometric arcs with crisp orbital gaps, zero mask bugs) -->
+  <!-- Center (122, 136), Radius 76 -->
+  <!-- Upper-left main arc: from ~152 deg (54.9, 171.7) clockwise through top to ~316 deg (176.7, 83.2) -->
+  <path d="M 54.9 171.7 A 76 76 0 1 1 176.7 83.2"
+        stroke="url(#wcRingTop)" stroke-width="23" stroke-linecap="butt"/>
+  <path d="M 57 166 A 76 76 0 0 1 169 77"
+        stroke="#94A3B8" stroke-width="2.2" stroke-opacity="0.42" stroke-linecap="round"/>
+
+  <!-- Lower-right main arc: from ~345 deg (195.4, 116.3) clockwise through bottom to ~123 deg (80.6, 199.7) -->
+  <path d="M 195.4 116.3 A 76 76 0 0 1 80.6 199.7"
+        stroke="url(#wcRingBot)" stroke-width="23" stroke-linecap="butt"/>
+  <path d="M 194 123 A 76 76 0 0 1 88 198"
+        stroke="#64748B" stroke-width="1.6" stroke-opacity="0.35" stroke-linecap="round"/>
+
+  <!-- 3. Signature Diagonal Orbital Swoop -->
+  <path d="M 41 155
+           C 22 178, 22 194, 42 194
+           C 78 194, 146 154, 189 107
+           C 208 86, 211 66, 195 62
+           C 186 60, 177 63, 170 67
+           C 183 65, 193 70, 189 82
+           C 183 100, 134 140, 82 167
+           C 51 183, 33 185, 34 172
+           C 34 166, 37 160, 41 155 Z"
+        fill="url(#wcOrbit)" stroke="#94A3B8" stroke-width="1.1" stroke-opacity="0.45"/>
+  <path d="M 46 186 C 86 180, 148 140, 191 92"
+        stroke="#CBD5E1" stroke-width="2" stroke-linecap="round" stroke-opacity="0.55"/>
+
+  <!-- 4. Signature Royal-Cobalt 4-Point AI Sparkle -->
+  <path d="M 214 26
+           C 216 42, 222 48, 238 50
+           C 222 52, 216 58, 214 74
+           C 212 58, 206 52, 190 50
+           C 206 48, 212 42, 214 26 Z"
+        fill="url(#wcStar)"/>
+  <path d="M 214 36 C 215 45, 219 49, 227 50 C 219 51, 215 55, 214 64 C 213 55, 209 51, 201 50 C 209 49, 213 45, 214 36 Z"
+        fill="#EFF6FF" fill-opacity="0.48"/>
+</svg>

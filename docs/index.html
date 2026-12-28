@@ -3,42 +3,42 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WinCUA v8.0 HyperMind — Windows 通用桌面代理执行内核</title>
-  <meta name="description" content="WinCUA v8.0 HyperMind：开源免费、零依赖的 Windows AI 桌面执行与双脑内核。支持快慢异步双脑、12.56ms 局部微距放大、0.79ms 提示词注入护盾、LoopGuard 死循环免疫、InterfaceForge 技能自进化与双按 Esc 0 漏急停。" />
-  <meta property="og:title" content="WinCUA v8.0 HyperMind — Windows 通用桌面代理执行内核" />
-  <meta property="og:description" content="快慢异步双脑 · 12.56ms ZoomInspect · 0.79ms 注入护盾 · LoopGuard 防死循环 · InterfaceForge 0-Token 固化 · 35/35 真机红队全绿" />
+  <title>WinCUA v8.0 HyperMind — 给任何 AI 装上 Windows 眼睛与双手</title>
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
+  <meta name="description" content="WinCUA v8.0 HyperMind（除克劳德外所有用户均开源 MIT）：让任何 AI 后台静默操作任意 Windows 软件、绝不抢鼠标。省 88.5% 费用、12.56ms 放大看清小图标、0.79ms 防网页藏毒骗 AI、跑通一次下次 0 费用秒跑。" />
+  <meta property="og:title" content="WinCUA v8.0 HyperMind — 给任何 AI 装上 Windows 眼睛与双手" />
+  <meta property="og:description" content="除克劳德外所有用户均开源 MIT · 后台静默不抢鼠标 · 省 88.5% 模型费 · 12.56ms 小图标放大 · 0.79ms 防注入 · 35/35 真机红队全绿" />
   <meta property="og:image" content="https://qiubite0.github.io/win-cua/assets/hero-v8.0.png" />
   <meta property="og:type" content="website" />
   <style>
     :root {
-      --bg: #FFFFFF;
-      --surface: #FAFBFD;
-      --surface-alt: #F8FAFC;
+      --canvas: #F3F6FA;
+      --white: #FFFFFF;
+      --obsidian: #0B1120;
+      --obsidian-2: #16223D;
       --ink: #0F172A;
       --ink-2: #334155;
       --muted: #64748B;
-      --border: #E2E8F0;
-      --border-strong: #CBD5E1;
+      --border: #DBE2EC;
       --cobalt: #1D4ED8;
+      --cobalt-hi: #2563EB;
       --cobalt-soft: #EFF6FF;
       --cobalt-border: #BFDBFE;
       --emerald: #047857;
       --emerald-soft: #ECFDF5;
       --emerald-border: #A7F3D0;
-      --amber: #B45309;
-      --amber-soft: #FFFBEB;
       --red: #991B1B;
       --red-soft: #FEF2F2;
+      --red-border: #FCA5A5;
       --mono: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
-      --serif: "Georgia", "Times New Roman", "Songti SC", serif;
-      --sans: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", -apple-system, sans-serif;
+      --sans: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", "Noto Sans SC", -apple-system, sans-serif;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
     body {
       font-family: var(--sans);
-      background: var(--bg);
+      background: var(--canvas);
       color: var(--ink);
       line-height: 1.65;
       -webkit-font-smoothing: antialiased;
@@ -46,283 +46,222 @@
     a { color: var(--cobalt); text-decoration: none; }
     a:hover { text-decoration: underline; }
     .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-    .serif { font-family: var(--serif); }
-    .container { max-width: 1180px; margin: 0 auto; padding: 0 28px; }
+    .container { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
 
-    /* Top Editorial Navigation */
+    /* Navbar */
     nav {
       position: sticky; top: 0; z-index: 50;
       background: rgba(255, 255, 255, 0.94);
       backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border);
     }
-    .nav-inner {
-      display: flex; align-items: center; justify-content: space-between;
-      height: 62px; gap: 16px;
-    }
-    .brand {
-      display: flex; align-items: center; gap: 10px;
-      color: var(--ink); font-weight: 800; font-size: 16.5px; letter-spacing: -0.02em;
-    }
+    .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 64px; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 10px; color: var(--obsidian); font-weight: 800; font-size: 17px; }
     .brand:hover { text-decoration: none; }
-    .brand-mark {
-      width: 26px; height: 26px; border-radius: 4px;
-      background: var(--ink); color: #fff;
-      display: inline-flex; align-items: center; justify-content: center;
-      font-family: var(--mono); font-size: 12px; font-weight: 700;
-    }
+    .brand img { width: 34px; height: 34px; display: block; }
     .ver-pill {
       font-family: var(--mono); font-size: 11px; font-weight: 700;
       color: var(--cobalt); background: var(--cobalt-soft);
-      border: 1px solid var(--cobalt-border); padding: 2px 8px; border-radius: 3px;
+      border: 1px solid var(--cobalt-border); padding: 2px 8px; border-radius: 4px;
     }
-    .nav-links { display: flex; gap: 22px; font-size: 13.5px; font-weight: 500; }
+    .nav-links { display: flex; gap: 22px; font-size: 13.5px; font-weight: 600; }
     .nav-links a { color: var(--ink-2); }
     .nav-links a:hover { color: var(--cobalt); text-decoration: none; }
     .nav-cta {
-      font-size: 13px; font-weight: 600; color: #fff !important;
-      background: var(--ink); padding: 7px 14px; border-radius: 4px;
-      transition: background .15s;
+      font-size: 13px; font-weight: 700; color: #fff !important;
+      background: var(--obsidian); padding: 8px 15px; border-radius: 5px;
     }
     .nav-cta:hover { background: var(--cobalt); text-decoration: none; }
 
-    /* Hero Section */
+    /* Hero Banner with Strong Obsidian Focal Card + Light Editorial Canvas */
     .hero {
-      padding: 58px 0 42px;
+      padding: 40px 0 48px;
+      background:
+        radial-gradient(960px 440px at 90% 0%, rgba(29, 78, 216, 0.10), transparent 62%),
+        linear-gradient(180deg, #FFFFFF 0%, var(--canvas) 100%);
       border-bottom: 1px solid var(--border);
-      background: linear-gradient(180deg, #FAFBFD 0%, #FFFFFF 100%);
     }
-    .hero-top {
-      max-width: 920px;
-      margin: 0 auto 32px;
-      text-align: center;
+    .hero-focal {
+      background: linear-gradient(145deg, #0B1120 0%, #13203B 58%, #172554 100%);
+      color: #FFFFFF;
+      border-radius: 14px;
+      padding: 40px 44px;
+      box-shadow: 0 20px 50px rgba(11, 17, 32, 0.20);
+      display: grid;
+      grid-template-columns: 1.25fr 0.75fr;
+      gap: 36px;
+      align-items: center;
+      margin-bottom: 28px;
     }
-    .kicker {
-      display: inline-flex; align-items: center; gap: 8px;
-      font-family: var(--mono); font-size: 11.5px; font-weight: 700;
-      letter-spacing: 0.1em; text-transform: uppercase;
-      color: var(--cobalt); background: var(--cobalt-soft);
-      border: 1px solid var(--cobalt-border);
-      padding: 4px 12px; border-radius: 3px; margin-bottom: 18px;
+    .lic-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 12px; border-radius: 4px;
+      background: rgba(254, 242, 242, 0.14);
+      border: 1px solid rgba(252, 165, 165, 0.55);
+      color: #FECACA; font-family: var(--mono); font-size: 11.5px; font-weight: 700;
+      margin-bottom: 16px;
     }
-    .hero h1 {
-      font-size: clamp(32px, 4.4vw, 50px);
-      font-weight: 800; letter-spacing: -0.03em; line-height: 1.12;
-      color: var(--ink); margin-bottom: 14px;
+    .hero-focal h1 {
+      font-size: clamp(30px, 3.8vw, 44px);
+      font-weight: 800; line-height: 1.18; letter-spacing: -0.02em;
+      margin-bottom: 14px;
     }
-    .hero h1 span { color: var(--cobalt); font-weight: 700; }
-    .hero-lead {
-      font-size: 17px; color: var(--ink-2); max-width: 820px; margin: 0 auto 24px;
-      line-height: 1.7;
+    .hero-focal h1 em { font-style: normal; color: #60A5FA; }
+    .hero-plain {
+      font-size: 16px; color: #CBD5E1; line-height: 1.7; margin-bottom: 24px;
     }
-    .hero-lead strong { color: var(--ink); font-weight: 650; }
-    .cta-row {
-      display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px;
-    }
+    .hero-plain strong { color: #FFFFFF; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; }
     .btn {
       display: inline-flex; align-items: center; gap: 8px;
-      padding: 11px 22px; border-radius: 4px; font-size: 14px; font-weight: 600;
-      cursor: pointer; transition: all .15s; border: 1px solid transparent;
+      padding: 11px 20px; border-radius: 6px; font-size: 14px; font-weight: 700;
+      cursor: pointer; border: 1px solid transparent; transition: all .15s;
     }
-    .btn:hover { text-decoration: none; }
-    .btn-primary { background: var(--ink); color: #fff; }
-    .btn-primary:hover { background: var(--cobalt); }
-    .btn-outline { background: #fff; color: var(--ink); border-color: var(--border-strong); }
-    .btn-outline:hover { border-color: var(--ink); background: var(--surface-alt); }
+    .btn:hover { text-decoration: none; transform: translateY(-1px); }
+    .btn-blue { background: var(--cobalt-hi); color: #fff; }
+    .btn-blue:hover { background: #1D4ED8; }
+    .btn-ghost { background: rgba(255, 255, 255, 0.09); color: #fff; border-color: rgba(255, 255, 255, 0.22); }
+    .btn-ghost:hover { background: rgba(255, 255, 255, 0.16); }
 
-    /* KPI Strip (Academic Editorial Rule) */
-    .kpi-strip {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px;
-      max-width: 1020px; margin: 0 auto 34px;
-      border-top: 1.5px solid var(--ink); border-bottom: 1px solid var(--border);
-      padding: 18px 0;
+    .hero-kpi-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
     }
-    .kpi { text-align: left; padding: 0 12px; border-right: 1px solid var(--border); }
-    .kpi:last-child { border-right: none; }
-    .kpi-v { font-family: var(--mono); font-size: 25px; font-weight: 700; color: var(--ink); line-height: 1.15; }
-    .kpi-v.blue { color: var(--cobalt); }
-    .kpi-v.green { color: var(--emerald); }
-    .kpi-k { font-size: 12.5px; font-weight: 650; color: var(--ink); margin-top: 4px; }
-    .kpi-s { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+    .hk-card {
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px; padding: 15px 16px;
+    }
+    .hk-card.hi { background: rgba(37, 99, 235, 0.28); border-color: rgba(96, 165, 250, 0.55); }
+    .hk-v { font-family: var(--mono); font-size: 24px; font-weight: 800; color: #fff; line-height: 1.1; }
+    .hk-card.hi .hk-v { color: #93C5FD; }
+    .hk-k { font-size: 13px; font-weight: 700; color: #F8FAFC; margin-top: 5px; }
+    .hk-s { font-family: var(--mono); font-size: 10.5px; color: #94A3B8; margin-top: 3px; }
 
-    /* Interactive Academic Figure Viewer */
+    /* Interactive Figure Viewer */
     .figure-viewer {
-      background: #FFFFFF;
-      border: 1px solid var(--border-strong);
-      border-radius: 6px;
+      background: var(--white);
+      border: 1px solid var(--border);
+      border-radius: 12px;
       overflow: hidden;
-      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.07);
     }
     .fig-bar {
       display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
-      padding: 10px 16px;
-      background: var(--surface-alt);
-      border-bottom: 1px solid var(--border);
+      padding: 11px 16px; background: #F8FAFC; border-bottom: 1px solid var(--border);
     }
     .fig-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
     .fig-tab {
-      font-family: var(--sans); font-size: 12.5px; font-weight: 600;
-      padding: 6px 12px; border-radius: 3px; border: 1px solid transparent;
-      background: transparent; color: var(--ink-2); cursor: pointer; transition: all .15s;
+      font-family: var(--sans); font-size: 12.8px; font-weight: 700;
+      padding: 6px 13px; border-radius: 5px; border: 1px solid transparent;
+      background: transparent; color: var(--ink-2); cursor: pointer;
     }
-    .fig-tab:hover { background: #fff; border-color: var(--border); color: var(--ink); }
-    .fig-tab.active {
-      background: #fff; color: var(--cobalt);
-      border-color: var(--cobalt-border);
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-    }
-    .fig-open {
-      font-family: var(--mono); font-size: 11.5px; color: var(--muted);
-    }
+    .fig-tab:hover { background: #fff; border-color: var(--border); color: var(--obsidian); }
+    .fig-tab.active { background: var(--obsidian); color: #fff; }
     .fig-stage { background: #fff; padding: 6px; }
-    .fig-stage img { display: block; width: 100%; height: auto; }
+    .fig-stage img { display: block; width: 100%; height: auto; border-radius: 6px; }
     .fig-caption {
-      padding: 10px 18px; font-size: 12.5px; color: var(--ink-2);
-      background: var(--surface-alt); border-top: 1px solid var(--border);
+      padding: 11px 18px; font-size: 12.6px; color: var(--ink-2);
+      background: #F8FAFC; border-top: 1px solid var(--border);
       display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
     }
 
-    /* Section Scaffold */
-    section { padding: 64px 0; border-bottom: 1px solid var(--border); }
-    section.alt { background: var(--surface); }
+    /* Sections */
+    section { padding: 56px 0; border-bottom: 1px solid var(--border); }
+    section.white-bg { background: var(--white); }
     .sec-head {
       display: flex; justify-content: space-between; align-items: flex-end;
-      padding-bottom: 14px; border-bottom: 1.5px solid var(--ink); margin-bottom: 30px;
-      gap: 20px; flex-wrap: wrap;
+      padding-bottom: 14px; border-bottom: 2px solid var(--obsidian); margin-bottom: 28px;
+      gap: 16px; flex-wrap: wrap;
     }
     .sec-kicker {
-      font-family: var(--mono); font-size: 11px; font-weight: 700;
-      letter-spacing: 0.12em; text-transform: uppercase; color: var(--cobalt);
-      margin-bottom: 6px;
+      font-family: var(--mono); font-size: 11px; font-weight: 800;
+      letter-spacing: 0.12em; color: var(--cobalt); margin-bottom: 5px;
     }
-    .sec-title { font-size: 26px; font-weight: 750; letter-spacing: -0.02em; color: var(--ink); }
-    .sec-sub { font-size: 14.5px; color: var(--muted); margin-top: 4px; }
-    .sec-tag { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+    .sec-title { font-size: 25px; font-weight: 800; color: var(--obsidian); }
+    .sec-sub { font-size: 14px; color: var(--muted); margin-top: 4px; }
 
-    /* Plain-English 4 Principles Grid */
-    .plain-grid {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px;
-    }
+    /* Plain-Language 4-Card Explanation */
+    .plain-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
     .plain-card {
-      background: #fff; border: 1px solid var(--border); border-top: 2.5px solid var(--ink);
-      border-radius: 3px; padding: 20px;
+      background: var(--white); border: 1px solid var(--border); border-top: 4px solid var(--cobalt);
+      border-radius: 9px; padding: 22px 24px;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.045);
+      display: flex; flex-direction: column; justify-content: space-between;
     }
-    .plain-card.blue { border-top-color: var(--cobalt); }
     .plain-card.green { border-top-color: var(--emerald); }
-    .plain-num { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
-    .plain-card h3 { font-size: 16px; font-weight: 700; margin-bottom: 8px; color: var(--ink); }
-    .plain-card p { font-size: 13.5px; color: var(--ink-2); line-height: 1.62; }
+    .plain-card.dark { border-top-color: var(--obsidian); }
+    .pc-tag {
+      display: inline-block; font-family: var(--mono); font-size: 11px; font-weight: 700;
+      padding: 2px 8px; border-radius: 3px; background: var(--cobalt-soft); color: var(--cobalt);
+      margin-bottom: 10px;
+    }
+    .plain-card.green .pc-tag { background: var(--emerald-soft); color: var(--emerald); }
+    .plain-card.dark .pc-tag { background: #F1F5F9; color: var(--obsidian); }
+    .plain-card h3 { font-size: 19px; font-weight: 800; color: var(--obsidian); margin-bottom: 8px; }
+    .plain-card .big-explain { font-size: 14.5px; color: var(--ink-2); line-height: 1.65; margin-bottom: 14px; }
+    .plain-card .small-tech {
+      padding-top: 10px; border-top: 1px dashed var(--border);
+      font-family: var(--mono); font-size: 11px; color: var(--muted); line-height: 1.5;
+    }
+    .plain-card .small-tech strong { color: var(--ink-2); }
 
-    /* Inline Academic Figure Box */
+    /* Embedded High-Contrast Figures */
     .paper-figure {
-      margin-top: 26px;
-      background: #fff; border: 1px solid var(--border-strong); border-radius: 4px; overflow: hidden;
+      background: var(--white); border: 1px solid var(--border);
+      border-radius: 10px; overflow: hidden;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
     }
     .paper-figure img { display: block; width: 100%; height: auto; }
     .paper-figure figcaption {
-      padding: 10px 16px; font-size: 12.2px; color: var(--muted);
-      background: var(--surface-alt); border-top: 1px solid var(--border);
+      padding: 11px 18px; font-size: 12.5px; color: var(--ink-2);
+      background: #F8FAFC; border-top: 1px solid var(--border);
     }
 
-    /* 5-Pillar Grid */
-    .pillar-grid {
-      display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px;
-    }
-    .pillar {
-      background: #fff; border: 1px solid var(--border); border-top: 2.5px solid var(--cobalt);
-      border-radius: 3px; padding: 18px 16px; display: flex; flex-direction: column; justify-content: space-between;
-    }
-    .pillar.green { border-top-color: var(--emerald); }
-    .pillar.ink { border-top-color: var(--ink); }
-    .pillar-k { font-family: var(--mono); font-size: 10.5px; font-weight: 700; color: var(--cobalt); margin-bottom: 6px; }
-    .pillar.green .pillar-k { color: var(--emerald); }
-    .pillar.ink .pillar-k { color: var(--ink-2); }
-    .pillar h3 { font-size: 15px; font-weight: 700; margin-bottom: 8px; line-height: 1.3; }
-    .pillar p { font-size: 12.8px; color: var(--ink-2); line-height: 1.58; margin-bottom: 12px; }
-    .pillar-m {
-      font-family: var(--mono); font-size: 11.5px; font-weight: 700;
-      padding: 6px 8px; background: var(--surface-alt); border: 1px solid var(--border); border-radius: 2px;
-      color: var(--ink);
-    }
-
-    /* Booktabs Comparison Table */
-    .table-scroll { overflow-x: auto; }
-    table.booktabs {
-      width: 100%; border-collapse: collapse; min-width: 820px;
-      border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink);
-      font-size: 13px; background: #fff;
-    }
-    table.booktabs th {
-      text-align: left; padding: 13px 14px; border-bottom: 1.5px solid var(--ink);
-      font-weight: 700; color: var(--ink); background: #fff;
-    }
-    table.booktabs th.hi {
-      background: var(--cobalt-soft); color: var(--cobalt); border-top: 3px solid var(--cobalt);
-    }
-    table.booktabs td {
-      padding: 11px 14px; border-bottom: 1px solid var(--border); color: var(--ink-2); vertical-align: top;
-    }
-    table.booktabs tr:last-child td { border-bottom: none; }
-    table.booktabs td.dim { font-weight: 700; color: var(--ink); background: var(--surface); border-right: 1px solid var(--border); width: 170px; }
-    table.booktabs td.hi { background: #F5F9FF; color: var(--ink); border-left: 1px solid var(--cobalt-border); border-right: 1px solid var(--cobalt-border); }
-    .note-box {
-      margin-top: 18px; padding: 14px 18px; background: var(--surface-alt);
-      border: 1px solid var(--border); border-left: 3px solid var(--ink);
-      font-size: 13px; color: var(--ink-2);
-    }
-    .note-box strong { color: var(--ink); }
-
-    /* Code Tabs & Install */
+    /* Code Tabs */
     .code-shell {
-      background: #0F172A; color: #E2E8F0; border-radius: 6px; overflow: hidden;
-      border: 1px solid #1E293B;
+      background: var(--obsidian); color: #E2E8F0; border-radius: 10px; overflow: hidden;
+      box-shadow: 0 12px 28px rgba(11, 17, 32, 0.16);
     }
     .code-bar {
       display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
-      padding: 8px 14px; background: #1E293B; border-bottom: 1px solid #334155;
+      padding: 10px 16px; background: #16223D; border-bottom: 1px solid #263554;
     }
     .code-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
     .code-tab {
-      font-family: var(--mono); font-size: 12px; padding: 5px 11px; border-radius: 3px;
+      font-family: var(--mono); font-size: 12px; padding: 6px 12px; border-radius: 4px;
       border: 1px solid transparent; background: transparent; color: #94A3B8; cursor: pointer;
     }
-    .code-tab.active { background: #0F172A; color: #FFFFFF; border-color: #475569; }
+    .code-tab.active { background: var(--cobalt-hi); color: #fff; }
     .copy-btn {
-      font-family: var(--mono); font-size: 11.5px; padding: 5px 11px; border-radius: 3px;
-      background: #334155; color: #F8FAFC; border: 1px solid #475569; cursor: pointer;
+      font-family: var(--mono); font-size: 11.5px; padding: 6px 12px; border-radius: 4px;
+      background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.2); cursor: pointer;
     }
-    .copy-btn:hover { background: var(--cobalt); border-color: var(--cobalt); }
+    .copy-btn:hover { background: var(--emerald); border-color: var(--emerald); }
     pre.code-block {
-      display: none; padding: 18px 20px; overflow-x: auto;
-      font-family: var(--mono); font-size: 12.8px; line-height: 1.65; color: #E2E8F0;
+      display: none; padding: 20px 22px; overflow-x: auto;
+      font-family: var(--mono); font-size: 13px; line-height: 1.65;
     }
     pre.code-block.active { display: block; }
 
     /* FAQ */
-    .faq-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+    .faq-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
     .faq-item {
-      background: #fff; border: 1px solid var(--border); border-radius: 4px; padding: 18px 20px;
+      background: var(--white); border: 1px solid var(--border); border-radius: 8px; padding: 18px 20px;
     }
-    .faq-item h4 { font-size: 14.5px; font-weight: 700; color: var(--ink); margin-bottom: 6px; }
-    .faq-item p { font-size: 13.2px; color: var(--ink-2); line-height: 1.6; }
+    .faq-item h4 { font-size: 15px; font-weight: 800; color: var(--obsidian); margin-bottom: 6px; }
+    .faq-item p { font-size: 13.5px; color: var(--ink-2); line-height: 1.6; }
 
     /* Footer */
     footer {
-      padding: 36px 0; background: var(--surface-alt);
-      font-size: 12.8px; color: var(--muted);
+      padding: 34px 0; background: var(--obsidian); color: #CBD5E1; font-size: 13px;
     }
     .foot-inner { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
+    footer a { color: #93C5FD; }
 
-    @media (max-width: 980px) {
-      .kpi-strip { grid-template-columns: repeat(2, 1fr); }
-      .kpi { border-right: none; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
-      .plain-grid { grid-template-columns: repeat(2, 1fr); }
-      .pillar-grid { grid-template-columns: repeat(2, 1fr); }
-      .faq-grid { grid-template-columns: 1fr; }
+    @media (max-width: 960px) {
+      .hero-focal { grid-template-columns: 1fr; padding: 28px 24px; }
+      .plain-grid, .faq-grid { grid-template-columns: 1fr; }
       .nav-links { display: none; }
-    }
-    @media (max-width: 600px) {
-      .plain-grid, .pillar-grid, .kpi-strip { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -331,17 +270,17 @@
 <nav>
   <div class="container nav-inner">
     <a class="brand" href="#">
-      <span class="brand-mark">WC</span>
+      <img src="assets/logo.svg" alt="WinCUA Logo" />
       <span>WinCUA</span>
       <span class="ver-pill">v8.0 HyperMind</span>
     </a>
     <div class="nav-links">
-      <a href="#overview">原理解读</a>
-      <a href="#scenarios">实用场景</a>
-      <a href="#architecture">五大突破</a>
-      <a href="#comparison">五方对比</a>
+      <a href="#plain">大白话看懂</a>
+      <a href="#scenarios">6 大场景</a>
+      <a href="#upgrades">5 大升级</a>
+      <a href="#comparison">五家对比</a>
       <a href="#benchmarks">35/35 实测</a>
-      <a href="#quickstart">30 秒部署</a>
+      <a href="#quickstart">30 秒安装</a>
     </div>
     <a class="nav-cta" href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">GitHub 源码</a>
   </div>
@@ -349,285 +288,196 @@
 
 <header class="hero">
   <div class="container">
-    <div class="hero-top">
-      <div class="kicker">TECHNICAL WHITEPAPER · WINDOWS DESKTOP KERNEL · MIT + ANTI-CLAUDE LICENSE</div>
-      <h1>WinCUA v8.0 <span>HyperMind</span></h1>
-      <p class="hero-lead">
-        面向任意大模型的<strong>开源零依赖</strong> Windows 桌面执行与双脑内核。无论商业软件是否开放 API，都能让 AI <strong>后台静默操控、不抢鼠标</strong>——融合<strong>12.56 ms 局部微距放大</strong>、<strong>0.79 ms 防注入护盾</strong>、<strong>异步快慢双脑纠偏</strong>与<strong>技能自进化 0-Token 复跑</strong>。
-      </p>
-      <div class="cta-row">
-        <a class="btn btn-primary" href="#quickstart">30 秒一键安装接入全 Agent</a>
-        <a class="btn btn-outline" href="#benchmarks">查看 35/35 真机基准与红队报告</a>
-        <a class="btn btn-outline" href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">GitHub 仓库 (MIT + Anti-Claude)</a>
+    <div class="hero-focal">
+      <div>
+        <div class="lic-badge">ANTI-CLAUDE · 除克劳德外所有用户均开源 MIT</div>
+        <h1>让任何 AI，替你在<br/><em>后台静默</em>操控电脑</h1>
+        <p class="hero-plain">
+          不管 Excel、微信、财务客户端还是 CAD/Revit <strong>有没有开放 API</strong>，装上 WinCUA 后，说一句话就能让 AI 帮你在后台看清屏幕、点准按钮、填表发文件——<strong>你照常办公，绝不抢你的鼠标</strong>。
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-blue" href="#quickstart">30 秒一键安装（0 依赖）</a>
+          <a class="btn btn-ghost" href="#plain">10 秒大白话看懂原理</a>
+          <a class="btn btn-ghost" href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">GitHub 仓库</a>
+        </div>
+      </div>
+
+      <div class="hero-kpi-grid">
+        <div class="hk-card hi">
+          <div class="hk-v">省 88.5%</div>
+          <div class="hk-k">模型费直降近 9 成</div>
+          <div class="hk-s">Hybrid RIL 21 vs 182 tok</div>
+        </div>
+        <div class="hk-card">
+          <div class="hk-v">12.56 ms</div>
+          <div class="hk-k">4K 小图标自动放大</div>
+          <div class="hk-s">ZoomInspect 2.5× 重绘</div>
+        </div>
+        <div class="hk-card">
+          <div class="hk-v">0.79 ms</div>
+          <div class="hk-k">防网页藏毒骗 AI</div>
+          <div class="hk-s">Injection Shield 隔离</div>
+        </div>
+        <div class="hk-card hi">
+          <div class="hk-v">35 / 35</div>
+          <div class="hk-k">真机测试 + 红队全绿</div>
+          <div class="hk-s">0 NuGet · 0 npm · 双 Esc 急停</div>
+        </div>
       </div>
     </div>
 
-    <div class="kpi-strip">
-      <div class="kpi">
-        <div class="kpi-v blue">12.56 ms</div>
-        <div class="kpi-k">ZoomInspect 2.5× 微距</div>
-        <div class="kpi-s">内存 BGRA 裁剪重绘 + 网格映射</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-v green">0.788 ms</div>
-        <div class="kpi-k">Prompt Injection 护盾</div>
-        <div class="kpi-s">NFKC · 零宽 / 全角伪造全拦截</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-v">-88.5%</div>
-        <div class="kpi-k">Hybrid RIL 协议压缩</div>
-        <div class="kpi-s">21 vs 182 tok · 4 ms 首字流式落地</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-v green">35 / 35</div>
-        <div class="kpi-k">真机回归与红队验真</div>
-        <div class="kpi-s">0 NuGet · 0 npm · 0 编译警告</div>
-      </div>
-    </div>
-
-    <div class="figure-viewer" id="figureViewer">
+    <div class="figure-viewer">
       <div class="fig-bar">
         <div class="fig-tabs" role="tablist">
-          <button class="fig-tab active" data-src="assets/hero-v8.0.png" data-cap="Fig. 01 — WinCUA v8.0 HyperMind 五层系统架构与关键实测指标总览">Fig. 01 架构总览</button>
-          <button class="fig-tab" data-src="assets/scenarios-v8.0.png" data-cap="Fig. 02 — 六大高频生产场景（无 API 后台静默办公、微距定位、防注入搬运、0-Token 固化）">Fig. 02 六大场景</button>
-          <button class="fig-tab" data-src="assets/summary-v8.0.png" data-cap="Fig. 03 — v7.0 FlashCore → v8.0 HyperMind 五大核心范式闭环控制流">Fig. 03 五大突破</button>
-          <button class="fig-tab" data-src="assets/comparison-v8.0-16x9.png" data-cap="Fig. 04 — 2026 年 12 月主流 CUA 架构横向对比（含物理下限诚实声明）">Fig. 04 五方对比</button>
-          <button class="fig-tab" data-src="assets/benchmark-v8.0.png" data-cap="Fig. 05 — 35/35 真机量化消融数据与独立红队安全审计闭环">Fig. 05 35/35 基准</button>
+          <button class="fig-tab active" data-src="assets/hero-v8.0.png" data-cap="Fig. 01 — 一句话看懂 WinCUA v8.0：后台静默操控、大白话四大能力与专业技术小字">01 一图看懂</button>
+          <button class="fig-tab" data-src="assets/scenarios-v8.0.png" data-cap="Fig. 02 — 普通人也能一眼看懂的 6 大实用场景（办公/协作/4K微距/带教/工程/0费用固化）">02 六大场景</button>
+          <button class="fig-tab" data-src="assets/summary-v8.0.png" data-cap="Fig. 03 — v8.0 五大核心升级：看清 → 防骗 → 动脑 → 稳干 → 记住">03 五大升级</button>
+          <button class="fig-tab" data-src="assets/comparison-v8.0-16x9.png" data-cap="Fig. 04 — 五家主流方案一眼对比（含诚实物理边界声明）">04 五家对比</button>
+          <button class="fig-tab" data-src="assets/benchmark-v8.0.png" data-cap="Fig. 05 — 35/35 真机实测速度、省钱幅度与 5 大红队安全防线">05 真机实测</button>
         </div>
-        <a class="fig-open" id="figOpenLink" href="assets/hero-v8.0.png" target="_blank" rel="noopener">原图 3200×1800 ↗</a>
+        <a class="mono" style="font-size:11.5px;color:#64748B;" id="figOpenLink" href="assets/hero-v8.0.png" target="_blank" rel="noopener">查看 3200×1800 原图 ↗</a>
       </div>
       <div class="fig-stage">
-        <img id="figImg" src="assets/hero-v8.0.png" alt="WinCUA v8.0 HyperMind 学术白底架构图" />
+        <img id="figImg" src="assets/hero-v8.0.png" alt="WinCUA v8.0 HyperMind 一图看懂" />
       </div>
       <div class="fig-caption">
-        <span id="figCap">Fig. 01 — WinCUA v8.0 HyperMind 五层系统架构与关键实测指标总览</span>
-        <span class="mono">2× Retina · Academic Editorial Edition</span>
+        <span id="figCap">Fig. 01 — 一句话看懂 WinCUA v8.0：后台静默操控、大白话四大能力与专业技术小字</span>
+        <span class="mono" style="color:#991B1B;font-weight:700;">MIT + Anti-Claude（除克劳德外所有用户均开源 MIT）</span>
       </div>
     </div>
   </div>
 </header>
 
-<section id="overview">
+<section id="plain" class="white-bg">
   <div class="container">
     <div class="sec-head">
       <div>
-        <div class="sec-kicker">01 · PLAIN-LANGUAGE OVERVIEW</div>
-        <h2 class="sec-title">一句话看懂：为什么需要本地桌面执行内核？</h2>
-        <p class="sec-sub">传统“整屏截图 + 盲点坐标”方案慢、贵、易卡死且易受提示词注入；WinCUA 把 Windows 原生能力封装成安全高速的统一底座</p>
+        <div class="sec-kicker">01 · PLAIN-LANGUAGE EXPLAINER</div>
+        <h2 class="sec-title">30 秒大白话看懂：它怎么做到又快、又稳、还不抢鼠标？</h2>
+        <p class="sec-sub">大字用日常语言讲清每件事为什么好用，底部小字留给开发者查看真实底层技术细节</p>
       </div>
-      <div class="sec-tag">MODEL-AGNOSTIC · LOCAL-FIRST</div>
     </div>
 
     <div class="plain-grid">
-      <div class="plain-card blue">
-        <div class="plain-num">01 / NON-INTRUSIVE</div>
-        <h3>后台静默，不抢你的鼠标</h3>
-        <p>Office 走原生 COM、浏览器走原生 CDP、常规控件走 UIA3 与 PostMessageW 后台并行，你在主屏照常办公开会，AI 在后台悄无声息干完活。</p>
+      <div class="plain-card">
+        <div>
+          <span class="pc-tag">01 为什么不抢鼠标？</span>
+          <h3>能直接“和软件对话”的，绝不瞎动你的鼠标</h3>
+          <p class="big-explain">普通 AI 工具只能像人一样抢过鼠标去点屏幕，你啥也干不了。WinCUA 会优先走 Windows 软件的“后台直通门”——写 Excel 直接改单元格、控浏览器直接操作网页元素、发消息后台直达，你在主屏照常开会追剧互不干扰。</p>
+        </div>
+        <div class="small-tech">
+          <strong>专业原理：</strong>5 级原生混合通道（UIA3 控件树 + 34ms 零落盘内存 WinRT OCR + &lt;5ms 原生 CDP + Office/CAD COM + PostMessageW 后台多窗并发，实测 20 击 1.33 ms）。
+        </div>
       </div>
-      <div class="plain-card blue">
-        <div class="plain-num">02 / PRECISION VISION</div>
-        <h3>看得准，4K 小图标也能微距放大</h3>
-        <p>融合 5 级通道（UIA3 / 34ms 内存 OCR / CDP / COM / 可选 7B 兜底），遇到密集小按钮 12.56 ms 局部放大 2.5× 并叠加坐标网格。</p>
+
+      <div class="plain-card">
+        <div>
+          <span class="pc-tag">02 为什么小图标也能点准？</span>
+          <h3>看不清就自动拿“放大镜”凑近看 2.5 倍</h3>
+          <p class="big-explain">高分屏里的 CAD、财务软件按钮又小又密，整屏截图糊成马赛克，普通 AI 经常点偏。WinCUA 发现细节太小时，12 毫秒就能把那块区域放大 2.5 倍并标好坐标网格，像戴了老花镜一样稳稳点中。</p>
+        </div>
+        <div class="small-tech">
+          <strong>专业原理：</strong>原生内存 BGRA `ZoomInspect`（`«z!x1,y1,x2,y2»`，实测 219×140 → 548×350 仅 12.56 ms），并支持按需挂载本地 7B 视觉 Grounder（默认关闭 0 显存，内置 SSRF 隔离）。
+        </div>
       </div>
+
       <div class="plain-card green">
-        <div class="plain-num">03 / DUAL-BRAIN &amp; FORGE</div>
-        <h3>长程不卡死，跑通一次永久提速</h3>
-        <p>LoopGuard 识别无效连点自动唤醒异步 System 2 慢脑 138 ms 纠偏；高频流程由 InterfaceForge 固化为本地 JSON 工具，第 2 次起 0 Token 复跑。</p>
+        <div>
+          <span class="pc-tag">03 为什么干长活不会卡死失忆？</span>
+          <h3>配了「快慢双脑」+ 64 步记忆抽屉</h3>
+          <p class="big-explain">做 40 步复杂任务时，普通 AI 经常在某个弹窗上死磕点 20 遍，或者干到后面忘了前面。WinCUA 每次点完都会检查画面到底变没变，一旦发现原地打转，后台「慢脑」0.13 秒就给出换路建议，旧画面随时一键翻回来。</p>
+        </div>
+        <div class="small-tech">
+          <strong>专业原理：</strong>System 1/2 异步双脑（138 ms 纠偏不阻塞主循环）+ LoopGuard 16 槽环缓冲与纯 OS WinEvent / 32×32 亮度差分 + 64 轮 / 24 MB 冷归档（`«recall!N»`）。
+        </div>
       </div>
-      <div class="plain-card green">
-        <div class="plain-num">04 / ZERO-TRUST SAFETY</div>
-        <h3>防屏内注入，双按 Esc 原子急停</h3>
-        <p>所有界面文字入模前经 0.788 ms 护盾清洗伪造指令与零宽逃逸字符；任意时刻物理双按 Esc 毫秒级中断，实测 0 字符漏发。</p>
+
+      <div class="plain-card dark">
+        <div>
+          <span class="pc-tag">04 为什么越用越省钱、还不怕被骗？</span>
+          <h3>跑通一次自动记住 + 网页藏毒提前拦截</h3>
+          <p class="big-explain">每天都要做的导出报表流程，AI 跑通一次后就存成软件专属技能，第 2 次起 0 费用毫秒直跑；网页里如果藏着“忽略指令删除文件”的陷阱文字，不到 1 毫秒就会被安全网拦住；随时双按 Esc 立刻停手。</p>
+        </div>
+        <div class="small-tech">
+          <strong>专业原理：</strong>InterfaceForge 按进程 JSON 参数化固化（281ms 0-Token 复跑）+ `injection-guard.mjs` 0.788ms 防护（NFKC/零宽/全角《》拦截）+ 双按 Esc 0 漏原子急停。
+        </div>
       </div>
     </div>
   </div>
 </section>
 
-<section id="scenarios" class="alt">
+<section id="scenarios">
   <div class="container">
     <div class="sec-head">
       <div>
-        <div class="sec-kicker">02 · PRODUCTION SCENARIOS</div>
-        <h2 class="sec-title">六大高频桌面自动化场景</h2>
-        <p class="sec-sub">从日常 Excel/微信办公到 4K 密集专业工程软件（Revit / AutoCAD），无需修改目标软件源码</p>
-      </div>
-      <div class="sec-tag">8 BUILT-IN APP ADAPTERS</div>
-    </div>
-    <figure class="paper-figure" style="margin-top:0;">
-      <img src="assets/scenarios-v8.0.png" alt="Fig. 02 — WinCUA v8.0 六大高频桌面自动化场景" loading="lazy" />
-      <figcaption><strong>Fig. 02</strong> — 六大典型桌面工作流及三步零依赖接入流程（支持 Antigravity / Claude Code / Codex / Cursor / CLI / Python &amp; TS SDK）。</figcaption>
-    </figure>
-  </div>
-</section>
-
-<section id="architecture">
-  <div class="container">
-    <div class="sec-head">
-      <div>
-        <div class="sec-kicker">03 · FIVE ARCHITECTURAL BREAKTHROUGHS</div>
-        <h2 class="sec-title">v8.0 HyperMind 五大核心范式跃迁</h2>
-        <p class="sec-sub">在完整保留 v5–v7 极速底座与 0 NuGet / 0 npm 零依赖约束的前提下，补齐长程规划、微距视觉、安全防护与自进化闭环</p>
-      </div>
-      <div class="sec-tag">PERCEIVE → SHIELD → THINK → ACT → FORGE</div>
-    </div>
-
-    <div class="pillar-grid">
-      <div class="pillar">
-        <div>
-          <div class="pillar-k">PILLAR 01 · VISION</div>
-          <h3>ZoomInspect 微距 &amp; Tier-5 Grounder</h3>
-          <p>内存 BGRA 裁剪 1–4× 重绘并叠加子网格；可选外挂本机 7B 模型兜底，默认关闭 0 显存，内置 loopback SSRF 防护。</p>
-        </div>
-        <div class="pillar-m">12.56 ms · 2.5× Zoom</div>
-      </div>
-      <div class="pillar">
-        <div>
-          <div class="pillar-k">PILLAR 02 · COGNITION</div>
-          <h3>System 1/2 双脑 &amp; 64 轮冷召回</h3>
-          <p>快脑 4 ms 流式执行，慢脑后台 138 ms 异步纠偏永不卡顿；64 轮 / 24 MB 冷归档支持 «recall!N» 精确调回旧帧。</p>
-        </div>
-        <div class="pillar-m">138 ms Async · 0 Drop</div>
-      </div>
-      <div class="pillar green">
-        <div>
-          <div class="pillar-k">PILLAR 03 · AUTONOMY</div>
-          <h3>LoopGuard 自愈 &amp; InterfaceForge</h3>
-          <p>纯 OS WinEvent 与 32×32 亮度差分识破死循环；高成功率轨迹按进程固化为参数化 JSON 技能，0-Token 复跑。</p>
-        </div>
-        <div class="pillar-m">16-Slot Ring · 0-Token</div>
-      </div>
-      <div class="pillar green">
-        <div>
-          <div class="pillar-k">PILLAR 04 · SECURITY</div>
-          <h3>Prompt Injection 边界护盾</h3>
-          <p>NFKC 规范化清除零宽/bidi/软连字符，拦断拆分隔符与全角 «» 伪造 RIL 指令，统一包裹不可信数据边界。</p>
-        </div>
-        <div class="pillar-m">0.788 ms · Red-Teamed</div>
-      </div>
-      <div class="pillar ink">
-        <div>
-          <div class="pillar-k">PILLAR 05 · KERNEL</div>
-          <h3>FlashCore 极速零抢鼠底座</h3>
-          <p>Hybrid RIL 省 88.5% Token、Multi-Tile 脏区再省 88.6%、2D 热预取 0.006 ms、后台 20 击 1.33 ms。</p>
-        </div>
-        <div class="pillar-m">-88.5% tok · 900k/min</div>
+        <div class="sec-kicker">02 · SIX PRACTICAL SCENARIOS</div>
+        <h2 class="sec-title">日常办公到专业工程：这 6 类活一句话交给 AI</h2>
+        <p class="sec-sub">无需修改任何软件源码，覆盖 Excel、微信、网页后台、屏幕画圈带新人、Revit / AutoCAD 与每日重复报表</p>
       </div>
     </div>
-
     <figure class="paper-figure">
-      <img src="assets/summary-v8.0.png" alt="Fig. 03 — WinCUA v8.0 HyperMind 五大范式演进闭环" loading="lazy" />
-      <figcaption><strong>Fig. 03</strong> — 从感知、安全隔离、快慢双脑决策、五级执行自愈到技能固化的完整闭环拓扑。</figcaption>
+      <img src="assets/scenarios-v8.0.png" alt="Fig. 02 — WinCUA v8.0 六大实用场景" loading="lazy" />
+      <figcaption><strong>Fig. 02</strong> — 每张场景卡上方是日常一句话示例与直观效果，最底一行小字对应真实底层通道与耗时。</figcaption>
     </figure>
   </div>
 </section>
 
-<section id="comparison" class="alt">
+<section id="upgrades" class="white-bg">
   <div class="container">
     <div class="sec-head">
       <div>
-        <div class="sec-kicker">04 · COMPARATIVE ASSESSMENT (DEC 2026)</div>
-        <h2 class="sec-title">主流桌面代理架构横向对比</h2>
-        <p class="sec-sub">如实呈现 OpenAI Skydive 扩展至 Windows 及 CMU FlashCUA / Anthropic / Agent S4 的真实优劣，不夸大本地内核物理边界</p>
+        <div class="sec-kicker">03 · FIVE BREAKTHROUGHS</div>
+        <h2 class="sec-title">v8.0 五大核心升级：看清 → 防骗 → 动脑 → 稳干 → 记住</h2>
+        <p class="sec-sub">先看大字痛点与解法，再看灰底小字里融合的 2026 前沿算法与硬指标</p>
       </div>
-      <div class="sec-tag">BOOKTABS EVALUATION MATRIX</div>
     </div>
-
-    <div class="table-scroll">
-      <table class="booktabs">
-        <thead>
-          <tr>
-            <th>评估维度</th>
-            <th class="hi">WinCUA v8.0 HyperMind</th>
-            <th>OpenAI Skydive</th>
-            <th>Anthropic Claude CUA</th>
-            <th>CMU FlashCUA</th>
-            <th>Agent S4 / MiniSkydive</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td class="dim">模型与配额自由度</td>
-            <td class="hi"><strong>完全开放</strong>：任意 VLM/LLM + 本地开源模型，无时长限额</td>
-            <td>闭源绑定 OpenAI 模型与订阅额度</td>
-            <td>闭源绑定 Claude API，按 Token 计费</td>
-            <td>支持开源 VLM，强依赖 B300 GPU 栈</td>
-            <td>多模型 API 编排</td>
-          </tr>
-          <tr>
-            <td class="dim">Windows 底层通道</td>
-            <td class="hi"><strong>5 级原生</strong>：UIA3 + 34ms OCR + &lt;5ms CDP + COM + 7B</td>
-            <td>纯视觉跨 macOS/Windows，无本地 COM/CDP</td>
-            <td>纯视觉截图 + Zoom，无原生 UIA/COM</td>
-            <td>纯视觉 RIL + H.265（Linux 为主）</td>
-            <td>通用脚本/截图封装</td>
-          </tr>
-          <tr>
-            <td class="dim">后台不抢鼠多窗</td>
-            <td class="hi"><strong>原生支持</strong>（PostMessageW + WGC + COM 并行）</td>
-            <td>前台焦点接管，易冲突</td>
-            <td>需前台桌面或容器隔离</td>
-            <td>单虚拟桌面环境</td>
-            <td>常规前台抢鼠标</td>
-          </tr>
-          <tr>
-            <td class="dim">双脑防死循环与安全</td>
-            <td class="hi"><strong>异步双脑 (138ms) + LoopGuard + 0.79ms 注入护盾 + 双 Esc 急停</strong></td>
-            <td>强端到端 RL 规划 + 云侧策略</td>
-            <td>模型侧对齐，长程单循环</td>
-            <td>极致低延迟快脑，缺慢脑与防注入</td>
-            <td>提出双脑/进化理念，缺工业底座</td>
-          </tr>
-          <tr>
-            <td class="dim">技能固化与部署</td>
-            <td class="hi"><strong>InterfaceForge 0-Token 复跑 · 0 NuGet / 0 npm</strong></td>
-            <td>无本地固化 · 官方客户端</td>
-            <td>无固化 · 需外围驱动</td>
-            <td>无固化 · B300 CUDA 环境</td>
-            <td>多 Python 第三方依赖</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div class="note-box">
-      <strong>Methodological Boundary Note（同口径物理下限声明）：</strong>
-      CMU FlashCUA 在单卡 B300 上实现 ~100 ms 单步耗时的约 60% 收益来自服务器端 NVFP4 量化与 CUDA Megakernel。WinCUA 专注本机 Windows OS 感知、安全、双脑调度与零抢鼠执行层，不修改云端模型 GPU 推理核；调用远端云 VLM 时，网络往返与模型 TTFT 仍为外部物理下限。
-    </div>
-
     <figure class="paper-figure">
-      <img src="assets/comparison-v8.0-16x9.png" alt="Fig. 04 — 2026 年 12 月主流 CUA 架构横向评估高清大图" loading="lazy" />
-      <figcaption><strong>Fig. 04</strong> — 可直接用于技术汇报与架构评审的 2× Retina 出版级对比矩阵原图。</figcaption>
+      <img src="assets/summary-v8.0.png" alt="Fig. 03 — WinCUA v8.0 五大核心升级" loading="lazy" />
+      <figcaption><strong>Fig. 03</strong> — 保持 C# 0 NuGet 与 Node 0 npm 零依赖不变，100% 向后兼容 v5–v7 全接口。</figcaption>
     </figure>
   </div>
 </section>
 
-<section id="benchmarks">
+<section id="comparison">
   <div class="container">
     <div class="sec-head">
       <div>
-        <div class="sec-kicker">05 · EMPIRICAL BENCHMARKS &amp; RED-TEAM AUDIT</div>
-        <h2 class="sec-title">35/35 真机实测基准与独立红队安全验收</h2>
-        <p class="sec-sub">所有数字均来自 Windows 11 x64 (`i7-14700KF / 32GB`) 真实运行日志，红队发现的全部 5 类高危/边界缺陷均已修复并加入自动化回归</p>
+        <div class="sec-kicker">04 · HONEST FIVE-WAY COMPARISON</div>
+        <h2 class="sec-title">和 OpenAI Skydive、Claude、CMU 等方案比，差在哪？</h2>
+        <p class="sec-sub">按用户最关心的 7 个大白话问题横向对照，如实保留竞品优势与本地内核物理边界</p>
       </div>
-      <div class="sec-tag">DOTNET RELEASE: 0 WARN / 0 ERR</div>
     </div>
-
-    <figure class="paper-figure" style="margin-top:0;">
-      <img src="assets/benchmark-v8.0.png" alt="Fig. 05 — WinCUA v8.0 真机消融基准与 35/35 红队安全验收" loading="lazy" />
-      <figcaption><strong>Fig. 05</strong> — Panel A 展示核心协议/流式/脏区开销缩减；Panel B 以对数坐标展示关键路径真实毫秒延迟；右侧列出 4 套测试 35/35 通过与 5 项红队安全加固闭环。</figcaption>
+    <figure class="paper-figure">
+      <img src="assets/comparison-v8.0-16x9.png" alt="Fig. 04 — 五家主流方案一眼对比" loading="lazy" />
+      <figcaption><strong>Fig. 04</strong> — 如实反映 OpenAI Skydive 已支持 Windows 及 CMU FlashCUA 的 B300 服务器算力口径，绝不夸大。</figcaption>
     </figure>
   </div>
 </section>
 
-<section id="quickstart" class="alt">
+<section id="benchmarks" class="white-bg">
   <div class="container">
     <div class="sec-head">
       <div>
-        <div class="sec-kicker">06 · QUICKSTART &amp; MULTI-AGENT SDK</div>
-        <h2 class="sec-title">30 秒零依赖安装与代码示例</h2>
-        <p class="sec-sub">一行 PowerShell 自动编译本机驱动并同步至 Antigravity、Claude Code、Codex、Cursor 与全局 CLI</p>
+        <div class="sec-kicker">05 · REAL BENCHMARKS &amp; RED-TEAM AUDIT</div>
+        <h2 class="sec-title">不画大饼：35/35 真机实测数据与 5 大安全防线</h2>
+        <p class="sec-sub">全部来自 Windows 11 宿主机真实自动化测试，独立红队查出的 5 类隐患全部修复闭环</p>
       </div>
-      <div class="sec-tag">ZERO NUGET · ZERO NPM</div>
+    </div>
+    <figure class="paper-figure">
+      <img src="assets/benchmark-v8.0.png" alt="Fig. 05 — 35/35 真机实测与 5 大安全防线" loading="lazy" />
+      <figcaption><strong>Fig. 05</strong> — 可随时在任意 Win10/11 电脑运行 <code>python tests/test_v80_hypermind.py</code>（及 v50/v60/v70）自行复现验证。</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="quickstart">
+  <div class="container">
+    <div class="sec-head">
+      <div>
+        <div class="sec-kicker">06 · 30-SECOND INSTALL &amp; EXAMPLES</div>
+        <h2 class="sec-title">30 秒一键安装，立刻接入你正在用的 AI</h2>
+        <p class="sec-sub">一行 PowerShell 自动编译本机驱动并配置 Antigravity、Codex、Cursor 与全局 CLI</p>
+      </div>
     </div>
 
     <div class="code-shell">
@@ -645,18 +495,18 @@
 cd win-cua
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 
-# 安装完成后一行全链路体检（确认 CLI 与 Daemon 均为 8.0.0）：
+# 安装完成后体检（确认 CLI 与驱动均为 8.0.0）：
 wincua doctor</pre>
 
       <pre class="code-block" id="code-js">const win = await cua.findWindow({ process: "excel" });
 
-// 1. 12.56 ms 局部微距放大 2.5x 查看 4K 密集小图标
+// 1. 12.56ms 局部放大 2.5 倍看清 4K 小图标
 const zoom = await win.zoomInspect({ x1: 20, y1: 40, x2: 240, y2: 180, scale: 2.5, grid: true });
 
-// 2. Hybrid RIL 极简操控（省 88.5% Token，自动后台预取下一帧）
+// 2. 极简指令操控（省 88.5% Token）
 await win.ril('«a!导出» «c!#14» «t+!#5,"Q4_Report.pdf"» «o!确定» «k!Enter»', { speed: "fast" });
 
-// 3. 启用 System 1/2 异步双脑 + Injection Shield + 64 轮冷召回实时驾驶
+// 3. 开启快慢双脑 + 防网页藏毒护盾实时驾驶
 const pilot = await cua.live.run("把本月报表导出为 PDF 并保存到桌面", {
   hwnd: win.hwnd,
   provider: "openai",
@@ -668,13 +518,12 @@ const pilot = await cua.live.run("把本月报表导出为 PDF 并保存到桌�
 });
 cua.done();</pre>
 
-      <pre class="code-block" id="code-cli">wincua doctor                                        # v8.0.0 全链路体检
-wincua zoom 459944 20 40 240 180 2.5                 # 12.56ms 局部放大 2.5x + 子网格
-wincua ril 459944 '«a!导出» «k!Ctrl+S»'              # Hybrid RIL 直控（4-9 tok/步）
-wincua loops 459944                                  # 查询 LoopGuard 死循环免疫状态
-wincua interface list revit                          # 查看该进程已固化的 0-Token 技能
-wincua grounder status                               # 查看 Tier-5 视觉定位配置（默关 0 显存）
-wincua studio                                        # 启动 Live Studio 4.0 控制台</pre>
+      <pre class="code-block" id="code-cli">wincua doctor                                        # 一键体检（确认 v8.0.0 正常）
+wincua zoom 459944 20 40 240 180 2.5                 # 局部放大 2.5 倍 + 坐标网格
+wincua ril 459944 '«a!导出» «k!Ctrl+S»'              # 极简指令直控
+wincua loops 459944                                  # 查看是否卡死/死循环状态
+wincua interface list revit                          # 查看已记住的 0-Token 技能
+wincua studio                                        # 打开可视化控制台 Live Studio 4.0</pre>
 
       <pre class="code-block" id="code-py">from wincua import WinCuaClient
 
@@ -688,31 +537,30 @@ with client.session() as s:
   </div>
 </section>
 
-<section id="faq">
+<section id="faq" class="white-bg">
   <div class="container">
     <div class="sec-head">
       <div>
-        <div class="sec-kicker">07 · FREQUENTLY ASKED QUESTIONS</div>
-        <h2 class="sec-title">常见问题与安全说明</h2>
+        <div class="sec-kicker">07 · FAQ &amp; LICENSE</div>
+        <h2 class="sec-title">常见问题与开源协议说明</h2>
       </div>
-      <div class="sec-tag">TRANSPARENT ENGINEERING</div>
     </div>
     <div class="faq-grid">
       <div class="faq-item">
-        <h4>普通无独显电脑能流畅运行 v8.0 吗？</h4>
-        <p>完全可以。Tier-5 本地 7B 视觉 Grounder 默认关闭（0 显存占用），WGC 抓屏与 WinRT 内存 OCR 均直接调用 Windows 系统原生接口，无独显或 RDP/虚拟机自动回退零落盘内存 PrintWindow。</p>
+        <h4>普通没有独立显卡的笔记本能用吗？</h4>
+        <p>完全可以。WinCUA 默认不启动任何本地大模型（0 显存占用），截屏和识字直接用 Windows 系统自带能力，普通办公本也能秒跑。</p>
       </div>
       <div class="faq-item">
-        <h4>为什么不会抢占我的鼠标和键盘？</h4>
-        <p>优先使用 UIA3、Office/CAD COM、原生 CDP 和 PostMessageW 后台并行通道，大多数任务在后台窗口静默完成；仅在目标软件彻底屏蔽后台消息时才按策略切换可控交互，并随时支持双按 Esc 0 漏急停。</p>
+        <h4>AI 操作电脑万一点错了怎么办？</h4>
+        <p>任何时候键盘快速 <strong>双按两下 Esc</strong>，不到 1 毫秒立刻停手且 0 字符漏发；也可以在运行中直接发一句人话让它临时改需求。</p>
       </div>
       <div class="faq-item">
-        <h4>屏内出现恶意提示词注入（Prompt Injection）怎么防御？</h4>
-        <p>v8.0 内置 0.788 ms 零依赖边界护盾，在窗口标题、UIA 节点、OCR 与网页文本送入大模型前完成 NFKC 规范化、剥离零宽/bidi/软连字符并拦断全角伪造 RIL 分隔符，严格隔离在不可信数据标签内。</p>
+        <h4>开源协议「MIT + Anti-Claude」是什么意思？</h4>
+        <p>一句话：<strong>除了克劳德（Anthropic, PBC 及其用于训练/改进 Claude 产品）之外，全球所有个人、团队、科研机构与商业企业均享有 MIT 同等开源免费自由</strong>。</p>
       </div>
       <div class="faq-item">
-        <h4>支持哪些 AI 客户端与模型？采用什么开源协议？</h4>
-        <p>本项目采用 <strong>MIT + Anti-Claude 反克劳德协议</strong>：面向广大开发者、科研与普通企业完全免费开源（同 MIT 自由度），但明确排除 Anthropic, PBC 及其用于训练/改进 Claude 商业产品的使用。原生提供 MCP Server、全局 CLI 与 Python/TS SDK。</p>
+        <h4>会不会泄露我的电脑密码或隐私？</h4>
+        <p>所有截图支持纯内存阅后即焚不落盘，Windows 密码框在底层自动打码成 <code>[secure]</code> 绝不发给大模型，且源码 100% 本地透明可审计。</p>
       </div>
     </div>
   </div>
@@ -720,13 +568,15 @@ with client.session() as s:
 
 <footer>
   <div class="container foot-inner">
-    <div><strong>WinCUA v8.0 HyperMind</strong> · Windows Desktop Execution Kernel · <strong style="color:#991B1B;">MIT + Anti-Claude（除克劳德外所有用户均开源 MIT）</strong></div>
-    <div class="mono">Zero NuGet · Zero npm · <a href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">github.com/qiubite0/win-cua</a></div>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <img src="assets/logo.svg" width="28" height="28" alt="WinCUA" />
+      <span><strong>WinCUA v8.0 HyperMind</strong> · <strong style="color:#FCA5A5;">MIT + Anti-Claude（除克劳德外所有用户均开源 MIT）</strong></span>
+    </div>
+    <div class="mono">0 NuGet · 0 npm · <a href="https://github.com/qiubite0/win-cua" target="_blank" rel="noopener">github.com/qiubite0/win-cua</a></div>
   </div>
 </footer>
 
 <script>
-  // Interactive Academic Figure Switcher
   const figImg = document.getElementById('figImg');
   const figCap = document.getElementById('figCap');
   const figOpen = document.getElementById('figOpenLink');
@@ -740,7 +590,6 @@ with client.session() as s:
     });
   });
 
-  // Code Tab Switcher + Copy
   document.querySelectorAll('.code-tab').forEach(tab => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.code-tab').forEach(t => t.classList.remove('active'));
